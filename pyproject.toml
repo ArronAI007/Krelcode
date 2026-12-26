@@ -32,6 +32,11 @@ syntax = [
     "tree-sitter-javascript>=0.21",
     "tree-sitter-typescript>=0.21",
 ]
+otel = [
+    "opentelemetry-api>=1.27",
+    "opentelemetry-sdk>=1.27",
+    "opentelemetry-exporter-otlp-proto-http>=1.27",
+]
 
 [project.scripts]
 krelcode = "krelcode.entrypoints.cli:main"
@@ -77,3 +82,7 @@ select = ["E9", "F63", "F7", "F82"]
 python_version = "3.11"
 strict = true
 files = ["src/krelcode"]
+
+[[tool.mypy.overrides]]
+module = ["opentelemetry.*"]
+ignore_missing_imports = true

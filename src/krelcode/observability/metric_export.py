@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from typing import Mapping
+from typing import Iterable, Mapping
 
 from ..contracts.observability_metrics import (
     METRIC_DEFINITIONS,
+    MetricExporterPort,
     MetricKind,
     MetricObservation,
 )
@@ -64,4 +65,15 @@ class InMemoryMetricExporter:
                 )
             )
 
-__all__ = ["InMemoryMetricExporter"]
+class CompositeMetricExporter:
+    """Fan out validated observations to multiple exporters in order."""
+
+    def __init__(self, exporters: Iterable[MetricExporterPort]) -> None:
+        self.exporters = tuple(exporters)
+
+    def export(self, observation: MetricObservation) -> None:
+        for exporter in self.exporters:
+            exporter.export(observation)
+
+
+__all__ = ["CompositeMetricExporter", "InMemoryMetricExporter"]

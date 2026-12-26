@@ -22,7 +22,17 @@ from ...mcp.task_runtime import TaskMCPRuntime
 from ... import __version__
 from ...core.redact import SecretRedactor
 from ...observability.models import stable_hash
-from ...observability.metric_export import InMemoryMetricExporter
+from ...observability.metric_export import (
+    CompositeMetricExporter,
+    InMemoryMetricExporter,
+)
+from ...observability.otel_export import (
+    OTelExportConfig,
+    OTelExportConfigError,
+    OTelExportError,
+    OTelExporter,
+    OTelMetricExporter,
+)
 from ...observability import ObservabilitySink, RunManifest
 from ...contracts.trace import TraceContext
 from ...observability.settings import ObservabilityOptions
@@ -191,6 +201,33 @@ async def build_observability_sink(
                 trace_state=manifest.trace_state,
             ),
         )
+        metric_exporters: list[Any] = [InMemoryMetricExporter()]
+        trace_exporter: Optional[OTelExporter] = None
+        try:
+            otel_config = OTelExportConfig.from_config(context.config)
+        except OTelExportConfigError as exc:
+            context.note(
+                f"[observability] OpenTelemetry 配置无效: {exc}；已禁用 OTel 导出")
+        else:
+            if otel_config.enabled:
+                try:
+                    trace_exporter = OTelExporter(otel_config)
+                except OTelExportError as exc:
+                    context.note(
+                        f"[observability] OpenTelemetry 初始化失败: {exc}；"
+                        "继续仅本地观测")
+                else:
+                    if otel_config.export_metrics:
+                        metric_exporters.append(
+                            OTelMetricExporter(trace_exporter))
+                    context.note(
+                        f"[observability] OpenTelemetry 导出已启用: "
+                        f"{otel_config.endpoint}")
+        metric_exporter = (
+            metric_exporters[0]
+            if len(metric_exporters) == 1
+            else CompositeMetricExporter(metric_exporters)
+        )
         observability = ObservabilitySink(
             loop.tool_context.workspace_root,
             manifest,
@@ -204,7 +241,8 @@ async def build_observability_sink(
             on_drop=lambda reason: context.note(
                 f"[observability] 事件未写入 journal（{reason}）；"
                 "详情见 .krelcode/observability/runs/<run>/manifest.json"),
-            metric_exporter=InMemoryMetricExporter(),
+            metric_exporter=metric_exporter,
+            trace_exporter=trace_exporter,
         )
         await observability.start()
         observability.attach(loop.bus)

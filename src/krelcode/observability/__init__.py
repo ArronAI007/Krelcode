@@ -8,7 +8,7 @@ from .journal import ObservabilitySink
 from .cost_governance import LocalCostLedger
 from .metrics import SLOAlert, SLOMonitor, SLOSnapshot, SLOThresholds
 from .execution_health import build_execution_health, build_session_usage
-from .metric_export import InMemoryMetricExporter
+from .metric_export import CompositeMetricExporter, InMemoryMetricExporter
 from .models import EventEnvelope, RunManifest, RuntimeReleaseManifest
 from .outcomes import OutcomeEvaluator, OutcomeStore
 from .otel_semconv import (
@@ -16,18 +16,31 @@ from .otel_semconv import (
     OTelMappedMetric,
     OTelSemanticMapper,
 )
+from .otel_export import (
+    OTelExportConfig,
+    OTelExportConfigError,
+    OTelExportError,
+    OTelExporter,
+    OTelMetricExporter,
+)
 from .retention import RetentionResult, TraceRetentionPolicy
 from .semantic_trace import build_semantic_trace
 from .tool_diagnostics import build_tool_execution_diagnosis
 from .tool_sandbox_metrics import ToolSandboxMetricRecorder
 
 __all__ = [
+    "CompositeMetricExporter",
     "EventEnvelope",
     "LocalCostLedger",
     "ObservabilitySink",
     "InMemoryMetricExporter",
     "OTEL_GENAI_MAPPING_VERSION",
+    "OTelExportConfig",
+    "OTelExportConfigError",
+    "OTelExportError",
+    "OTelExporter",
     "OTelMappedMetric",
+    "OTelMetricExporter",
     "OTelSemanticMapper",
     "OutcomeEvaluator",
     "OutcomeStore",

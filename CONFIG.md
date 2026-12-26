@@ -692,6 +692,17 @@ capture_paths = true
 # local-default 和 enterprise profile 默认关闭以上正文类别；
 # custom profile 默认关闭，再按字段显式开启。
 
+[observability.otel]                # 可选 OpenTelemetry OTLP/HTTP 导出（默认关闭）
+enabled = false                      # true 需要可选依赖: pip install "krelcode[otel]"
+# endpoint = "http://127.0.0.1:4318" # 也支持 OTEL_EXPORTER_OTLP_ENDPOINT；会追加 /v1/traces 与 /v1/metrics
+service_name = "krelcode"            # 也支持 OTEL_SERVICE_NAME
+export_traces = true
+export_metrics = true
+timeout_seconds = 10
+# headers = {}                       # key/value；认证头建议用 OTEL_EXPORTER_OTLP_HEADERS，
+#                                    # 避免凭据写入配置文件（headers 优先于环境变量）
+# LangFuse 等后端可通过 OTLP endpoint + headers 接入；见 docs/agent-observability.md §10
+
 [observability.slo]                 # Web UI / Production Outcome SLO
 min_samples = 20
 min_success_rate = 0.80

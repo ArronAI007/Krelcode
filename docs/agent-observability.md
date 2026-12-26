@@ -380,6 +380,61 @@ OpenTelemetry 映射位于 `observability/otel_semconv.py`，使用固定映射�
 operation 属性，保留 `ENTRY/AGENT/WORKFLOW/STEP/LLM/TOOL/...` 类型与原始
 `trace_id/span_id/parent_span_id`；OTel SDK/OTLP 仍保持为外层可选依赖。
 
+### OpenTelemetry OTLP/HTTP 导出（可选）
+
+外层适配器位于 `observability/otel_export.py`，默认关闭；只有显式配置
+`[observability.otel] enabled = true` 才启用。SDK 是可选依赖，核心安装不引入任何
+第三方运行库：
+
+```bash
+pip install "krelcode[otel]"
+```
+
+```toml
+[observability.otel]
+enabled = true
+endpoint = "http://127.0.0.1:4318"   # 不应包含凭据；会解析为 /v1/traces 与 /v1/metrics
+service_name = "krelcode"
+export_traces = true
+export_metrics = true
+timeout_seconds = 10
+# headers = { ... }                   # 认证头建议通过环境变量提供，避免写入配置文件
+```
+
+支持标准环境变量 `OTEL_EXPORTER_OTLP_ENDPOINT`、`OTEL_SERVICE_NAME`、
+`OTEL_EXPORTER_OTLP_HEADERS`（`key=value,key2=value2`，自动 URL decode）。配置中的
+`headers` 优先于环境变量；`endpoint` 只接受 http/https 且禁止内嵌用户名密码。
+
+导出语义：
+
+- Trace：`ObservabilitySink.close()` 在 journal 落盘后读取保留事件，经
+  `build_semantic_trace()` 生成规范语义 Trace，再逐 Span 映射为 OTLP Span（保留父子
+  关系、link、状态、属性，并把原始语义 `span_id` 放入 `krelcode.semantic.*`）；
+  写入前已应用 `SecretRedactor`、`ContentCapturePolicy` 和 Trace Retention 采样；
+- Metrics：`OTelMetricExporter` 实现 `MetricExporterPort`，通过
+  `CompositeMetricExporter` 与本地 `InMemoryMetricExporter` 并行导出；指标名/单位/
+  属性仍经过 `OTelSemanticMapper`，只使用已注册的 metric 与低基数标签；
+- 失败隔离：缺失 SDK、初始化失败会在启动时通过 `context.note` 告警并继续仅本地观测；
+  导出失败不会进入 Agent 主流程，记录在 `OTelExporter.last_error/failed_exports` 和
+  `ObservabilitySink.last_error`，`shutdown()` 负责 flush 与释放 exporter。
+
+LangFuse 等 LLM 后端可通过 OTLP 配置接入，不需要新增原生适配器。例如 LangFuse
+Cloud（具体 endpoint/认证格式以部署版本文档为准）：
+
+```toml
+[observability.otel]
+enabled = true
+endpoint = "https://cloud.langfuse.com/api/public/otel"
+```
+
+```bash
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic $(printf '%s' ':sk-...' | base64)"
+```
+
+自托管部署时把 `endpoint` 改为自己的 OTLP 基地址。当前只实现 OpenTelemetry OTLP/HTTP
+这一条导出路径；LangFuse 原生 SDK、实时流式 Span 导出与 OTel Collector 指标转发留待
+后续迭代。
+
 模型 Attempt Span 以 `attempt_id` 为 Span ID，以当前模型 Step 为父 Span；其
 `model_call_id` 与 Gateway 指标、成本账本和最终 `llm_response_received` 事件一致。
 工具 Span 继续以 `tool_call_id` 关联意图、审批、执行事实和结果。

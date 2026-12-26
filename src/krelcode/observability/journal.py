@@ -9,7 +9,7 @@ import os
 import stat
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 
 from krelcode.core.events import EventBus
 from krelcode.core.events import AgentEvent
@@ -25,6 +25,32 @@ from .models import EventEnvelope, RunManifest
 from .projection import EventProjector
 from .retention import TraceRetentionPolicy
 from .tool_sandbox_metrics import ToolSandboxMetricRecorder
+
+
+class TraceRunExporterPort(Protocol):
+    """Optional external exporter invoked once after the run journal closes."""
+
+    def export_run(
+        self,
+        manifest: RunManifest,
+        events: Sequence[EventEnvelope],
+    ) -> bool: ...
+
+    def shutdown(self) -> None: ...
+
+
+def _read_journal_envelopes(path: Path) -> tuple[EventEnvelope, ...]:
+    events: list[EventEnvelope] = []
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        if not line.strip():
+            continue
+        payload = json.loads(line)
+        if not isinstance(payload, Mapping):
+            raise ValueError(f"journal 第 {line_number} 行不是 object")
+        events.append(EventEnvelope.from_dict(payload))
+    return tuple(events)
 
 
 def atomic_write_json(path: Path, value: Mapping[str, Any]) -> None:
@@ -174,6 +200,7 @@ class ObservabilitySink:
         retention_policy: Optional[TraceRetentionPolicy] = None,
         on_drop: Optional[Callable[[str], None]] = None,
         metric_exporter: Optional[MetricExporterPort] = None,
+        trace_exporter: Optional[TraceRunExporterPort] = None,
     ) -> None:
         safe_run_id = "".join(
             char for char in manifest.run_id
@@ -201,6 +228,7 @@ class ObservabilitySink:
             capture_policy=capture_policy,
         )
         self.metric_exporter = metric_exporter
+        self.trace_exporter = trace_exporter
         self.tool_sandbox_metrics = (
             ToolSandboxMetricRecorder(metric_exporter)
             if metric_exporter is not None else None
@@ -330,6 +358,33 @@ class ObservabilitySink:
         if self._started:
             await self._writer.close()
         self.last_error = self._writer.last_error or self.last_error
+        if self.trace_exporter is not None:
+            await self._export_trace()
+
+    async def _export_trace(self) -> None:
+        exporter = self.trace_exporter
+        if exporter is None:
+            return
+        try:
+            if self.events_path.is_file():
+                events = await asyncio.to_thread(
+                    _read_journal_envelopes, self.events_path)
+                if events and not exporter.export_run(self.manifest, events):
+                    detail = str(
+                        getattr(exporter, "last_error", "")
+                        or "trace export failed")
+                    self.last_error = self.last_error or f"trace export: {detail}"
+        except Exception as exc:
+            self.last_error = (
+                self.last_error
+                or f"trace export: {type(exc).__name__}: {exc}")
+        finally:
+            try:
+                exporter.shutdown()
+            except Exception as exc:
+                self.last_error = (
+                    self.last_error
+                    or f"trace exporter shutdown: {type(exc).__name__}: {exc}")
 
     def _record_drop(self, reason: str) -> None:
         self.dropped_events += 1

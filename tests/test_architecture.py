@@ -616,7 +616,7 @@ def imported_component_dependencies() -> dict[str, set[str]]:
                 name.split(".", 2)[1]
                 if len(name.split(".")) > 2 else name.removeprefix("krelcode.")
                 for name in imports
-                if name != "krelcode"
+                if name.startswith("krelcode.") and name != "krelcode"
             }
             dependencies[component].update(
                 target
