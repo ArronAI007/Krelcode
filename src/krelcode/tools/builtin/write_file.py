@@ -19,7 +19,7 @@ from ..paths import (
     read_text_file_with_snapshot,
     resolve_in_workspace,
 )
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from .post_write_verification import python_syntax_feedback
 
 

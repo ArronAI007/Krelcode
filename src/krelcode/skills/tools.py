@@ -20,7 +20,7 @@ from ..core.process import (
     process_isolation_kwargs,
     stop_process_tree,
 )
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from .runtime_support import persist_skill_run
 from .manager import SkillManager
 from .selection_support import selection_with_usage_failure

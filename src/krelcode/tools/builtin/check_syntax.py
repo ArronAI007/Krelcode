@@ -14,7 +14,7 @@ import ast
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult, ToolTier
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ..workspace_files import iter_workspace_files, resolve_in_workspace_file
 from ...core.secret_guard import classify_secret_relative
 

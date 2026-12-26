@@ -23,7 +23,7 @@ from typing import Iterator, Optional
 
 from ..contracts.tool import TurnAbortSignal
 from ..core.secret_guard import classify_secret_relative
-from .fsutils import is_hidden_file, is_pruned_dir
+from ..core.fsutils import is_hidden_file, is_pruned_dir
 
 __all__ = [
     "WorkspaceFile",

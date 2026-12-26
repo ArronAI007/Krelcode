@@ -10,7 +10,7 @@ from ..core.redact import redact_obvious_secrets
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..contracts.file_scan import FileScanRequest, FileScanStatus
 from ..tools.paths import PathOutsideWorkspaceError, resolve_in_workspace
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from ..tools.data_flow import evaluate_outbound, tool_data_classification
 from ..core.secret_guard import classify_secret_path
 from .runtime import (

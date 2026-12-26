@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Sequence, Tuple
 
 from krelcode.core.messages import Message
 from krelcode.llm.base import SYSTEM_BLOCK_CHANNEL_INSTRUCTION
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.agent.context.attachments import (
     ContextAttachment,
     ContextAttachmentKind,

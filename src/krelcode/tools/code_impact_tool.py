@@ -35,7 +35,7 @@ from .code_graph_policy import (
     load_code_graph_visibility_policy,
 )
 from .paths import PathOutsideWorkspaceError, resolve_in_workspace
-from .prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from .ontology_rules import (
     DEFAULT_ONTOLOGY_RULES,
     build_ontology_evidence,

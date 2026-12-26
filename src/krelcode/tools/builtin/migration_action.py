@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from ...contracts.tool import ToolContext, ToolResult, ToolTier
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from .database_migration import (
     MigrationInspectTool,
     MigrationOptions,

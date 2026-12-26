@@ -8,11 +8,11 @@ from typing import Any, Dict, List
 
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult, TurnAbortSignal
-from ..fsutils import filter_pruned
+from ...core.fsutils import filter_pruned
 from ..paths import (
     PathOutsideWorkspaceError, resolve_in_workspace, safe_file_in_workspace,
 )
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ...core.secret_guard import classify_secret_path
 
 MAX_RESULTS = 200

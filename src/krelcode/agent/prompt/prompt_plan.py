@@ -13,7 +13,7 @@ import json
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Mapping, Optional, Sequence, cast
 
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.agent.prompt.prompt_omission import PromptOmissionSnapshot
 
 if TYPE_CHECKING:

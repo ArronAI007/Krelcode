@@ -11,7 +11,7 @@ from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.glob import GlobTool
 from krelcode.tools.builtin.grep import GrepTool
 from krelcode.tools.builtin.run_command import RunCommandTool, scrub_environment
-from krelcode.tools.fsutils import truncate_middle
+from krelcode.core.fsutils import truncate_middle
 
 
 @pytest.fixture

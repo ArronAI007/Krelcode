@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from krelcode.tools.fsutils import is_hidden_file, is_pruned_dir, truncate_middle
+from krelcode.core.fsutils import is_hidden_file, is_pruned_dir, truncate_middle
 from krelcode.core.git import git_command as _git
 from krelcode.agent.rules import (
     DEFAULT_IMPORT_MAX_DEPTH,

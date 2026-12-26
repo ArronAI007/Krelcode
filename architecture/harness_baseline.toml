@@ -199,7 +199,7 @@ id = "FR-015"
 priority = "P0"
 domain = "tools"
 status = "satisfied"
-modules = ["src/krelcode/contracts/tool.py", "src/krelcode/tools/schema.py"]
+modules = ["src/krelcode/contracts/tool.py", "src/krelcode/core/tool_schema.py"]
 tests = ["tests/test_tool_schema.py"]
 assertions = ["test_invalid_arguments_fail_before_policy_and_execute"]
 

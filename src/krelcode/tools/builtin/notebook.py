@@ -26,7 +26,7 @@ from ..paths import (
     read_text_file_with_snapshot,
     resolve_in_workspace,
 )
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ...core.secret_guard import classify_secret_path
 
 MAX_NOTEBOOK_BYTES = 10_000_000

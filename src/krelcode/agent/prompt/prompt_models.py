@@ -13,7 +13,7 @@ from krelcode.llm.base import (
     SystemPromptBlock,
     SystemPromptBlocks,
 )
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.agent.context.attachments import ContextAttachment
 from krelcode.agent.context.context_contracts import ContextTokenContribution
 from krelcode.agent.context.context_source import (

@@ -35,7 +35,7 @@ from krelcode.contracts.tool_execution import (
     ToolIntent,
 )
 from krelcode.agent.turn.tool.action_plane import build_action_request, emit_action_state, execution_fence_result, finalize_action_result
-from krelcode.tools.schema import validate_tool_arguments
+from krelcode.core.tool_schema import validate_tool_arguments
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.turn.assemble.runtime_ports import ToolTurnHostPort
 from krelcode.agent.turn.tool.streaming_tools import StreamingToolExecutor

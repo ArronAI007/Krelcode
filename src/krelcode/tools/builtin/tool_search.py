@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult, ToolTier
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 
 
 class ToolSearchTool:

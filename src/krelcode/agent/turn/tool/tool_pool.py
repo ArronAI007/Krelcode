@@ -23,7 +23,7 @@ from krelcode.contracts.tool import (
     ToolTier,
 )
 from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.safety.contract import (
     ToolExposureSnapshot,
     local_read_only_tool,

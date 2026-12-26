@@ -134,7 +134,7 @@ _FINAL_ACCEPTANCE_REQUIREMENTS: tuple[AcceptanceRequirement, ...] = (
         evidence_kind=AcceptanceEvidenceKind.RUNTIME,
         artifacts=(
             "src/krelcode/tools/base.py",
-            "src/krelcode/tools/prompt.py",
+            "src/krelcode/core/tool_prompt.py",
             "src/krelcode/tools/registry.py",
             "src/krelcode/agent/tool_pool.py",
         ),

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, cast
 
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from .contracts import SubagentManagerPort
 from .tools import (
     GetAgentFeedTool,

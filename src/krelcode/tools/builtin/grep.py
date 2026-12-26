@@ -15,7 +15,7 @@ from ...contracts.json import ToolExecutionData
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ..workspace_search import WorkspaceSearcher
 
 DEFAULT_MAX_RESULTS = 100

@@ -8,7 +8,7 @@ from ..contracts.catalog import CatalogQuery
 from ..contracts.json import ensure_json_object
 from krelcode.contracts.state_objects import StateObjectManifest
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
-from .prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 
 
 class AssetCatalogTool:

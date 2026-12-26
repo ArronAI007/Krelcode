@@ -18,7 +18,7 @@ from ...contracts.json import ToolExecutionData
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult, ToolTier
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ..repo_index import MAX_FILE_BYTES, RepoMapIndex
 from ..symbols import extract_symbols
 

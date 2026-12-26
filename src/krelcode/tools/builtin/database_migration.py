@@ -30,7 +30,7 @@ from ..paths import (
     resolve_in_workspace,
     safe_file_in_workspace, find_existing_scaffold,
 )
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ...core.secret_guard import classify_secret_path
 
 SKIP_DIRS = frozenset({

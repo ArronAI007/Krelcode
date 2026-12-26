@@ -27,7 +27,7 @@ from ..contracts.delegation import (
     DelegationStatus,
     WorkspaceVersion,
 )
-from ..tools.schema import validate_tool_arguments
+from ..core.tool_schema import validate_tool_arguments
 from .models import AgentHandle
 
 

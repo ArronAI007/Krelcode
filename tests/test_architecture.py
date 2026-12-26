@@ -483,7 +483,7 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     "safety": frozenset({"core", "contracts"}),
     "tools": frozenset({"core", "contracts", "safety"}),
     "jobs": frozenset({"core", "safety"}),
-    "web": frozenset({"contracts", "tools"}),
+    "web": frozenset({"contracts", "core", "tools"}),
     "browser": frozenset({"contracts", "core", "tools", "web"}),
     "lsp": frozenset({"contracts", "core", "tools"}),
     "mcp": frozenset({"contracts", "core", "safety", "tools"}),

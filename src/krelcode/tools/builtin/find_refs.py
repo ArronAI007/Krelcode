@@ -21,7 +21,7 @@ from krelcode.contracts.tool import ToolResult, ToolTier, TurnAbortSignal
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
 from ..workspace_files import iter_workspace_files
 from ..workspace_search import filter_files_containing
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ...core.secret_guard import classify_secret_path
 
 DEFAULT_MAX_RESULTS = 100

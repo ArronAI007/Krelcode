@@ -14,7 +14,7 @@ from krelcode.contracts.tool import (
     ToolTier,
 )
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 
 
 def _manager(ctx: ToolContext) -> Optional[ShellJobManagerPort]:

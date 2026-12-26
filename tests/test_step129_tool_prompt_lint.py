@@ -21,7 +21,7 @@ from krelcode.tools.builtin.database_migration import MigrationOptions
 from krelcode.session.memory_tool import MemorySearchTool
 from krelcode.tools.builtin.notebook import NotebookOptions
 from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
-from krelcode.tools.prompt import ToolPromptExample, ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptExample, ToolPromptSpec
 from krelcode.tools.catalog_tool import AssetCatalogTool
 from krelcode.tools.prompt_lint import (
     PromptLintSeverity,

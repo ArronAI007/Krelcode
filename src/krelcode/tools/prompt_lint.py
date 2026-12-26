@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
 
-from .prompt import ToolPromptSpec
-from .schema import validate_tool_arguments
+from ..core.tool_prompt import ToolPromptSpec
+from ..core.tool_schema import validate_tool_arguments
 
 
 MAX_DESCRIPTION_CHARS = 4_000

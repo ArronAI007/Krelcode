@@ -27,7 +27,7 @@ from krelcode.core.events import (
 from krelcode.core.messages import ToolCall
 from krelcode.core.redact import StreamingRedactor
 from krelcode.safety.tool_definition_trust import tool_definition_identity
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.turn.assemble.plan_event import build_plan_control_event
 from krelcode.agent.turn.assemble.runtime_ports import ToolTurnHostPort

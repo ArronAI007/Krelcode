@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from ..contracts.json import ToolExecutionData
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..tools.data_flow import evaluate_outbound, tool_data_classification
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from .http import (
     HttpResponse,
     SafeHttpClient,

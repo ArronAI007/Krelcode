@@ -61,7 +61,7 @@ from krelcode.safety.tool_definition_trust import (
     ToolDefinitionTrustStore,
     tool_definition_identity,
 )
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.web.http import SafeHttpClient
 from krelcode.web.tools import WebFetchTool
 

@@ -9,7 +9,7 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.contracts.tool import ToolResult
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.schema import validate_tool_arguments
+from krelcode.core.tool_schema import validate_tool_arguments
 
 
 def test_nested_object_required_type_enum_and_numeric_bounds():

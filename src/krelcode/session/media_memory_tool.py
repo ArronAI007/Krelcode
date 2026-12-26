@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..contracts.media_memory import MediaModality
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from .media_memory import MediaMemoryService
 from .memory_models import MemoryScope
 

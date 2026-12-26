@@ -13,7 +13,7 @@ from krelcode.agent.prompt.prompt_release_pipeline import (
 )
 from krelcode.contracts.tool import ToolContext, ToolResult, ToolTier
 from krelcode.contracts.json import ensure_json_object
-from krelcode.tools.prompt import ToolPromptExample
+from krelcode.core.tool_prompt import ToolPromptExample
 
 
 _SPEC_SCHEMA: Dict[str, Any] = {

@@ -18,7 +18,7 @@ from ..paths import (
     atomic_write_text,
     resolve_in_workspace,
 )
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from .run_command import MAX_TIMEOUT, RunCommandTool
 
 MAX_CODE_CHARS = 200_000

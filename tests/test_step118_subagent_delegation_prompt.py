@@ -14,7 +14,7 @@ from krelcode.subagent.prompt import (
 )
 from krelcode.subagent.tools import SpawnAgentTool
 from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 
 
 def test_base_delegation_prompt_teaches_mental_model_no_guessing_and_examples():

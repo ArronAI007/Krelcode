@@ -15,7 +15,7 @@ from ....contracts.artifact import ArtifactProvenance, ArtifactStatus, ArtifactS
 from krelcode.contracts.runtime_task import ArtifactIdentity
 from ....contracts.storage_scope import StorageAccessScope
 from ....core.messages import Message
-from ....tools.schema import validate_tool_arguments
+from ....core.tool_schema import validate_tool_arguments
 
 _TEST_COMMAND = re.compile(
     r"(?i)(?:^|[\s;&|])(?:"

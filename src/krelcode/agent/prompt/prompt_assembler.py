@@ -20,7 +20,7 @@ from krelcode.llm.base import (
     SYSTEM_PROMPT_BLOCKS_META_KEY,
     EvidenceChannel,
 )
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.agent.context.attachments import ContextAttachment
 from krelcode.agent.context.compact_summary import is_compact_summary_message
 from krelcode.agent.context.context_assembler import ContextAssembler

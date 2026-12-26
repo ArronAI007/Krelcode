@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from krelcode.contracts.tool import TurnAbortSignal
-from .fsutils import is_pruned_dir
+from ..core.fsutils import is_pruned_dir
 from .paths import safe_file_in_workspace
 from .workspace_files import iter_workspace_files
 from ..core.process import process_isolation_kwargs, stop_process_tree

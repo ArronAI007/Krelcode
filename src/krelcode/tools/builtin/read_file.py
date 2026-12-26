@@ -18,7 +18,7 @@ from ..paths import (
     resolve_in_workspace,
 )
 from ...core.secret_guard import classify_secret_path, redact_secret_text
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 
 MAX_LINES = 2000          # 单次最多返回行数（可被 limit 覆盖到更小）
 MAX_LINE_CHARS = 2000     # 单行超长截断

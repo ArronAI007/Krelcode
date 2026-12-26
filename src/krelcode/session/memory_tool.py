@@ -19,7 +19,7 @@ from .memory_models import (
     memory_asset_allowed,
 )
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 
 StoreProvider = Union[MemoryStore, Callable[[], Optional[MemoryStore]]]
 

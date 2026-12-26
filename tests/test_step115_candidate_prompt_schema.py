@@ -12,8 +12,8 @@ from krelcode.agent.prompt.prompt_candidate import PROMPT_CANDIDATE_SCHEMA, Prom
 from krelcode.agent.prompt.prompt_lab import PromptLabService
 from krelcode.safety.tool_context import ToolContext
 from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
-from krelcode.tools.prompt import ToolPromptSpec
-from krelcode.tools.schema import validate_tool_arguments
+from krelcode.core.tool_prompt import ToolPromptSpec
+from krelcode.core.tool_schema import validate_tool_arguments
 
 
 _CANDIDATE_KEYS = {

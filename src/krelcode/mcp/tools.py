@@ -25,7 +25,7 @@ from ..contracts.tool import (
     ToolResult,
     ToolSideEffectContract,
 )
-from ..tools.schema import validate_tool_arguments
+from ..core.tool_schema import validate_tool_arguments
 from ..safety.security_flow import (
     evaluate_outbound,
     tool_data_classification,

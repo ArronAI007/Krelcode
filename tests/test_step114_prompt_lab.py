@@ -19,7 +19,7 @@ from krelcode.subagent.manager import SubagentManager
 from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot, ToolResult
 from krelcode.safety.tool_context import ToolContext
 from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.tools.registry import ToolRegistry
 
 

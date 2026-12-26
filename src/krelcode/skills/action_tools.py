@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from .manager import SkillManager
 from .tools import (
     ListSkillResourcesTool,

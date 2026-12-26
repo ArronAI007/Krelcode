@@ -8,7 +8,7 @@ from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult
 from krelcode.contracts.plan import PlanControlMode, PlanNodeStatus
 from krelcode.contracts.plan_ops import parse_plan_nodes, plan_snapshot_views, update_plan_control
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 
 ALLOWED_STATUSES = tuple(status.value for status in PlanNodeStatus)
 

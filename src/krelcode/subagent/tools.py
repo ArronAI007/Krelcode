@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Mapping, cast
 
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..contracts.delegation import DelegationFailurePolicy
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from .contracts import STATUS_PAUSED, STATUS_RUNNING, SubagentManagerPort
 from .delegation_collection import collect_delegations
 from .delegation_schema import (

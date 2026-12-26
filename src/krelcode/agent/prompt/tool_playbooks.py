@@ -22,7 +22,7 @@ from krelcode.agent.prompt.fragments import (
     TRUST_MANAGED,
     PromptFragment,
 )
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 
 TOOL_PLAYBOOK_VERSION = "1"
 TOOL_PLAYBOOK_SOURCE_PREFIX = "tool_playbook:"

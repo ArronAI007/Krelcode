@@ -33,9 +33,9 @@ from ...core.process import (
     stop_process_tree,
     terminate_process_tree,
 )
-from ..fsutils import truncate_middle
+from ...core.fsutils import truncate_middle
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
-from ..prompt import ToolPromptExample
+from ...core.tool_prompt import ToolPromptExample
 from ...safety.environment import (
     SENSITIVE_ENV_NAMES, SENSITIVE_ENV_PATTERNS, scrub_environment,
 )

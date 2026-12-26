@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional, cast
 
 from ..contracts.json import ToolExecutionData
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
-from ..tools.prompt import ToolPromptExample
+from ..core.tool_prompt import ToolPromptExample
 from ..core.secret_guard import classify_secret_path
 from .client import LSPError
 from .manager import LSPManager

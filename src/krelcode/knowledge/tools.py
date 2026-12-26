@@ -15,7 +15,7 @@ from krelcode.core.evidence import (
     EvidenceSource,
     render_knowledge_evidence_set,
 )
-from krelcode.tools.prompt import ToolPromptExample
+from krelcode.core.tool_prompt import ToolPromptExample
 
 
 class KnowledgeSearchTool:

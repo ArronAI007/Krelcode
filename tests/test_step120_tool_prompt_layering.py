@@ -52,7 +52,7 @@ from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.run_command import RunCommandTool
 from krelcode.contracts.tool import ToolResult
-from krelcode.tools.prompt import ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.tools.registry import ToolRegistry
 from krelcode.web.tools import WebFetchTool, WebSearchTool
 

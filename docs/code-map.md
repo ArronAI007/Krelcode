@@ -45,12 +45,15 @@ runtime 不 import agent；agent 不 import runtime；bootstrap 可 import 一�
 ## 4. 当前遗留债务：agent → tools/safety
 
 `tests/test_architecture.py::PACKAGE_ALLOWED_DEPENDENCIES` 仍允许 `agent -> tools/safety`，
-现状为 `agent_tools_imports = 24`、`agent_safety_imports = 24`（计数口径：AST 项目 import 语句），
+现状为 `agent_tools_imports = 13`、`agent_safety_imports = 24`（计数口径：AST 项目 import 语句），
 由 `architecture/baseline.toml` 的 `[pillar_edges]` 棘轮冻结（只降不升）。
 
 迁移路线（对齐 pi-agent-core 的"只认端口"）：
 
-1. **本轮已完成**：用 `[pillar_edges]` 棘轮冻结存量，禁止新增；
+1. **已完成**：用 `[pillar_edges]` 棘轮冻结存量，禁止新增；并把纯通用助手
+   `tools/prompt.py`、`tools/schema.py`、`tools/fsutils.py` 下沉到 `core/`
+   （`core/tool_prompt.py`、`core/tool_schema.py`、`core/fsutils.py`），
+   agent→tools 计数从 24 降到 13；
 2. **Phase 2**：把 agent 直接引用的具体符号逐类换成 `contracts/` 端口
    （`ToolRegistryPort`、`ApprovalPolicyPort`、`ToolDefinitionTrustPort`、
    `ExecutionRuntimeRouterPort`、权限模式表等），由 `bootstrap` 注入；

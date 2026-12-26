@@ -29,7 +29,7 @@ from ...contracts.tool_execution import (
     ToolResolverPort,
 )
 from ...core.messages import INVALID_ARGUMENTS_KEY
-from ..schema import validate_json_value, validate_tool_arguments
+from ...core.tool_schema import validate_json_value, validate_tool_arguments
 from ...safety.security_flow import (
     evaluate_outbound,
     tool_data_classification,

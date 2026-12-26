@@ -20,7 +20,7 @@ from krelcode.core.messages import Message
 from krelcode.llm.providers.anthropic import tool_specs_to_anthropic
 from krelcode.llm.providers.openai import tool_specs_to_openai
 from krelcode.contracts.tool import ToolResult
-from krelcode.tools.prompt import ToolPromptExample, ToolPromptSpec
+from krelcode.core.tool_prompt import ToolPromptExample, ToolPromptSpec
 from krelcode.tools.registry import ToolRegistry
 
 

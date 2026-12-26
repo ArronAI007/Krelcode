@@ -7,7 +7,7 @@ import json
 from typing import Dict, List, Optional, Tuple
 
 from krelcode.contracts.tool import SideEffectKind, Tool, ToolDescriptor
-from .prompt import ToolPromptSpec
+from ..core.tool_prompt import ToolPromptSpec
 
 
 class ToolRegistry:
