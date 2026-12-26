@@ -8,38 +8,19 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands import builtin_command_registry
-from krelcode.session.controller import SessionController
-from krelcode.session.memory import (
-    FRAGMENT_ID,
-    MAX_ENTRIES,
-    MemoryKind,
-    MemoryScope,
-    MemoryStore,
-    memory_texts_conflict,
-    sync_memory_fragment,
-)
-from krelcode.session.memory_candidates import (
-    AutoMemoryCoordinator,
-    AutoMemoryMode,
-    MemoryCandidate,
-    MemoryCandidateDraft,
-    MemoryCandidateExtractor,
-    MemoryCandidateQueue,
-    MemoryCandidateStatus,
-    MemoryCandidateTrigger,
-    MemoryEvidence,
-    MemoryTurnSnapshot,
-)
-from krelcode.safety.tool_context import ToolContext
-from krelcode.session.memory_tool import MemorySearchTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands import builtin_command_registry
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.memory import FRAGMENT_ID, MAX_ENTRIES, MemoryKind, MemoryScope, MemoryStore, memory_texts_conflict, sync_memory_fragment
+from krelcode.state.session.memory_candidates import AutoMemoryCoordinator, AutoMemoryMode, MemoryCandidate, MemoryCandidateDraft, MemoryCandidateExtractor, MemoryCandidateQueue, MemoryCandidateStatus, MemoryCandidateTrigger, MemoryEvidence, MemoryTurnSnapshot
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.state.session.memory_tool import MemorySearchTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_store(tmp_path: Path) -> MemoryStore:
@@ -110,7 +91,7 @@ def test_user_correction_extracts_a_candidate(tmp_path):
     coordinator, store, _loop = make_coordinator(tmp_path, mode="auto")
 
     report = coordinator.process_turn(
-        "不对，应该是 CLI 入口位于 src/krelcode/entrypoints/cli.py",
+        "不对，应该是 CLI 入口位于 src/krelcode/scheduling/entrypoints/cli.py",
         (Message.assistant("明白，已更正。"),),
         turn_id="correct-1",
     )
@@ -488,7 +469,7 @@ def test_run_finished_event_extracts_from_current_turn_only(tmp_path):
 
 
 def test_memory_mode_resolution_defaults_to_suggest_and_config_can_override():
-    from krelcode.bootstrap.composition import resolve_auto_memory_mode
+    from krelcode.scheduling.bootstrap.composition import resolve_auto_memory_mode
 
     assert resolve_auto_memory_mode(Namespace(), {}) is AutoMemoryMode.SUGGEST
     assert resolve_auto_memory_mode(
@@ -500,7 +481,7 @@ def test_memory_mode_resolution_defaults_to_suggest_and_config_can_override():
 
 
 def test_default_toolset_registers_memory_search_as_read_only(tmp_path):
-    from krelcode.bootstrap.composition import default_tools
+    from krelcode.scheduling.bootstrap.composition import default_tools
 
     store = make_store(tmp_path)
     registry = ToolRegistry(default_tools(store))

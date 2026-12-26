@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
-from krelcode.mcp.client import MCPClient, MCPError, MCPServerConfig
-from krelcode.mcp.supervisor import MCPSupervisor
-from krelcode.mcp.tools import discover_tools
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
+from krelcode.execution.mcp.client import MCPClient, MCPError, MCPServerConfig
+from krelcode.execution.mcp.supervisor import MCPSupervisor
+from krelcode.execution.mcp.tools import discover_tools
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
 CTX = ToolContext(workspace_root=Path("."))

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.tool.side_effect_runtime import record_side_effect_event
+from krelcode.decision.agent.turn.tool.side_effect_runtime import record_side_effect_event
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
     ExternalObjectObservation,
@@ -35,13 +35,9 @@ from krelcode.contracts.tool import (
 )
 from krelcode.core.events import ToolCallCompleted, ToolCallStarted
 from krelcode.core.messages import ToolCall
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.recovery_control import (
-    reconcile_authoritative_side_effects,
-)
-from krelcode.runtime.execution.task_state_control import (
-    unsafe_checkpoint_recovery,
-)
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.recovery_control import reconcile_authoritative_side_effects
+from krelcode.scheduling.runtime.execution.task_state_control import unsafe_checkpoint_recovery
 from krelcode.contracts.task_errors import (
     RuntimeSideEffectRecoveryRequired,
 )
@@ -557,9 +553,9 @@ def test_logical_operation_id_stabilizes_effect_identity_across_call_ids() -> No
 
 
 def test_builtin_tools_declare_side_effect_contracts() -> None:
-    from krelcode.tools.builtin.edit_file import EditFileTool
-    from krelcode.tools.builtin.job_tools import JobKillTool
-    from krelcode.tools.builtin.write_file import WriteFileTool
+    from krelcode.execution.tools.builtin.edit_file import EditFileTool
+    from krelcode.execution.tools.builtin.job_tools import JobKillTool
+    from krelcode.execution.tools.builtin.write_file import WriteFileTool
 
     write = ToolDescriptor.from_tool(WriteFileTool()).side_effect
     assert write.kind is SideEffectKind.FILE_MUTATION
@@ -609,7 +605,7 @@ def test_declared_scope_label_is_accepted_only_with_proof() -> None:
 
 
 def test_explicit_operation_id_argument_overrides_path_and_call_id() -> None:
-    from krelcode.tools.builtin.write_file import WriteFileTool
+    from krelcode.execution.tools.builtin.write_file import WriteFileTool
 
     class Registry:
         def descriptor(self, name: str) -> ToolDescriptor | None:

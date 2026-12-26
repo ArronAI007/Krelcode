@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEngine
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEngine
 from krelcode.core.errors import LLMError
 from krelcode.core.events import (
     LLMStreamDelta,
@@ -16,11 +16,11 @@ from krelcode.core.events import (
     RunStarted,
 )
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.base import StreamFinished, TextDelta
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.decision.llm.base import StreamFinished, TextDelta
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_loop(provider, tmp_path):

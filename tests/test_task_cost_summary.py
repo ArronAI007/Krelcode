@@ -16,10 +16,7 @@ from krelcode.contracts.task_observability import (
     TaskCostSummaryComponent,
     TaskCostSummaryEntry,
 )
-from krelcode.gateway.task_cost import (
-    TaskCostSummaryProjector,
-    build_task_cost_summary,
-)
+from krelcode.scheduling.gateway.task_cost import TaskCostSummaryProjector, build_task_cost_summary
 
 
 def _attempt() -> GatewayAttemptMetrics:

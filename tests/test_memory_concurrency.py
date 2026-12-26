@@ -9,15 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.session.memory import MemoryRevisionConflict, MemoryStore
-from krelcode.session.memory_candidate_models import (
-    MemoryCandidateDraft,
-    MemoryCandidateTrigger,
-)
-from krelcode.session.memory_candidate_queue import (
-    MemoryCandidateQueue,
-    MemoryCandidateRevisionConflict,
-)
+from krelcode.state.session.memory import MemoryRevisionConflict, MemoryStore
+from krelcode.state.session.memory_candidate_models import MemoryCandidateDraft, MemoryCandidateTrigger
+from krelcode.state.session.memory_candidate_queue import MemoryCandidateQueue, MemoryCandidateRevisionConflict
 
 
 def test_memory_optimistic_revision_rejects_stale_writer(tmp_path: Path) -> None:
@@ -51,7 +45,7 @@ def test_memory_store_serializes_writers_across_processes(tmp_path: Path) -> Non
     code = (
         "import sys;"
         "from pathlib import Path;"
-        "from krelcode.session.memory import MemoryStore;"
+        "from krelcode.state.session.memory import MemoryStore;"
         f"s=MemoryStore(Path({str(workspace)!r}),"
         f"user_path=Path({str(tmp_path / 'user.jsonl')!r}));"
         "i=sys.argv[1];"

@@ -7,13 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.replay.loop_state import (
-    AgentLoopStateMachine,
-    LoopTransitionError,
-)
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.application.acceptance import DefaultAcceptanceEvaluator
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.replay.loop_state import AgentLoopStateMachine, LoopTransitionError
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.application.acceptance import DefaultAcceptanceEvaluator
 from krelcode.contracts.acceptance import AcceptanceStatus
 from krelcode.contracts.agent import AgentContractFactory
 from krelcode.contracts.application import (
@@ -31,13 +28,13 @@ from krelcode.core.events import (
     ObservationRecorded,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.governance.control_plane import DefaultControlPlane
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.policy import ToolPermissionPolicy
+from krelcode.decision.governance.control_plane import DefaultControlPlane
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.policy import ToolPermissionPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class WriteTool:

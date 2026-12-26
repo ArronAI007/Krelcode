@@ -220,8 +220,8 @@ http://127.0.0.1:8765/?token=…#run=1797070413-e58…&trace=1797070413-e58…&s
 
 相关代码：
 
-- `src/krelcode/webui/server.py`（路由与鉴权）
-- `src/krelcode/webui/event_filters.py`（过滤 / trace 聚合 / 链路树）
-- `src/krelcode/webui/failure_bundle.py`（失败快照包）
-- `src/krelcode/bootstrap/composition/webui_live.py`（CLI 实时投影）
+- `src/krelcode/interfaces/webui/server.py`（路由与鉴权）
+- `src/krelcode/interfaces/webui/event_filters.py`（过滤 / trace 聚合 / 链路树）
+- `src/krelcode/interfaces/webui/failure_bundle.py`（失败快照包）
+- `src/krelcode/scheduling/bootstrap/composition/webui_live.py`（CLI 实时投影）
 - `src/krelcode/observability/journal.py`（磁盘 journal：manifest + events.jsonl）

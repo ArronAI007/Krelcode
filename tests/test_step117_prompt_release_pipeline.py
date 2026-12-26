@@ -9,34 +9,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
-from krelcode.agent.prompt.prompt_candidate import PromptCandidate
-from krelcode.agent.prompt.prompt_release import build_prompt_release
-from krelcode.agent.prompt.prompt_release_pipeline import PromptPipelineError, PromptPipelineRequest, PromptPipelineStageStatus, PromptProposalState, PromptReleaseApprovalService, PromptReleasePipeline, PromptReleaseProposalStore
-from krelcode.agent.prompts import (
-    CURRENT_PROMPT_RELEASE,
-    FROZEN_PROMPT_RELEASE_HASH,
-    PROMPT_BASE_SECTIONS,
-    PROMPT_PROFILES,
-)
-from krelcode.benchmarks import (
-    BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
-    FROZEN_PROMPT_PARITY_SUITE_HASH,
-    PROMPT_PARITY_CONTRACT,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorReport,
-    BehaviorTrialResult,
-    PromptParityBaseline,
-)
-from krelcode.governance.change_pipeline import DefaultAdmissionGate
-from krelcode.session.commands import CommandRegistry, CommandRequest
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.prompt_release_ops import handle_prompt_release
-from krelcode.skills.manager import BUILTIN_SKILL_ROOT, SkillManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
+from krelcode.decision.agent.prompt.prompt_candidate import PromptCandidate
+from krelcode.decision.agent.prompt.prompt_release import build_prompt_release
+from krelcode.decision.agent.prompt.prompt_release_pipeline import PromptPipelineError, PromptPipelineRequest, PromptPipelineStageStatus, PromptProposalState, PromptReleaseApprovalService, PromptReleasePipeline, PromptReleaseProposalStore
+from krelcode.decision.agent.prompts import CURRENT_PROMPT_RELEASE, FROZEN_PROMPT_RELEASE_HASH, PROMPT_BASE_SECTIONS, PROMPT_PROFILES
+from krelcode.scheduling.benchmarks import BEHAVIOR_BENCHMARK_SCHEMA_VERSION, FROZEN_PROMPT_PARITY_SUITE_HASH, PROMPT_PARITY_CONTRACT, BehaviorCheck, BehaviorMetric, BehaviorReport, BehaviorTrialResult, PromptParityBaseline
+from krelcode.decision.governance.change_pipeline import DefaultAdmissionGate
+from krelcode.state.session.commands import CommandRegistry, CommandRequest
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.prompt_release_ops import handle_prompt_release
+from krelcode.execution.skills.manager import BUILTIN_SKILL_ROOT, SkillManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.decision.agent.prompt.prompt_lab_tool import PromptLabTool
 
 
 def _candidate(

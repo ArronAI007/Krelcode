@@ -6,25 +6,19 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.context import ContextOptions, build_workspace_context_bundle
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_source import ContextRequest, DirectoryRulesContextSource
-from krelcode.agent.prompt.fragments import STABILITY_SESSION, PromptFragmentRegistry, agent_definition_fragment, base_fragment
-from krelcode.agent.turn.assemble.intent import TurnIntent
-from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.rules import (
-    RuleLimits,
-    RuleLoader,
-    RuleScope,
-    extract_rule_targets,
-    load_rules,
-)
-from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
+from krelcode.decision.agent.context import ContextOptions, build_workspace_context_bundle
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_source import ContextRequest, DirectoryRulesContextSource
+from krelcode.decision.agent.prompt.fragments import STABILITY_SESSION, PromptFragmentRegistry, agent_definition_fragment, base_fragment
+from krelcode.decision.agent.turn.assemble.intent import TurnIntent
+from krelcode.decision.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.decision.agent.rules import RuleLimits, RuleLoader, RuleScope, extract_rule_targets, load_rules
+from krelcode.decision.agent.turn.assemble.runtime_state_models import AgentRuntimeState
 from krelcode.core.messages import Message, ToolCall
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.context_ops import handle_context
-from krelcode.session.commands.types import CommandRequest
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.context_ops import handle_context
+from krelcode.state.session.commands.types import CommandRequest
 
 
 def _home(tmp_path: Path) -> Path:
@@ -329,8 +323,8 @@ def test_context_rules_command_reports_scopes_imports_and_issues(tmp_path):
 
 
 def test_build_loop_injects_directory_rule_before_first_model_call(tmp_path):
-    from krelcode.bootstrap.composition import build_loop, build_parser
-    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
+    from krelcode.decision.llm.providers.mock import MockProvider
 
     ws = tmp_path / "repo"
     (ws / "src").mkdir(parents=True)

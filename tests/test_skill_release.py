@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-import krelcode.skills.release as release_module
-from krelcode.skills import SkillError, SkillManager, SkillReleaseStore
+import krelcode.execution.skills.release as release_module
+from krelcode.execution.skills import SkillError, SkillManager, SkillReleaseStore
 
 
 def test_skill_release_records_versions_and_rolls_back(tmp_path: Path) -> None:

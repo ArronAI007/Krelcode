@@ -1,4 +1,4 @@
-> 本文基于 Krelcode 当前仓库实现整理（版本 `0.81.0`），以**长期 Agent Memory**（`src/krelcode/session/memory*.py`）为核心，同时覆盖与它同属“广义记忆/上下文”家族的 Working Context、对话历史与 Structured Compact、Knowledge / Code Graph、Media Memory、Checkpoint/Resume/Fork/Rewind 以及统一 Prompt 注入与缓存机制，因为它们共享同一个 Evidence 边界与注入通道。产品语义的命令/配置速查见 [`docs/context-and-memory.md`](context-and-memory.md)。
+> 本文基于 Krelcode 当前仓库实现整理（版本 `0.81.0`），以**长期 Agent Memory**（`src/krelcode/state/session/memory*.py`）为核心，同时覆盖与它同属“广义记忆/上下文”家族的 Working Context、对话历史与 Structured Compact、Knowledge / Code Graph、Media Memory、Checkpoint/Resume/Fork/Rewind 以及统一 Prompt 注入与缓存机制，因为它们共享同一个 Evidence 边界与注入通道。产品语义的命令/配置速查见 [`docs/context-and-memory.md`](context-and-memory.md)。
 
 ---
 
@@ -882,41 +882,41 @@ revalidate_on_search = true
 
 | 模块 | 职责 |
 |---|---|
-| `src/krelcode/session/memory.py` | `MemoryStore` 门面与公共 API 聚合 |
-| `src/krelcode/session/memory_models.py` | `MemoryEntry`、枚举、限额、结构校验、生命周期分数、AssetEnvelope 构造 |
-| `src/krelcode/session/memory_base.py` | Mixin 协作类型契约（宿主属性/方法声明） |
-| `src/krelcode/session/memory_storage.py` | JSONL 读写、锁/revision、增删改、search、压缩、原子写 |
-| `src/krelcode/session/memory_views.py` | `MEMORY.md` 索引与 `topics/*.md` 派生视图 |
-| `src/krelcode/session/memory_context.py` | Evidence 投影、index_view、旧版注入视图 |
-| `src/krelcode/session/memory_migration.py` | 幂等迁移与备份 |
-| `src/krelcode/session/memory_retrieval.py` | 打分模型、可解释 breakdown、本地 BM25/哈希嵌入/实体关系适配器、RRF |
-| `src/krelcode/session/memory_time_utils.py` / `memory_temporal.py` | 时序解析、`memory_temporally_active`、`invalidate()` mixin 与 `search_entry_allowed` |
-| `src/krelcode/session/memory_tool.py` | 只读 `memory_search` 工具 |
-| `src/krelcode/session/memory_candidate_*.py` | 候选提取、队列、协调、模型与审核 |
-| `src/krelcode/session/memory_dream.py` | AutoDream 离线治理 |
-| `src/krelcode/session/memory_lifecycle.py` / `memory_tombstones.py` / `memory_revalidation.py` | 生命周期、墓碑、再验证 |
-| `src/krelcode/session/memory_lineage.py` | lineage 审计与 recorder |
-| `src/krelcode/session/memory_metadata_index.py` | 派生元数据索引与延迟指标 |
-| `src/krelcode/session/memory_recall_eval.py` / `memory_ab_eval.py` | 召回评测与 coding-agent A/B 评测 |
-| `src/krelcode/session/memory_utils.py` | 文本规范化、脱敏、冲突检测、topic slug、digest |
-| `src/krelcode/session/memory_record_codec.py` | 记录编码/解码与 schema 兼容 |
+| `src/krelcode/state/session/memory.py` | `MemoryStore` 门面与公共 API 聚合 |
+| `src/krelcode/state/session/memory_models.py` | `MemoryEntry`、枚举、限额、结构校验、生命周期分数、AssetEnvelope 构造 |
+| `src/krelcode/state/session/memory_base.py` | Mixin 协作类型契约（宿主属性/方法声明） |
+| `src/krelcode/state/session/memory_storage.py` | JSONL 读写、锁/revision、增删改、search、压缩、原子写 |
+| `src/krelcode/state/session/memory_views.py` | `MEMORY.md` 索引与 `topics/*.md` 派生视图 |
+| `src/krelcode/state/session/memory_context.py` | Evidence 投影、index_view、旧版注入视图 |
+| `src/krelcode/state/session/memory_migration.py` | 幂等迁移与备份 |
+| `src/krelcode/state/session/memory_retrieval.py` | 打分模型、可解释 breakdown、本地 BM25/哈希嵌入/实体关系适配器、RRF |
+| `src/krelcode/state/session/memory_time_utils.py` / `memory_temporal.py` | 时序解析、`memory_temporally_active`、`invalidate()` mixin 与 `search_entry_allowed` |
+| `src/krelcode/state/session/memory_tool.py` | 只读 `memory_search` 工具 |
+| `src/krelcode/state/session/memory_candidate_*.py` | 候选提取、队列、协调、模型与审核 |
+| `src/krelcode/state/session/memory_dream.py` | AutoDream 离线治理 |
+| `src/krelcode/state/session/memory_lifecycle.py` / `memory_tombstones.py` / `memory_revalidation.py` | 生命周期、墓碑、再验证 |
+| `src/krelcode/state/session/memory_lineage.py` | lineage 审计与 recorder |
+| `src/krelcode/state/session/memory_metadata_index.py` | 派生元数据索引与延迟指标 |
+| `src/krelcode/state/session/memory_recall_eval.py` / `memory_ab_eval.py` | 召回评测与 coding-agent A/B 评测 |
+| `src/krelcode/state/session/memory_utils.py` | 文本规范化、脱敏、冲突检测、topic slug、digest |
+| `src/krelcode/state/session/memory_record_codec.py` | 记录编码/解码与 schema 兼容 |
 | `src/krelcode/contracts/memory_governance.py` | `MemoryAccessGrant` 权限契约（纯函数） |
-| `src/krelcode/agent/context/context_source.py` | `MemoryContextSource` / `RetrievedMemoryContextSource` |
-| `src/krelcode/agent/prompt/memory_contract.py` | L5 `memory:lifecycle-contract` Prompt 合约 |
+| `src/krelcode/decision/agent/context/context_source.py` | `MemoryContextSource` / `RetrievedMemoryContextSource` |
+| `src/krelcode/decision/agent/prompt/memory_contract.py` | L5 `memory:lifecycle-contract` Prompt 合约 |
 | `src/krelcode/core/evidence.py` | Evidence/Instruction 分权与统一 envelope |
 | `src/krelcode/core/context_events.py` | Memory 事件类型 |
-| `src/krelcode/session/stream_json_memory.py` | stream-json 事件映射 |
+| `src/krelcode/state/session/stream_json_memory.py` | stream-json 事件映射 |
 | `scripts/memory_mcp.py` | 只读 MCP stdio 桥（index/topics/search + 候选提案） |
-| `src/krelcode/session/commands/handlers/memory_ops.py` | `/memory` 命令处理 |
-| `src/krelcode/session/commands/handlers/memory_temporal_ops.py` | `/memory invalidate` 与 `--as-of` 搜索命令 |
-| `src/krelcode/bootstrap/composition/foundation.py` / `runtime.py` / `tools.py` | 生产装配（store/适配器/lineage/AutoMemory/Dream/工具注册） |
-| `src/krelcode/agent/context/working_context.py` / `working_context_source.py` | Working Context 存储与动态 runtime ContextLayer |
-| `src/krelcode/agent/context/compression.py` / `compact_summary.py` / `summary_chunking.py` | Tool Microcompact、Structured Compact v2 与分块摘要 |
-| `src/krelcode/agent/context/compact_scheduler.py` / `context_checkpoint_store.py` | 后台压缩与压缩前现场 checkpoint（kind=compact） |
-| `src/krelcode/knowledge/*.py` / `agent/context/knowledge_context_source.py` | 版本化 Knowledge 索引、混合检索与 L7 Evidence 注入 |
-| `src/krelcode/session/media_memory.py` / `media_memory_tool.py` / `contracts/media_memory.py` | 多模态 Artifact + 文本投影记忆与 `media_memory_ingest` 工具 |
-| `src/krelcode/agent/context/context_checkpoint*.py` / `contracts/state.py` / `storage/state_store.py` | Context/Compact/State checkpoint 与恢复事务边界 |
-| `src/krelcode/session/rewind.py` / `restore.py` | Resume/Fork/Rewind 现场恢复协调 |
+| `src/krelcode/state/session/commands/handlers/memory_ops.py` | `/memory` 命令处理 |
+| `src/krelcode/state/session/commands/handlers/memory_temporal_ops.py` | `/memory invalidate` 与 `--as-of` 搜索命令 |
+| `src/krelcode/scheduling/bootstrap/composition/foundation.py` / `runtime.py` / `tools.py` | 生产装配（store/适配器/lineage/AutoMemory/Dream/工具注册） |
+| `src/krelcode/decision/agent/context/working_context.py` / `working_context_source.py` | Working Context 存储与动态 runtime ContextLayer |
+| `src/krelcode/decision/agent/context/compression.py` / `compact_summary.py` / `summary_chunking.py` | Tool Microcompact、Structured Compact v2 与分块摘要 |
+| `src/krelcode/decision/agent/context/compact_scheduler.py` / `context_checkpoint_store.py` | 后台压缩与压缩前现场 checkpoint（kind=compact） |
+| `src/krelcode/state/knowledge/*.py` / `agent/context/knowledge_context_source.py` | 版本化 Knowledge 索引、混合检索与 L7 Evidence 注入 |
+| `src/krelcode/state/session/media_memory.py` / `media_memory_tool.py` / `contracts/media_memory.py` | 多模态 Artifact + 文本投影记忆与 `media_memory_ingest` 工具 |
+| `src/krelcode/decision/agent/context/context_checkpoint*.py` / `contracts/state.py` / `storage/state_store.py` | Context/Compact/State checkpoint 与恢复事务边界 |
+| `src/krelcode/state/session/rewind.py` / `restore.py` | Resume/Fork/Rewind 现场恢复协调 |
 
 ---
 
@@ -1050,7 +1050,7 @@ Working Context 与长期 Memory 的边界由存储层硬性约束：`MemoryStor
 
 ### 19.1 独立于 Memory 的版本化知识
 
-Knowledge 回答“外部既有文档/组织知识写了什么”，与“模型运行中学到的长期记忆”不同，实现在 `src/krelcode/knowledge/`：
+Knowledge 回答“外部既有文档/组织知识写了什么”，与“模型运行中学到的长期记忆”不同，实现在 `src/krelcode/state/knowledge/`：
 
 - 默认扫描 `<workspace>/.krelcode/knowledge/**/*.md|txt|rst` 与 `~/.krelcode/knowledge/**`，可通过 `[knowledge].organization_path` 增加组织目录；
 - 同名 `*.meta.json` sidecar 声明 `title/version/tags/acl/expires_at/updated_at` 等元数据；检索前执行 scope、ACL、tag、freshness 过滤，过期默认不注入；

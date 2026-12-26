@@ -12,21 +12,15 @@ from typing import Mapping, Sequence
 
 import pytest
 
-from krelcode.channel.bindings import LocalChannelBindingStore
-from krelcode.channel.feishu import (
-    FeishuChannelConnector,
-    FeishuConnectorConfig,
-)
-from krelcode.channel.feishu_gateway import (
-    FeishuGatewayConfig,
-    build_feishu_gateway,
-)
-from krelcode.channel.feishu_gateway_state import FeishuGatewayStateStore
-from krelcode.channel.feishu_task_pump import FeishuTaskEventPump
-from krelcode.channel.identity import StaticChannelIdentityResolver
-from krelcode.channel.input import ChannelInputNormalizer
-from krelcode.channel.render import ChannelEventRenderer
-from krelcode.channel.service import ChannelService
+from krelcode.interfaces.channel.bindings import LocalChannelBindingStore
+from krelcode.interfaces.channel.feishu import FeishuChannelConnector, FeishuConnectorConfig
+from krelcode.interfaces.channel.feishu_gateway import FeishuGatewayConfig, build_feishu_gateway
+from krelcode.interfaces.channel.feishu_gateway_state import FeishuGatewayStateStore
+from krelcode.interfaces.channel.feishu_task_pump import FeishuTaskEventPump
+from krelcode.interfaces.channel.identity import StaticChannelIdentityResolver
+from krelcode.interfaces.channel.input import ChannelInputNormalizer
+from krelcode.interfaces.channel.render import ChannelEventRenderer
+from krelcode.interfaces.channel.service import ChannelService
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.channel import (
     ChannelBinding,

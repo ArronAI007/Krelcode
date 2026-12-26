@@ -3,13 +3,8 @@
 import json
 import stat
 
-from krelcode.ui.editor import (
-    EditBuffer,
-    HistorySearch,
-    InputHistory,
-    sanitize_pasted_text,
-)
-from krelcode.ui.queue import PromptQueue
+from krelcode.interfaces.ui.editor import EditBuffer, HistorySearch, InputHistory, sanitize_pasted_text
+from krelcode.interfaces.ui.queue import PromptQueue
 
 
 def test_edit_buffer_cursor_motion_and_deletion():

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.bootstrap.composition import build_loop, build_parser
-from krelcode.bootstrap.composition import RuntimeServiceBinder
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
+from krelcode.scheduling.bootstrap.composition import RuntimeServiceBinder
 
 
 def test_runtime_service_binder_reaches_all_sensitive_boundaries(tmp_path):

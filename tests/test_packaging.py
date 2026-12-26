@@ -25,7 +25,7 @@ def test_pyproject_metadata():
     assert any(item.startswith("tree-sitter-javascript>=") for item in syntax_extra)
     assert any(item.startswith("tree-sitter-typescript>=") for item in syntax_extra)
     # 控制台入口
-    assert project["scripts"]["krelcode"] == "krelcode.entrypoints.cli:main"
+    assert project["scripts"]["krelcode"] == "krelcode.scheduling.entrypoints.cli:main"
     # 版本单一来源：src/krelcode/__init__.py 是唯一 owner，pyproject 动态读取。
     import krelcode
     assert "version" not in project
@@ -36,7 +36,7 @@ def test_pyproject_metadata():
 
 
 def test_entry_point_callable():
-    from krelcode.entrypoints.cli import main
+    from krelcode.scheduling.entrypoints.cli import main
     assert callable(main)
 
 
@@ -51,7 +51,7 @@ def test_ctrl_c_exits_cleanly(monkeypatch):
 
 
 def test_version_flag(capsys):
-    from krelcode.bootstrap.composition import build_parser
+    from krelcode.scheduling.bootstrap.composition import build_parser
     parser = build_parser()
     with pytest.raises(SystemExit) as ei:
         parser.parse_args(["--version"])
@@ -88,7 +88,7 @@ def _windows_platform():
 
 def test_terminate_posix_uses_killpg(monkeypatch):
     import krelcode.core.process as process_module
-    from krelcode.tools.builtin.run_command import _terminate_process_tree
+    from krelcode.execution.tools.builtin.run_command import _terminate_process_tree
     calls = []
     monkeypatch.setattr(
         process_module, "current_process_platform", _posix_platform)
@@ -102,7 +102,7 @@ def test_terminate_posix_uses_killpg(monkeypatch):
 
 def test_terminate_posix_killpg_failure_falls_back(monkeypatch):
     import krelcode.core.process as process_module
-    from krelcode.tools.builtin.run_command import _terminate_process_tree
+    from krelcode.execution.tools.builtin.run_command import _terminate_process_tree
     monkeypatch.setattr(
         process_module, "current_process_platform", _posix_platform)
     monkeypatch.setattr(os, "getpgid", lambda pid: 999)
@@ -116,7 +116,7 @@ def test_terminate_posix_killpg_failure_falls_back(monkeypatch):
 
 def test_terminate_windows_fallback(monkeypatch):
     import krelcode.core.process as process_module
-    from krelcode.tools.builtin.run_command import _terminate_process_tree
+    from krelcode.execution.tools.builtin.run_command import _terminate_process_tree
     monkeypatch.setattr(
         process_module, "current_process_platform", _windows_platform)
     monkeypatch.setattr(
@@ -130,9 +130,9 @@ def test_terminate_windows_fallback(monkeypatch):
 # -- /compact 强制压缩 ---------------------------------------------------------------------------
 
 def test_force_compress_under_budget():
-    from krelcode.agent.context.compression import SUMMARY_PREFIX, ContextManager
+    from krelcode.decision.agent.context.compression import SUMMARY_PREFIX, ContextManager
     from krelcode.core.messages import Message
-    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.decision.llm.providers.mock import MockProvider
 
     history = [Message.system("SYS")]
     for i in range(10):
@@ -154,7 +154,7 @@ def test_force_compress_under_budget():
 def test_parser_help_renders():
     """守护：argparse 会对 help 字符串做 %% 插值，
     字面 % 未转义会在渲染 --help 时抛 ValueError（Step 38 抓到的潜在 bug）。"""
-    from krelcode.bootstrap.composition import build_parser
+    from krelcode.scheduling.bootstrap.composition import build_parser
     text = build_parser().format_help()
     assert "--context-tokens" in text and "75%" in text
     assert "--output-format" in text and "review" in text

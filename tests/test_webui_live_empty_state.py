@@ -16,7 +16,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-STATIC = ROOT / "src" / "krelcode" / "webui" / "static"
+STATIC = ROOT / "src" / "krelcode" / "interfaces" / "webui" / "static"
 
 
 def _app_js() -> str:
@@ -129,7 +129,7 @@ def test_tools_panel_uses_a_wrapping_form_not_the_kv_grid() -> None:
 
 def test_status_vocabulary_matches_backend_store() -> None:
     """前端空态依赖的状态词必须与后端实际产出的集合一致。"""
-    store = (ROOT / "src" / "krelcode" / "webui" / "store.py").read_text(
+    store = (ROOT / "src" / "krelcode" / "interfaces" / "webui" / "store.py").read_text(
         encoding="utf-8")
     produced: set[str] = set()
     for line in store.splitlines():

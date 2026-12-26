@@ -23,21 +23,14 @@ from krelcode.contracts.environment_models import (
     PackageRequirement,
     PersistencePolicy,
 )
-from krelcode.runtime.environment.artifacts import EnvironmentArtifactTransfer
-from krelcode.runtime.environment.conformance import EnvironmentContractConformance
-from krelcode.runtime.environment.events import (
-    EnvironmentAuditLog,
-    EnvironmentBusEventSink,
-    EnvironmentEventRecorder,
-)
-from krelcode.runtime.environment.lifecycle import (
-    EnvironmentLifecycleDriver,
-    EnvironmentLifecycleError,
-)
-from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
-from krelcode.runtime.environment.pool import EnvironmentPool
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.artifact_store import LocalArtifactStore
+from krelcode.scheduling.runtime.environment.artifacts import EnvironmentArtifactTransfer
+from krelcode.scheduling.runtime.environment.conformance import EnvironmentContractConformance
+from krelcode.scheduling.runtime.environment.events import EnvironmentAuditLog, EnvironmentBusEventSink, EnvironmentEventRecorder
+from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecycleDriver, EnvironmentLifecycleError
+from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.environment.pool import EnvironmentPool
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.state.storage.artifact_store import LocalArtifactStore
 
 
 def isolated_contract(

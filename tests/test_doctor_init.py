@@ -164,7 +164,7 @@ def test_report_and_exit_code(tmp_path, monkeypatch):
 
 
 def test_cli_doctor_and_init(tmp_path, capsys, monkeypatch):
-    from krelcode.entrypoints.main import main
+    from krelcode.scheduling.entrypoints.main import main
 
     # init：创建两个模板
     assert main(["init", "--workspace", str(tmp_path)]) == 0
@@ -238,7 +238,7 @@ def test_quarantine_moves_only_unreadable_records(tmp_path):
 
 
 def test_cli_doctor_quarantines_stale_state(tmp_path, capsys):
-    from krelcode.entrypoints.main import main
+    from krelcode.scheduling.entrypoints.main import main
 
     _stale_task_state(tmp_path)
     rc = main(["doctor", "--workspace", str(tmp_path)])

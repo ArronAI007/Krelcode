@@ -14,9 +14,9 @@ from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
-from krelcode.gateway.agent import AgentGateway, AgentRoute, AgentRouteHealth
-from krelcode.gateway.audit import InMemoryGatewayAudit
-from krelcode.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.agent import AgentGateway, AgentRoute, AgentRouteHealth
+from krelcode.scheduling.gateway.audit import InMemoryGatewayAudit
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
 
 
 class FakeExecutor(RuntimeTaskExecutorPort):

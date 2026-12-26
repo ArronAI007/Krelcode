@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.assemble.runtime_environment_query import EnvironmentQueryMixin
-from krelcode.agent.turn.assemble.runtime_environment_start import EnvironmentStartMixin
-from krelcode.agent.turn.assemble.runtime_environment_support import _restore_expectation
+from krelcode.decision.agent.turn.assemble.runtime_environment_query import EnvironmentQueryMixin
+from krelcode.decision.agent.turn.assemble.runtime_environment_start import EnvironmentStartMixin
+from krelcode.decision.agent.turn.assemble.runtime_environment_support import _restore_expectation
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
     EnvironmentInstance,
@@ -29,28 +29,19 @@ from krelcode.contracts.environment_models import (
     PersistencePolicy,
 )
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
-from krelcode.runtime.environment.pool import EnvironmentPool
-from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
-from krelcode.runtime.environment.mounts import (
-    WorkspaceMountError,
-    apply_workspace_mounts,
-)
-from krelcode.storage.workspace_retention import (
-    WorkspaceRetentionPolicy,
-    WorkspaceRetentionReaper,
-)
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.project_workspace_store import (
-    LocalPartitionedProjectWorkspaceStore,
-    LocalProjectWorkspaceStore,
-)
+from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from krelcode.scheduling.runtime.environment.pool import EnvironmentPool
+from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.environment.mounts import WorkspaceMountError, apply_workspace_mounts
+from krelcode.state.storage.workspace_retention import WorkspaceRetentionPolicy, WorkspaceRetentionReaper
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.state.storage.project_workspace_store import LocalPartitionedProjectWorkspaceStore, LocalProjectWorkspaceStore
 from krelcode.contracts.workspace_runtime import (
     WorkspaceLeaseAcquireMode,
     WorkspaceLeaseConflict,
 )
-from krelcode.storage.session_affinity_store import LocalSessionAffinityStore
-from krelcode.storage.artifact_store import LocalArtifactStore
+from krelcode.state.storage.session_affinity_store import LocalSessionAffinityStore
+from krelcode.state.storage.artifact_store import LocalArtifactStore
 from krelcode.contracts.waiting import WaitExecutionPolicy
 from krelcode.contracts.workspace_lifecycle import (
     ProjectWorkspace,

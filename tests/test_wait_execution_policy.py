@@ -22,17 +22,14 @@ from krelcode.contracts.waiting import (
     WakeEvent,
 )
 from krelcode.contracts.workspace_lifecycle import WorkspaceContinuation
-from krelcode.agent.turn.tool.wait_executor import WaitRecordExecutor
-from krelcode.agent.turn.tool.wait_resume import WaitResumeVerifier
-from krelcode.agent.turn.tool.waiting_policy import decide_wait_execution
-from krelcode.agent.turn.tool.wait_projection import record_wait_record
-from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
-from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.storage.wake_store import LocalWakeInbox
-from krelcode.storage.workspace_retention import (
-    WorkspaceRetentionPolicy,
-    WorkspaceRetentionReaper,
-)
+from krelcode.decision.agent.turn.tool.wait_executor import WaitRecordExecutor
+from krelcode.decision.agent.turn.tool.wait_resume import WaitResumeVerifier
+from krelcode.decision.agent.turn.tool.waiting_policy import decide_wait_execution
+from krelcode.decision.agent.turn.tool.wait_projection import record_wait_record
+from krelcode.state.storage.project_workspace_store import LocalProjectWorkspaceStore
+from krelcode.state.storage.wait_store import LocalWaitRecordStore
+from krelcode.state.storage.wake_store import LocalWakeInbox
+from krelcode.state.storage.workspace_retention import WorkspaceRetentionPolicy, WorkspaceRetentionReaper
 
 
 def _capabilities(**overrides: object) -> EnvironmentCapabilities:

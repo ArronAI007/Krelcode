@@ -6,22 +6,22 @@ import asyncio
 import hashlib
 from pathlib import Path
 
-from krelcode.agent.context import ContextSection, WorkspaceContext
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_source import CATEGORY_MEMORY, CATEGORY_RUNTIME, CATEGORY_SYSTEM, CATEGORY_WORKSPACE, ContextLayer, ContextRequest, ContextTokenContribution, PromptSnapshotContextSource, ToolDirectoryContextSource, default_context_sources
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment, workspace_fragments
-from krelcode.agent.turn.assemble.intent import TurnIntent
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.context_ops import handle_context
-from krelcode.session.commands.types import CommandRequest
+from krelcode.decision.agent.context import ContextSection, WorkspaceContext
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_source import CATEGORY_MEMORY, CATEGORY_RUNTIME, CATEGORY_SYSTEM, CATEGORY_WORKSPACE, ContextLayer, ContextRequest, ContextTokenContribution, PromptSnapshotContextSource, ToolDirectoryContextSource, default_context_sources
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragment, workspace_fragments
+from krelcode.decision.agent.turn.assemble.intent import TurnIntent
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.context_ops import handle_context
+from krelcode.state.session.commands.types import CommandRequest
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.core.messages import Message
 
 

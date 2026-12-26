@@ -10,25 +10,19 @@ from types import SimpleNamespace
 
 from fakes import FakeTransport, sse
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import (
     EventBus, LLMStreamDelta, LLMThinkingDelta, RunFinished, RunStarted,
 )
 from krelcode.core.messages import Message
-from krelcode.llm import collect
-from krelcode.llm.base import StreamFinished, TextDelta, ThinkingDelta
-from krelcode.llm.providers.anthropic import AnthropicProvider
-from krelcode.llm.providers.openai import OpenAIProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.render import (
-    THINKING_COLLAPSED,
-    THINKING_MARK,
-    THINKING_COLLAPSED_CLICKABLE,
-    THINKING_LIVE,
-    StreamRenderer,
-)
+from krelcode.decision.llm import collect
+from krelcode.decision.llm.base import StreamFinished, TextDelta, ThinkingDelta
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.providers.openai import OpenAIProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.render import THINKING_COLLAPSED, THINKING_MARK, THINKING_COLLAPSED_CLICKABLE, THINKING_LIVE, StreamRenderer
 
 
 # -- OpenAI 兼容：reasoning_content / reasoning -------------------------------------------------
@@ -113,7 +107,7 @@ def test_anthropic_thinking_blocks():
 class ThinkingMockProvider:
     name = "think-mock"
     model = "m"
-    from krelcode.llm.base import ProviderCapabilities
+    from krelcode.decision.llm.base import ProviderCapabilities
     capabilities = ProviderCapabilities()
 
     async def stream(self, messages, tools=None):
@@ -237,7 +231,7 @@ def test_new_run_clears_previous_thinking():
 
 
 def test_thinking_slash_command_expands_cached_markdown(tmp_path):
-    from krelcode.ui.repl import _handle_command
+    from krelcode.interfaces.ui.repl import _handle_command
 
     buf = Buf()
     renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)

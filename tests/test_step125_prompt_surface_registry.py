@@ -8,18 +8,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, PromptSurfaceRegistry, PromptSurfaceSnapshot, prompt_content_hash
-from krelcode.agent.prompt.prompt_surface_catalog import custom_command_prompt_surfaces, hook_prompt_surfaces, output_style_prompt_surfaces, refresh_prompt_surfaces, skill_prompt_surfaces
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, PromptSurfaceRegistry, PromptSurfaceSnapshot, prompt_content_hash
+from krelcode.decision.agent.prompt.prompt_surface_catalog import custom_command_prompt_surfaces, hook_prompt_surfaces, output_style_prompt_surfaces, refresh_prompt_surfaces, skill_prompt_surfaces
 from krelcode.hooks import HookSpec
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.review import review_prompt_surface
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.subagent.definition import AgentDefinitionManager
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class FakePromptTool:

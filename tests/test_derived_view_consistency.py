@@ -18,11 +18,11 @@ from krelcode.contracts.derived_view import (
 from krelcode.contracts.derived_view_derivation import evaluate_derived_read
 from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.contracts.tool import ToolContext
-from krelcode.knowledge import LocalKnowledgeBase
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_tool import MemorySearchTool
-from krelcode.storage.derived_view_runtime import LocalDerivedViewRuntimeStore
-from krelcode.tools.code_impact_tool import CodeImpactTool
+from krelcode.state.knowledge import LocalKnowledgeBase
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_tool import MemorySearchTool
+from krelcode.state.storage.derived_view_runtime import LocalDerivedViewRuntimeStore
+from krelcode.execution.tools.code_impact_tool import CodeImpactTool
 
 
 def _watermark(

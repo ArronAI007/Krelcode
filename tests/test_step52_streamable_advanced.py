@@ -7,10 +7,10 @@
 import asyncio
 import json
 
-from krelcode.mcp.client import MCPClient, MCPServerConfig
-from krelcode.mcp.sseparse import SSEEventParser
-from krelcode.mcp.streamable import StreamableHTTPTransport
-from krelcode.mcp.supervisor import config_from_spec
+from krelcode.execution.mcp.client import MCPClient, MCPServerConfig
+from krelcode.execution.mcp.sseparse import SSEEventParser
+from krelcode.execution.mcp.streamable import StreamableHTTPTransport
+from krelcode.execution.mcp.supervisor import config_from_spec
 
 
 class FakeResponse:

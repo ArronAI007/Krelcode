@@ -16,16 +16,13 @@ from typing import List
 
 import pytest
 
-from krelcode.agent.turn.entry.query import _wait_and_flush
+from krelcode.decision.agent.turn.entry.query import _wait_and_flush
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_event_commit import (
-    JournalWriteError,
-    attach_event_committer,
-)
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_event_commit import JournalWriteError, attach_event_committer
 
 
 class _IdleExecutor(RuntimeTaskExecutorPort):

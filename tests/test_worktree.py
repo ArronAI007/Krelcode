@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.bootstrap.composition import default_tools
+from krelcode.scheduling.bootstrap.composition import default_tools
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.tools import SpawnAgentTool, WaitAgentTool
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.tools import SpawnAgentTool, WaitAgentTool
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git 不可用")
 
@@ -72,7 +72,7 @@ def test_isolated_spawn_commits_to_branch_and_keeps_main_clean(repo):
     async def go():
         mgr = make_manager(repo)
         handle = await mgr.spawn("write feature.txt 来自子代理", isolated=True)
-        assert handle.branch == "krelcode/agent-a1"
+        assert handle.branch == "krelcode/decision/agent-a1"
         assert handle.worktree == repo / ".krelcode" / "worktrees" / "a1"
         assert handle.worktree.is_dir()
 
@@ -97,7 +97,7 @@ def test_isolated_spawn_commits_to_branch_and_keeps_main_clean(repo):
         await mgr.shutdown()
         assert not handle.worktree.exists()
         rc, branches = git(repo, "branch", "--list", "krelcode/*")
-        assert "krelcode/agent-a1" in branches
+        assert "krelcode/decision/agent-a1" in branches
         rc, wt_list = git(repo, "worktree", "list")
         assert str(handle.worktree) not in wt_list
 
@@ -143,15 +143,15 @@ def test_spawn_tool_isolated_end_to_end(repo):
             {"task": "write tool.txt 经工具隔离", "isolated": True},
             ToolContext(workspace_root=repo))
         assert not r.is_error
-        assert r.data["branch"] == "krelcode/agent-a1"
+        assert r.data["branch"] == "krelcode/decision/agent-a1"
         assert "隔离分支" in r.content
 
         wait = WaitAgentTool(mgr)
         r2 = await wait.execute({"agent_id": "a1", "timeout": 15},
                                 ToolContext(workspace_root=repo))
         assert "[a1] completed" in r2.content
-        assert "krelcode/agent-a1" in r2.content and "merge/cherry-pick" in r2.content
-        _, blob = git(repo, "show", "krelcode/agent-a1:tool.txt")
+        assert "krelcode/decision/agent-a1" in r2.content and "merge/cherry-pick" in r2.content
+        _, blob = git(repo, "show", "krelcode/decision/agent-a1:tool.txt")
         assert blob == "经工具隔离"
         await mgr.shutdown()
 

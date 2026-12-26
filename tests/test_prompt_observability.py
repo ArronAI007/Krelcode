@@ -6,18 +6,18 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from krelcode.agent.context.context_plan import ContextPlanSnapshot
-from krelcode.agent.prompt.fragments import LAYER_L1_BASE_AGENT, LAYER_L7_MEMORY, LAYER_L8_ENVIRONMENT, STABILITY_STATIC, STABILITY_TURN, PromptFragment, PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_plan import PromptOmissionSnapshot, PromptPlanSnapshot, tool_catalog_hash
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.glob import GlobTool
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.decision.agent.prompt.fragments import LAYER_L1_BASE_AGENT, LAYER_L7_MEMORY, LAYER_L8_ENVIRONMENT, STABILITY_STATIC, STABILITY_TURN, PromptFragment, PromptFragmentRegistry, base_fragment
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_plan import PromptOmissionSnapshot, PromptPlanSnapshot, tool_catalog_hash
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.memory import MemoryKind, MemoryScope, MemoryStore
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _fragment(

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.review import (
     MAX_DIFF_CHARS, build_review_input, readonly_tools, run_review,
 )

@@ -17,14 +17,10 @@ import pytest
 from krelcode.contracts.approval_case import ApprovalCaseStatus
 from krelcode.contracts.tool import PermissionMode
 from krelcode.core.messages import ToolCall
-from krelcode.safety.approval_execution import (
-    ApprovalExecutor,
-    ApprovalRequest,
-    AskBypass,
-)
-from krelcode.safety.policy import SandboxPolicy
-from krelcode.safety.rules import AllowRules
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.approval_execution import ApprovalExecutor, ApprovalRequest, AskBypass
+from krelcode.execution.safety.policy import SandboxPolicy
+from krelcode.execution.safety.rules import AllowRules
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 class RecordingCaseStore:

@@ -6,23 +6,12 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.benchmarks import BEHAVIOR_CASES, BehaviorBenchmarkRunner
-from krelcode.benchmarks.behavior_models import (
-    BehaviorMetric,
-    ToolObservation,
-)
-from krelcode.benchmarks.coding_simulation import (
-    CodingFaultController,
-    CodingFaultEffect,
-    CodingFaultPlan,
-    CodingScenarioSpec,
-    FaultLifecycleStage,
-    StatefulCodingUserSimulator,
-    load_coding_scenario_spec,
-)
+from krelcode.scheduling.benchmarks import BEHAVIOR_CASES, BehaviorBenchmarkRunner
+from krelcode.scheduling.benchmarks.behavior_models import BehaviorMetric, ToolObservation
+from krelcode.scheduling.benchmarks.coding_simulation import CodingFaultController, CodingFaultEffect, CodingFaultPlan, CodingScenarioSpec, FaultLifecycleStage, StatefulCodingUserSimulator, load_coding_scenario_spec
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool import ToolContext, ToolResult
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 def _case(case_id: str):

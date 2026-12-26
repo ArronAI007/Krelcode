@@ -11,9 +11,9 @@ Hash/HMAC append-only chain     Finding / Disposition / Verification chain
 ```
 
 原始事实在
-[`enterprise/audit.py`](../src/krelcode/enterprise/audit.py)
+[`enterprise/audit.py`](../src/krelcode/decision/enterprise/audit.py)
 中写入，派生 Finding 在
-[`enterprise/audit_findings.py`](../src/krelcode/enterprise/audit_findings.py)
+[`enterprise/audit_findings.py`](../src/krelcode/decision/enterprise/audit_findings.py)
 中追加。派生记录只引用原始审计的 `seq/hash/event_id`，不会修改证据。
 
 ## 2. 审计事实
@@ -69,7 +69,7 @@ store.resolve_finding(
 
 ```python
 from krelcode.contracts.audit import AuditEntityQuery
-from krelcode.enterprise.audit_archive import AuditArchive
+from krelcode.decision.enterprise.audit_archive import AuditArchive
 
 archive = AuditArchive(audit_path)
 timeline = archive.timeline(AuditEntityQuery(

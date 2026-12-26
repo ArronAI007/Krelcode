@@ -9,20 +9,20 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import (
     EventBus, HookTriggered, RunFinished, ToolCallCompleted,
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.hooks import HookRunner, HookSpec, parse_hooks
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.input import InputProcessor
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.input import InputProcessor
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import run_repl
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import run_repl
 
 
 
@@ -496,10 +496,10 @@ def test_posttool_hook_context_is_appended_to_tool_result(tmp_path):
 
 
 def test_session_start_context_and_session_end_hook_run_around_session(tmp_path):
-    from krelcode.agent.usage import UsageTracker
+    from krelcode.decision.agent.usage import UsageTracker
     from krelcode.core.redact import SecretRedactor
-    from krelcode.session.runner import run_session
-    from krelcode.session.runtime_ports import SessionRuntimePorts
+    from krelcode.state.session.runner import run_session
+    from krelcode.state.session.runtime_ports import SessionRuntimePorts
     from types import SimpleNamespace
 
     hooks = HookRunner(tmp_path, [
@@ -516,7 +516,7 @@ def test_session_start_context_and_session_end_hook_run_around_session(tmp_path)
     )
     loop.skill_manager = None
     runtime = __import__(
-        "krelcode.agent.turn.entry.runtime", fromlist=["AgentRuntime"]).AgentRuntime(loop)
+        "krelcode.decision.agent.turn.entry.runtime", fromlist=["AgentRuntime"]).AgentRuntime(loop)
     args = SimpleNamespace(
         message="hello", output_format="text", resume=None, no_session=True)
     rc = asyncio.run(run_session(
@@ -534,7 +534,7 @@ def test_session_start_context_and_session_end_hook_run_around_session(tmp_path)
 
 
 def test_pre_and_post_compact_hooks_inject_runtime_context(tmp_path):
-    from krelcode.agent.context.compression import ContextManager
+    from krelcode.decision.agent.context.compression import ContextManager
 
     hooks = HookRunner(tmp_path, [
         HookSpec("pre_compact", py("import sys; sys.stdout.write('pre-compact-context')")),

@@ -1054,7 +1054,7 @@ suite 与 calibration hash。审批只保存 approval/calibration 审核产物�
 最终发布验收使用：
 
 ```bash
-PYTHONPATH=src python -m krelcode.benchmarks.prompt --live \
+PYTHONPATH=src python -m krelcode.scheduling.benchmarks.prompt --live \
   --gate benchmarks/baselines/PROVIDER-MODEL.json --final-acceptance --json
 ```
 

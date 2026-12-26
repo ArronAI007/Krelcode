@@ -9,36 +9,23 @@ import subprocess
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_surface_catalog import auxiliary_prompt_surfaces
-from krelcode.agent.turn.assemble.workflows import TaskType, select_task_workflow
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_surface_catalog import auxiliary_prompt_surfaces
+from krelcode.decision.agent.turn.assemble.workflows import TaskType, select_task_workflow
 from krelcode.core.redact import SecretRedactor
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.security_review.surfaces import security_review_prompt_surface
-from krelcode.security_review.prompt import (
-    SECURITY_REVIEW_SYSTEM_PROMPT,
-    build_security_review_input,
-)
-from krelcode.security_review.report import (
-    SECURITY_REVIEW_REPORT_SCHEMA,
-    SECURITY_REVIEW_SCHEMA_VERSION,
-    SecurityReviewReport,
-    SecurityReviewReportError,
-    normalize_security_report,
-)
-from krelcode.security_review.runner import run_security_review
-from krelcode.security_review.tools import (
-    SECURITY_REVIEW_TOOL_NAMES,
-    build_security_review_registry,
-    security_review_tools,
-)
-from krelcode.session.commands import CommandRequest, builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers import BUILTIN_HANDLERS
-from krelcode.session.commands.handlers.security_ops import handle_security_review
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.decision.security_review.surfaces import security_review_prompt_surface
+from krelcode.decision.security_review.prompt import SECURITY_REVIEW_SYSTEM_PROMPT, build_security_review_input
+from krelcode.decision.security_review.report import SECURITY_REVIEW_REPORT_SCHEMA, SECURITY_REVIEW_SCHEMA_VERSION, SecurityReviewReport, SecurityReviewReportError, normalize_security_report
+from krelcode.decision.security_review.runner import run_security_review
+from krelcode.decision.security_review.tools import SECURITY_REVIEW_TOOL_NAMES, build_security_review_registry, security_review_tools
+from krelcode.state.session.commands import CommandRequest, builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers import BUILTIN_HANDLERS
+from krelcode.state.session.commands.handlers.security_ops import handle_security_review
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 pytestmark = pytest.mark.skipif(

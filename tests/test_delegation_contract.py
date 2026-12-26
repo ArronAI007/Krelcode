@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict
 
-from krelcode.agent.turn.assemble.budget import BudgetLedger
-from krelcode.agent.turn.replay.observation import tool_observation
+from krelcode.decision.agent.turn.assemble.budget import BudgetLedger
+from krelcode.decision.agent.turn.replay.observation import tool_observation
 from krelcode.contracts.application import TaskBudget
 from krelcode.contracts.delegation import (
     DelegationFailurePolicy,
@@ -20,14 +20,14 @@ from krelcode.contracts.agent_authority import ApprovalDecision
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import ProviderCapabilities, StreamFinished, TextDelta
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.authority import build_subagent_authority
-from krelcode.subagent.tools import SpawnAgentTool, WaitAgentTool
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.write_file import WriteFileTool
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished, TextDelta
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.authority import build_subagent_authority
+from krelcode.scheduling.subagent.tools import SpawnAgentTool, WaitAgentTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
 
 
 class StructuredProvider:

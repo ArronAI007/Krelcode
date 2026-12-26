@@ -6,14 +6,9 @@ import pytest
 
 from krelcode.core.errors import ConfigError, LLMError, LLMHTTPError
 from krelcode.core.messages import Message
-from krelcode.llm.base import StreamFinished, TextDelta, collect
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.retry import (
-    RetryPolicy,
-    RetryingProvider,
-    full_jitter_delay,
-    is_retryable,
-)
+from krelcode.decision.llm.base import StreamFinished, TextDelta, collect
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.decision.llm.retry import RetryPolicy, RetryingProvider, full_jitter_delay, is_retryable
 
 
 class FlakyProvider:
@@ -161,7 +156,7 @@ def test_on_retry_callback_invoked():
 # -- app 接线 --------------------------------------------------------------------------------------
 
 def test_app_retries_flag_and_wrapping(monkeypatch):
-    from krelcode.bootstrap.composition import build_llm, build_parser
+    from krelcode.scheduling.bootstrap.composition import build_llm, build_parser
 
     parser = build_parser()
     assert parser.parse_args([]).retries == 2          # 默认开

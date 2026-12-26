@@ -2,14 +2,7 @@
 
 import pytest
 
-from krelcode.session.commands import (
-    CommandKind,
-    CommandRegistry,
-    CommandSource,
-    CommandSpec,
-    builtin_command_registry,
-    render_help,
-)
+from krelcode.state.session.commands import CommandKind, CommandRegistry, CommandSource, CommandSpec, builtin_command_registry, render_help
 
 
 def test_builtin_catalog_has_expected_commands_and_run_subset():
@@ -109,7 +102,7 @@ def test_help_is_generated_from_live_registry():
 
 def test_builtin_help_texts_cover_argument_hints():
     """默认体验自检：每个内置命令都有描述，argument_hint 的每个子操作都在帮助里出现。"""
-    from krelcode.session.commands.builtin import builtin_command_specs
+    from krelcode.state.session.commands.builtin import builtin_command_specs
 
     specs = builtin_command_specs()
     assert specs

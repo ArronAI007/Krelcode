@@ -241,9 +241,7 @@ def test_context_model_overrides_resolve_by_specificity() -> None:
 def test_one_shot_run_defaults_to_ephemeral_durability() -> None:
     from types import SimpleNamespace
 
-    from krelcode.bootstrap.application_stages.context import (
-        _apply_runtime_durability,
-    )
+    from krelcode.scheduling.bootstrap.application_stages.context import _apply_runtime_durability
     from krelcode.contracts.tool import RunMode
 
     settings = Settings.from_config({})
@@ -260,9 +258,7 @@ def test_one_shot_run_defaults_to_ephemeral_durability() -> None:
 def test_explicit_durability_config_and_cli_override_mode_default() -> None:
     from types import SimpleNamespace
 
-    from krelcode.bootstrap.application_stages.context import (
-        _apply_runtime_durability,
-    )
+    from krelcode.scheduling.bootstrap.application_stages.context import _apply_runtime_durability
     from krelcode.contracts.tool import RunMode
 
     explicit = Settings.from_config(
@@ -278,7 +274,7 @@ def test_explicit_durability_config_and_cli_override_mode_default() -> None:
 
 
 def test_parser_accepts_runtime_durability_flag() -> None:
-    from krelcode.bootstrap.parser import build_parser
+    from krelcode.scheduling.bootstrap.parser import build_parser
 
     parser = build_parser()
     args = parser.parse_args(["--runtime-durability", "ephemeral"])

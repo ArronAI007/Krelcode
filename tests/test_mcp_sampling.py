@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.mcp.client import MCPClient, MCPServerConfig
+from krelcode.execution.mcp.client import MCPClient, MCPServerConfig
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
 
@@ -128,8 +128,8 @@ def test_initialize_declares_client_capabilities():
 # -- app 侧 sampler/roots 构造 -----------------------------------------------------------
 
 def test_build_mcp_sampler_uses_shared_llm():
-    from krelcode.bootstrap.composition import build_mcp_sampler
-    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.scheduling.bootstrap.composition import build_mcp_sampler
+    from krelcode.decision.llm.providers.mock import MockProvider
 
     provider = MockProvider(scripted=["采样结果"])
     sampler = build_mcp_sampler(provider)
@@ -145,8 +145,8 @@ def test_build_mcp_sampler_uses_shared_llm():
 
 
 def test_build_mcp_sampler_without_system_prompt():
-    from krelcode.bootstrap.composition import build_mcp_sampler
-    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.scheduling.bootstrap.composition import build_mcp_sampler
+    from krelcode.decision.llm.providers.mock import MockProvider
 
     provider = MockProvider(scripted=["ok"])
     sampler = build_mcp_sampler(provider)
@@ -155,6 +155,6 @@ def test_build_mcp_sampler_without_system_prompt():
 
 
 def test_build_mcp_roots(tmp_path):
-    from krelcode.bootstrap.composition import build_mcp_roots
+    from krelcode.scheduling.bootstrap.composition import build_mcp_roots
     roots = build_mcp_roots(tmp_path)
     assert roots == [{"uri": tmp_path.as_uri(), "name": tmp_path.name}]

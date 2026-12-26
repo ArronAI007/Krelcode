@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from krelcode.channel.task_events import decode_task_event
+from krelcode.interfaces.channel.task_events import decode_task_event
 from krelcode.core.events import RunFinished, ToolCallStarted, UserInputRequested
 
 

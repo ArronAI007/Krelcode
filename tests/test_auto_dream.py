@@ -4,14 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_dream import (
-    DreamKind,
-    DreamStatus,
-    MemoryDreamCoordinator,
-    MemoryDreamPlanner,
-    MemoryDreamStore,
-)
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_dream import DreamKind, DreamStatus, MemoryDreamCoordinator, MemoryDreamPlanner, MemoryDreamStore
 
 
 def _store(root: Path) -> MemoryStore:

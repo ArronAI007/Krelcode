@@ -9,12 +9,12 @@ import time
 
 import pytest
 
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.context_plan import HistoryMetricsCache, history_digest
-from krelcode.agent.context.context_usage import estimate_tool_schema_tokens
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.context_plan import HistoryMetricsCache, history_digest
+from krelcode.decision.agent.context.context_usage import estimate_tool_schema_tokens
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 def _specs(count: int = 30) -> list[dict[str, object]]:
@@ -49,7 +49,7 @@ def test_schema_tokens_memoized_per_spec_list(
     """同一个 schema 列表对象只序列化一次（每步都在调用它）。"""
     specs = _specs()
     calls = {"n": 0}
-    import krelcode.agent.context.context_usage as usage
+    import krelcode.decision.agent.context.context_usage as usage
 
     real = usage.estimate_text_tokens
 
@@ -82,7 +82,7 @@ class _LazyTool:
 
 
 def test_tool_pool_caches_specs_until_revision_changes() -> None:
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.execution.tools.registry import ToolRegistry
 
     registry = ToolRegistry()
     registry.register(_LazyTool())

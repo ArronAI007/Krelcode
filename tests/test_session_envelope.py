@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import (
     LLMStreamDelta,
     RunStarted,
@@ -8,9 +8,9 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.session.envelope import SessionEnvelope
-from krelcode.session.event_router import SessionEventRouter
-from krelcode.session.state import SessionViewState
+from krelcode.state.session.envelope import SessionEnvelope
+from krelcode.state.session.event_router import SessionEventRouter
+from krelcode.state.session.state import SessionViewState
 
 
 def test_session_envelope_is_content_light_and_redacted():
@@ -73,7 +73,7 @@ def test_llm_delta_payload_records_size_not_text():
 def test_repl_session_runner_routes_envelopes_through_shared_router():
     import asyncio
 
-    from krelcode.session.repl_session import ReplSessionRunner
+    from krelcode.state.session.repl_session import ReplSessionRunner
 
     class FakeQuery:
         async def _events(self):

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompts import resolve_prompt_profile, select_prompt_release
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompts import resolve_prompt_profile, select_prompt_release
 from krelcode.contracts.governance import (
     ArtifactIdentity,
     AuditCorrelation,
@@ -26,14 +26,14 @@ from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from krelcode.core.errors import ConfigError
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.events import SecurityDecisionRecorded
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.plugins import PluginManager, PluginSignatureError
-from krelcode.governance.control_plane import DefaultControlPlane
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.policy import SandboxPolicy
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.plugins import PluginManager, PluginSignatureError
+from krelcode.decision.governance.control_plane import DefaultControlPlane
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.policy import SandboxPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class Identity:

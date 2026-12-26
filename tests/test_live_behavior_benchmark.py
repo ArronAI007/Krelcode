@@ -5,18 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 
-from krelcode.benchmarks import (
-    BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
-    BEHAVIOR_CASES,
-    BehaviorBenchmarkRunner,
-    BehaviorErrorKind,
-    BehaviorMetric,
-)
-from krelcode.benchmarks import prompt as benchmark_prompt
-from krelcode.benchmarks import behavior as benchmark_behavior
+from krelcode.scheduling.benchmarks import BEHAVIOR_BENCHMARK_SCHEMA_VERSION, BEHAVIOR_CASES, BehaviorBenchmarkRunner, BehaviorErrorKind, BehaviorMetric
+from krelcode.scheduling.benchmarks import prompt as benchmark_prompt
+from krelcode.scheduling.benchmarks import behavior as benchmark_behavior
 from krelcode.core.errors import LLMHTTPError
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 def _case(case_id: str):

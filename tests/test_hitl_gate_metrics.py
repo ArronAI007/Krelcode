@@ -28,17 +28,11 @@ from krelcode.contracts.waiting import (
     WakeEvent,
     WakeStatus,
 )
-from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
 from krelcode.contracts.hitl_metrics import build_hitl_metrics
-from krelcode.runtime.execution.wait_gate import (
-    PendingWaitGateAction,
-    evaluate_pending_wait_gate,
-)
-from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.storage.wake_store import (
-    LocalWakeInbox,
-    WakeInboxConflict,
-)
+from krelcode.scheduling.runtime.execution.wait_gate import PendingWaitGateAction, evaluate_pending_wait_gate
+from krelcode.state.storage.wait_store import LocalWaitRecordStore
+from krelcode.state.storage.wake_store import LocalWakeInbox, WakeInboxConflict
 
 
 def _task(task_id: str) -> RuntimeTask:

@@ -6,24 +6,14 @@ import json
 import pytest
 
 from fakes import FakeTransport, sse
-from krelcode.agent.context.context_usage import build_context_usage_snapshot
+from krelcode.decision.agent.context.context_usage import build_context_usage_snapshot
 from krelcode.core.errors import ConfigError
 from krelcode.core.messages import Message
-from krelcode.llm.cache import (
-    CACHE_MODE_EXPLICIT,
-    CACHE_MODE_IMPLICIT,
-    CACHE_MODE_NONE,
-    CACHE_REASON_AUTO_EXPLICIT,
-    CACHE_REASON_AUTO_IMPLICIT,
-    CACHE_REASON_DISABLED,
-    CACHE_REASON_FALLBACK_IMPLICIT,
-    CacheCapabilities,
-    normalize_cache_preference,
-)
-from krelcode.llm.providers.anthropic import AnthropicProvider
-from krelcode.llm.providers.gemini import GeminiProvider
-from krelcode.llm.providers.openai import OpenAIProvider
-from krelcode.llm.registry import ProviderSettings, create_provider
+from krelcode.decision.llm.cache import CACHE_MODE_EXPLICIT, CACHE_MODE_IMPLICIT, CACHE_MODE_NONE, CACHE_REASON_AUTO_EXPLICIT, CACHE_REASON_AUTO_IMPLICIT, CACHE_REASON_DISABLED, CACHE_REASON_FALLBACK_IMPLICIT, CacheCapabilities, normalize_cache_preference
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.providers.gemini import GeminiProvider
+from krelcode.decision.llm.providers.openai import OpenAIProvider
+from krelcode.decision.llm.registry import ProviderSettings, create_provider
 
 
 def test_cache_preferences_normalize_bool_and_string_aliases():

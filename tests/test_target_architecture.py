@@ -4,26 +4,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.tool_execution import ToolIntent
-from krelcode.application import (
-    AcceptanceContract,
-    ApplicationRequest,
-    ApplicationRequestFactory,
-)
+from krelcode.decision.application import AcceptanceContract, ApplicationRequest, ApplicationRequestFactory
 from krelcode.contracts.change import ChangeCandidate, ChangeType
 from krelcode.contracts.governance import AuditCorrelation, GovernanceDecision
 from krelcode.contracts.lifecycle import RuntimeLifecycleEnvelope
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.contracts.runtime_task import ArtifactIdentity
-from krelcode.governance.artifact_registry import ArtifactRegistry
-from krelcode.governance.control_plane import DefaultControlPlane
-from krelcode.runtime.execution import (
-    ExecutionRuntimeRouter,
-    LocalToolRuntime,
-)
-from krelcode.tools.runtime import ExecutionRuntimeRouter as LegacyRouter
-from krelcode.benchmarks.ports import BenchmarkPorts
+from krelcode.decision.governance.artifact_registry import ArtifactRegistry
+from krelcode.decision.governance.control_plane import DefaultControlPlane
+from krelcode.scheduling.runtime.execution import ExecutionRuntimeRouter, LocalToolRuntime
+from krelcode.execution.tools.runtime import ExecutionRuntimeRouter as LegacyRouter
+from krelcode.scheduling.benchmarks.ports import BenchmarkPorts
 
 
 ROOT = Path(__file__).parent.parent / "src" / "krelcode"
@@ -31,17 +24,17 @@ ROOT = Path(__file__).parent.parent / "src" / "krelcode"
 
 def test_target_directories_and_canonical_imports_exist() -> None:
     expected = (
-        "application/triggers",
-        "application/acceptance",
-        "agent/prompt",
-        "agent/context",
-        "agent/turn",
-        "runtime/execution",
-        "runtime/environment",
-        "governance/control_plane",
-        "governance/policy_adapters",
-        "governance/artifact_registry",
-        "governance/audit",
+        "decision/application/triggers",
+        "decision/application/acceptance",
+        "decision/agent/prompt",
+        "decision/agent/context",
+        "decision/agent/turn",
+        "scheduling/runtime/execution",
+        "scheduling/runtime/environment",
+        "decision/governance/control_plane",
+        "decision/governance/policy_adapters",
+        "decision/governance/artifact_registry",
+        "decision/governance/audit",
     )
     for relative in expected:
         assert (ROOT / relative).is_dir()

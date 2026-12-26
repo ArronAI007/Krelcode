@@ -12,15 +12,9 @@ from krelcode.contracts.workspace import (
     WorkspaceObjectStatus,
     WorkspaceRetention,
 )
-from krelcode.storage.artifact_store import (
-    ArtifactTransitionError,
-    LocalArtifactStore,
-)
-from krelcode.storage.ports import LocalStoragePorts
-from krelcode.storage.workspace_store import (
-    LocalWorkspaceStore,
-    WorkspacePathError,
-)
+from krelcode.state.storage.artifact_store import ArtifactTransitionError, LocalArtifactStore
+from krelcode.state.storage.ports import LocalStoragePorts
+from krelcode.state.storage.workspace_store import LocalWorkspaceStore, WorkspacePathError
 
 
 def test_workspace_separates_areas_ownership_and_manifest(

@@ -5,24 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.context_usage import (
-    RATIO_FLOOR_DEFAULT,
-    RATIO_FLOOR_TIGHT,
-    SEVERE_UNDERESTIMATE,
-    EstimateDeviation,
-    derive_deviation,
-)
-from krelcode.agent.context.summary_chunking import (
-    MAX_CHUNKS,
-    SummarySurface,
-    bind_usage_sink,
-    plan_chunks,
-    summary_usage_tokens,
-)
-from krelcode.agent.turn.assemble.context_turn import ContextTurnCoordinator
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.context_usage import RATIO_FLOOR_DEFAULT, RATIO_FLOOR_TIGHT, SEVERE_UNDERESTIMATE, EstimateDeviation, derive_deviation
+from krelcode.decision.agent.context.summary_chunking import MAX_CHUNKS, SummarySurface, bind_usage_sink, plan_chunks, summary_usage_tokens
+from krelcode.decision.agent.turn.assemble.context_turn import ContextTurnCoordinator
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 class _Snapshot:
@@ -159,15 +147,13 @@ def _summarize_with(surface: SummarySurface):
 
 
 def _contract():
-    from krelcode.agent.prompt.prompt_surface_contract import (
-        COMPACT_SURFACE_CONTRACT,
-    )
+    from krelcode.decision.agent.prompt.prompt_surface_contract import COMPACT_SURFACE_CONTRACT
     return COMPACT_SURFACE_CONTRACT
 
 
 def test_background_scheduler_binds_late_ledger() -> None:
     """账本每轮重建：scheduler 必须用 getter 晚绑定，而不是持有旧实例。"""
-    from krelcode.agent.context.compact_scheduler import BackgroundCompactScheduler
+    from krelcode.decision.agent.context.compact_scheduler import BackgroundCompactScheduler
 
     ledger = _Ledger()
     holder: dict[str, object] = {"ledger": None}

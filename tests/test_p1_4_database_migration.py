@@ -7,14 +7,8 @@ import json
 import re
 from pathlib import Path
 
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.database_migration import (
-    MigrationCreateTool,
-    MigrationInspectTool,
-    MigrationOptions,
-    MigrationValidateTool,
-    build_migration_tools,
-)
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.database_migration import MigrationCreateTool, MigrationInspectTool, MigrationOptions, MigrationValidateTool, build_migration_tools
 
 
 def _write(path: Path, text: str) -> None:

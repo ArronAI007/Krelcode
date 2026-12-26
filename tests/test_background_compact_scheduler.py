@@ -6,7 +6,7 @@ import asyncio
 from types import SimpleNamespace
 from typing import List
 
-from krelcode.agent.context.compact_scheduler import BackgroundCompactScheduler
+from krelcode.decision.agent.context.compact_scheduler import BackgroundCompactScheduler
 from krelcode.core.events import EventBus, RunStarted
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import Message

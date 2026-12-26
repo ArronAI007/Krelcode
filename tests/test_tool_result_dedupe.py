@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-from krelcode.agent.context.tool_microcompact import (
-    COMPACTED_PREFIX,
-    DEDUPE_PREFIX,
-    ToolMicrocompactor,
-)
+from krelcode.decision.agent.context.tool_microcompact import COMPACTED_PREFIX, DEDUPE_PREFIX, ToolMicrocompactor
 from krelcode.core.messages import Message, ToolCall
 
 

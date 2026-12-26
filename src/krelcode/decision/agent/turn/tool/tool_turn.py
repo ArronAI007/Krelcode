@@ -1,0 +1,537 @@
+"""Tool execution side of an agent turn.
+
+``ToolBatchExecutor`` owns the safety and state boundaries around tool calls:
+stream scheduling, schema validation, approval, hooks, output redaction,
+large-output persistence, result events and history/working-context writes.
+"""
+from __future__ import annotations
+import time
+from dataclasses import replace
+from typing import Mapping, cast
+
+from krelcode.core.action_context import (
+    reset_current_action_id,
+    set_current_action_id,
+)
+from krelcode.core.events import ErrorOccurred, PermissionDenied
+from krelcode.core.messages import INVALID_ARGUMENTS_KEY, ToolCall
+from krelcode.contracts.governance import (
+    GovernanceDecision,
+    PolicyVersion,
+    SecurityDecisionValue,
+)
+from krelcode.contracts.tool import ToolDescriptor
+from krelcode.decision.agent.turn.assemble.budget_control import BudgetControlHost, budget_denial_result, reserve_high_risk_action, reserve_tool_call
+from krelcode.contracts.tool_execution import (
+    ActionRequest,
+    ActionStatus,
+    ActionResultStatus,
+    ToolExecutionResult,
+    ToolIntent,
+)
+from krelcode.decision.agent.turn.tool.action_plane import build_action_request, emit_action_state, execution_fence_result, finalize_action_result
+from krelcode.core.tool_schema import validate_tool_arguments
+from krelcode.decision.agent.turn.assemble.dependencies import AgentDependencies
+from krelcode.decision.agent.turn.assemble.runtime_ports import ToolTurnHostPort
+from krelcode.decision.agent.turn.tool.streaming_tools import StreamingToolExecutor
+from krelcode.decision.agent.turn.tool.tool_execution_run import run_tool_intent
+from krelcode.decision.agent.turn.tool.tool_execution_setup import build_tool_run_context, resolve_tool_call
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.decision.agent.turn.tool.tool_governance import _emit_security_decision, _governance_request, _security_decision
+from krelcode.decision.agent.turn.tool.approval_runtime import action_final_status, apply_action_approval, emit_authorized_action, reject_untrusted_definition, reserve_approval_consumption, settle_approval_consumption
+from .tool_result_application import ToolResultApplicationMixin
+class ToolBatchExecutor(ToolResultApplicationMixin):
+    """Execute and persist model-requested tools without owning the turn loop."""
+
+    def __init__(
+        self,
+        host: ToolTurnHostPort,
+        dependencies: AgentDependencies,
+    ) -> None:
+        self.host = host
+        self.dependencies = dependencies
+
+    def streaming_executor(self, pool: TurnToolPool) -> StreamingToolExecutor:
+        async def run_and_record(
+            tool_call: ToolCall,
+        ) -> ToolExecutionResult:
+            result = await self.run_stream_tool(tool_call)
+            await self.host._record_tool_invocation_result(
+                tool_call, result)
+            return result
+
+        return StreamingToolExecutor(pool, run_and_record, host=self.host)
+
+
+
+
+
+
+    async def execute_one(self, tool_call: ToolCall) -> ToolExecutionResult:
+        host = self.host
+        descriptor = host._current_tool_pool().descriptor(tool_call.name)
+        action = build_action_request(
+            host,
+            tool_call,
+            descriptor or ToolDescriptor(),
+            host._turn_tool_context,
+        )
+        started_at = time.time()
+        action_id = action.action_id if action is not None else ""
+        action_token = set_current_action_id(action_id)
+        host.current_action_id = action_id
+        await emit_action_state(
+            host,
+            action,
+            ActionStatus.REQUESTED,
+            detail={"tool_call_id": tool_call.id},
+        )
+        try:
+            result = await self._execute_one_impl(
+                tool_call, action, started_at)
+            result = finalize_action_result(
+                action, tool_call, result, started_at=started_at)
+            action_request = result.evidence.get("action_request")
+            action_request = (
+                dict(action_request)
+                if isinstance(action_request, Mapping) else {})
+            action_metadata = action_request.get("metadata")
+            action_metadata = (
+                action_metadata
+                if isinstance(action_metadata, Mapping) else {})
+            consumption = await settle_approval_consumption(host, result)
+            if consumption:
+                result = replace(
+                    result,
+                    diagnostics={
+                        **dict(result.diagnostics),
+                        "approval_consumption": consumption,
+                    },
+                )
+            await emit_action_state(
+                host,
+                action,
+                action_final_status(result.status),
+                detail={
+                    "tool_call_id": tool_call.id,
+                    "retryable": result.retryable,
+                    "error_kind": result.diagnostics.get("error_kind", ""),
+                    "result_status": ActionResultStatus(result.status).value,
+                    "actor_id": result.executed_actor,
+                    "environment": dict(result.environment),
+                    "capability_version": result.capability_version,
+                    "started_at": result.started_at,
+                    "ended_at": result.ended_at,
+                    "artifact_refs": list(result.artifact_refs),
+                    "raw_result_ref": result.raw_result_ref,
+                    "verification": result.evidence.get(
+                        "verification", {}),
+                    "source_provenance": (
+                        action_request.get("provenance", {})
+                    ),
+                    "tool_definition": (
+                        action_metadata.get("tool_definition", {})
+                    ),
+                },
+            )
+            return result
+        finally:
+            reset_current_action_id(action_token)
+            # Another concurrent read-only tool may already have published its
+            # id; only clear the shared projection if it is still ours.
+            state = getattr(host, "runtime_state", None)
+            current = getattr(getattr(state, "turn", None), "current_action_id", None)
+            if current is None or current == action_id:
+                host.current_action_id = ""
+
+    async def _execute_one_impl(
+        self,
+        tool_call: ToolCall,
+        action: ActionRequest | None,
+        started_at: float,
+    ) -> ToolExecutionResult:
+        host = self.host
+        deps = self.dependencies
+        pool = host._current_tool_pool()
+        resolved = resolve_tool_call(
+            tool_call,
+            action,
+            pool,
+            self.dependencies,
+        )
+        if isinstance(resolved, ToolExecutionResult):
+            return resolved
+        action = resolved.action
+        descriptor = resolved.descriptor
+        prompt_spec = resolved.prompt_spec
+        runtime = resolved.runtime
+        definition_decision = resolved.definition_decision
+        intent, execution_ctx = await build_tool_run_context(
+            host,
+            self.dependencies,
+            tool_call,
+            resolved,
+        )
+        if tool_call.has_invalid_arguments:
+            return ToolExecutionResult(
+                content=(
+                    "工具参数不是合法 JSON: "
+                    f"{tool_call.arguments[INVALID_ARGUMENTS_KEY]!r}"
+                ),
+                is_error=True,
+                runtime=runtime,
+                diagnostics={
+                    "source": descriptor.source.value,
+                    "runtime": runtime.value,
+                    "error_kind": "invalid_arguments_json",
+                },
+            )
+        validation_errors = validate_tool_arguments(
+            intent.parameters, tool_call.arguments)
+        if validation_errors:
+            rendered = [error.render() for error in validation_errors[:20]]
+            if len(validation_errors) > 20:
+                rendered.append(f"…另有 {len(validation_errors) - 20} 个错误")
+            return ToolExecutionResult(
+                content=(
+                    f"工具参数校验失败: {tool_call.name}\n- "
+                    + "\n- ".join(rendered)
+                ),
+                is_error=True,
+                runtime=runtime,
+                diagnostics={
+                    "source": descriptor.source.value,
+                    "runtime": runtime.value,
+                    "error_kind": "schema_validation",
+                },
+            )
+        if action is not None:
+            fence_result = execution_fence_result(
+                execution_ctx, action, descriptor, runtime)
+            if fence_result is not None:
+                return fence_result
+        if action is not None:
+            await emit_action_state(host, action, ActionStatus.VALIDATED)
+        budget_error = await reserve_tool_call(
+            cast(BudgetControlHost, host), tool_call)
+        if budget_error:
+            return ToolExecutionResult.from_tool_result(
+                budget_denial_result(
+                    runtime,
+                    descriptor.source.value,
+                    budget_error,
+                    "tool_budget_exceeded",
+                ),
+                runtime=runtime,
+            )
+        governance_request = _governance_request(
+            host, execution_ctx, descriptor, tool_call, action)
+        governance_decision = (
+            await deps.control_plane.evaluate(governance_request)
+            if deps.control_plane is not None
+            else GovernanceDecision(
+                allowed=True,
+                policy_version=PolicyVersion(source="agent-local"),
+                permission_mode=governance_request.runtime.permission_mode,
+                tool_allowlist=governance_request.runtime.tool_allowlist,
+                sandbox_profile=governance_request.sandbox_profile,
+                audit=governance_request.audit,
+            )
+        )
+        execution_ctx = replace(
+            execution_ctx,
+            runtime=replace(
+                execution_ctx.runtime,
+                permission_mode=governance_decision.permission_mode,
+            ),
+            governance_decision=governance_decision,
+        )
+        if not governance_decision.allowed:
+            await _emit_security_decision(
+                host,
+                tool_call,
+                governance_decision.security_decision,
+            )
+            return ToolExecutionResult(
+                content=f"治理控制面拒绝工具执行: {governance_decision.reason}",
+                is_error=True,
+                runtime=runtime,
+                diagnostics={
+                    "source": descriptor.source.value,
+                    "runtime": runtime.value,
+                    "error_kind": "governance_denied",
+                    "governance_decision": governance_decision.decision_hash,
+                    "security_decision": (
+                        governance_decision.security_decision.decision_hash),
+                },
+            )
+        pre_hook = await host._before_tool_hook(tool_call)
+        if pre_hook.blocked:
+            security_decision = _security_decision(
+                governance_decision,
+                tool_call,
+                decision=SecurityDecisionValue.DENY,
+                policy_id="pre-tool-hook",
+                reason=pre_hook.reason,
+            )
+            await _emit_security_decision(host, tool_call, security_decision)
+            return ToolExecutionResult(
+                content=f"PreToolUse Hook 阻止执行: {pre_hook.reason}",
+                is_error=True,
+                data={"hook_blocked": True, "hook_trigger": "pre_tool_use"},
+                runtime=runtime,
+                diagnostics={
+                    "source": descriptor.source.value,
+                    "runtime": runtime.value,
+                    "error_kind": "hook_blocked",
+                    "security_decision": security_decision.decision_hash,
+                },
+            )
+
+        policy_id = "governance"
+        approval_id = ""
+        policy_reason = ""
+        matched_rule_ids: tuple[str, ...] = ()
+        high_risk_action = False
+        approval_grant = None
+        if deps.policy is not None:
+            await execution_ctx.emit_progress("安全策略检查中")
+            if (
+                action is not None
+                and governance_decision.security_decision.decision
+                is SecurityDecisionValue.REQUIRE_APPROVAL
+            ):
+                await emit_action_state(
+                    host, action, ActionStatus.WAITING_APPROVAL)
+            try:
+                policy_decision = await deps.policy.check(
+                    tool_call, execution_ctx)
+            except Exception as e:
+                await host._emit(ErrorOccurred(str(e), "policy.check"))
+                await host._emit(PermissionDenied(tool_call, str(e)))
+                security_decision = _security_decision(
+                    governance_decision,
+                    tool_call,
+                    decision=SecurityDecisionValue.DENY,
+                    policy_id="policy.check",
+                    reason=str(e),
+                )
+                await _emit_security_decision(
+                    host, tool_call, security_decision)
+                return ToolExecutionResult(
+                    content=f"审批检查失败，已拒绝执行: {e}",
+                    is_error=True,
+                    runtime=runtime,
+                    diagnostics={
+                        "source": descriptor.source.value,
+                        "runtime": runtime.value,
+                        "error_kind": "policy_exception",
+                        "security_decision": security_decision.decision_hash,
+                    },
+                )
+            policy_id = policy_decision.policy_id
+            approval_id = policy_decision.approval_id
+            policy_reason = policy_decision.reason
+            approval_grant = policy_decision.grant
+            matched_rule_ids = tuple(policy_decision.matched_rule_ids)
+            requires_contract_approval = (
+                governance_decision.security_decision.decision
+                is SecurityDecisionValue.REQUIRE_APPROVAL
+            )
+            high_risk_action = (
+                requires_contract_approval or bool(approval_id))
+            if (
+                policy_decision.allowed
+                and requires_contract_approval
+                and not approval_id
+            ):
+                reason = "AgentContract 要求人工审批，但审批策略未产生批准记录"
+                security_decision = _security_decision(
+                    governance_decision,
+                    tool_call,
+                    decision=SecurityDecisionValue.DENY,
+                    policy_id="contract-approval",
+                    reason=reason,
+                )
+                await _emit_security_decision(
+                    host, tool_call, security_decision)
+                return ToolExecutionResult(
+                    content=f"操作被安全策略拒绝: {reason}",
+                    is_error=True,
+                    runtime=runtime,
+                    diagnostics={
+                        "source": descriptor.source.value,
+                        "runtime": runtime.value,
+                        "error_kind": "contract_approval_missing",
+                        "security_decision": (
+                            security_decision.decision_hash),
+                    },
+                    )
+            if not policy_decision.allowed:
+                await host._emit(PermissionDenied(
+                    tool_call, policy_decision.reason))
+                security_decision = _security_decision(
+                    governance_decision,
+                    tool_call,
+                    decision=SecurityDecisionValue.DENY,
+                    policy_id=policy_id,
+                    approval_id=approval_id,
+                    reason=policy_reason,
+                    matched_rule_ids=(
+                        policy_decision.matched_rule_ids),
+                )
+                await _emit_security_decision(
+                    host, tool_call, security_decision)
+                return ToolExecutionResult(
+                    content=f"操作被安全策略拒绝: {policy_decision.reason}",
+                    is_error=True,
+                    runtime=runtime,
+                    diagnostics={
+                        "source": descriptor.source.value,
+                        "runtime": runtime.value,
+                        "error_kind": "permission_denied",
+                        "security_decision": security_decision.decision_hash,
+                    },
+                )
+
+        if approval_grant is not None and action is not None:
+            action, approval_error = await apply_action_approval(
+                host,
+                action,
+                approval_grant,
+                governance_decision,
+                tool_call,
+                descriptor,
+                runtime,
+                execution_ctx,
+            )
+            if approval_error is not None:
+                return approval_error
+            if (
+                definition_decision is not None
+                and definition_decision.requires_reauthorization
+                and self.dependencies.tool_definition_trust is not None
+            ):
+                self.dependencies.tool_definition_trust.approve(
+                    definition_decision.identity,
+                    approved_by=(
+                        f"approval:{approval_grant.grant_id}"
+                        if approval_grant is not None
+                        else "policy-approval"
+                    ),
+                    metadata={
+                        "previous_fingerprint": (
+                            definition_decision.approved_fingerprint),
+                        "tool_call_id": tool_call.id,
+                    },
+                )
+        definition_error = await reject_untrusted_definition(
+            host, definition_decision, governance_decision,
+            tool_call, descriptor, runtime,
+        )
+        if definition_error is not None:
+            return definition_error
+
+        if (
+            not high_risk_action
+            and governance_decision.security_decision.decision
+            is SecurityDecisionValue.REQUIRE_APPROVAL
+        ):
+            high_risk_action = True
+        if (
+            governance_decision.security_decision.decision
+            is SecurityDecisionValue.REQUIRE_APPROVAL
+            and not approval_id
+        ):
+            reason = "AgentContract 要求人工审批，但没有可用审批器"
+            security_decision = _security_decision(
+                governance_decision,
+                tool_call,
+                decision=SecurityDecisionValue.DENY,
+                policy_id="contract-approval",
+                reason=reason,
+            )
+            await _emit_security_decision(
+                host, tool_call, security_decision)
+            return ToolExecutionResult(
+                content=f"操作被安全策略拒绝: {reason}",
+                is_error=True,
+                runtime=runtime,
+                diagnostics={
+                    "source": descriptor.source.value,
+                    "runtime": runtime.value,
+                    "error_kind": "contract_approval_missing",
+                    "security_decision": (
+                        security_decision.decision_hash),
+                },
+            )
+
+        if high_risk_action:
+            high_risk_error = await reserve_high_risk_action(
+                cast(BudgetControlHost, host))
+            if high_risk_error:
+                return ToolExecutionResult.from_tool_result(
+                    budget_denial_result(
+                        runtime,
+                        descriptor.source.value,
+                        high_risk_error,
+                        "high_risk_budget_exceeded",
+                    ),
+                    runtime=runtime,
+                )
+
+        if approval_grant is not None and action is not None:
+            action, consumption_error = await reserve_approval_consumption(
+                host,
+                action,
+                approval_grant,
+                governance_decision,
+                tool_call,
+                descriptor,
+                runtime,
+            )
+            if consumption_error is not None:
+                return consumption_error
+
+        security_decision = _security_decision(
+            governance_decision,
+            tool_call,
+            decision=SecurityDecisionValue.ALLOW,
+            policy_id=policy_id,
+            approval_id=approval_id,
+            reason=policy_reason or governance_decision.reason,
+            matched_rule_ids=matched_rule_ids,
+        )
+        security_decision = await emit_authorized_action(
+            host, action, security_decision, approval_grant)
+        governance_decision = replace(
+            governance_decision,
+            security_decision=security_decision,
+        )
+        execution_ctx = replace(
+            execution_ctx,
+            governance_decision=governance_decision,
+        )
+        intent = ToolIntent(
+            call=tool_call,
+            descriptor=descriptor,
+            parameters=prompt_spec.parameters,
+            context=execution_ctx,
+            action=action,
+        )
+        await _emit_security_decision(host, tool_call, security_decision)
+        await execution_ctx.emit_progress("开始执行")
+        if action is not None:
+            await emit_action_state(host, action, ActionStatus.RUNNING)
+        return await run_tool_intent(
+            host,
+            self.dependencies,
+            tool_call,
+            descriptor,
+            action,
+            execution_ctx,
+            intent,
+            pre_hook,
+            security_decision,
+        )
+__all__ = ["ToolBatchExecutor"]

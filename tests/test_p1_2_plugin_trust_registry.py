@@ -8,31 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.bootstrap.composition import build_loop, build_parser
-from krelcode.plugins import (
-    DependencyNode,
-    PluginDependency,
-    PluginIntegrityError,
-    PluginManager,
-    PluginRegistryError,
-    PluginSignatureError,
-    PluginTrustPolicy,
-    PluginTrustError,
-    PluginTrustStore,
-    create_signature_document,
-    package_integrity,
-    parse_constraint,
-    resolve_dependencies,
-    sign,
-    verify,
-)
-from krelcode.plugins.registry import create_registry_signature
-from krelcode.plugins.registry import PluginRegistry, RegistryEntry
-from krelcode.plugins.signing import (
-    public_key_from_seed,
-    encode_public_key,
-)
-from krelcode.session.controller import SessionController
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
+from krelcode.execution.plugins import DependencyNode, PluginDependency, PluginIntegrityError, PluginManager, PluginRegistryError, PluginSignatureError, PluginTrustPolicy, PluginTrustError, PluginTrustStore, create_signature_document, package_integrity, parse_constraint, resolve_dependencies, sign, verify
+from krelcode.execution.plugins.registry import create_registry_signature
+from krelcode.execution.plugins.registry import PluginRegistry, RegistryEntry
+from krelcode.execution.plugins.signing import public_key_from_seed, encode_public_key
+from krelcode.state.session.controller import SessionController
 
 
 SEED = bytes.fromhex(
@@ -397,7 +378,7 @@ def test_trusted_registry_installs_signed_dependency_bundle(tmp_path):
 
     (registry_root / "registry.json").write_text("{}", encoding="utf-8")
     with pytest.raises(PluginRegistryError, match="签名|Hash"):
-        from krelcode.plugins.registry import load_registry
+        from krelcode.execution.plugins.registry import load_registry
         load_registry("shared", trust_store=store, require_signature=True)
 
 

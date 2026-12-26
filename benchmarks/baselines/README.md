@@ -21,7 +21,7 @@ sampling parameters and timeout are reproducible:
 ```bash
 export DEEPSEEK_API_KEY=sk-...
 
-PYTHONPATH=src python -m krelcode.benchmarks.prompt \
+PYTHONPATH=src python -m krelcode.scheduling.benchmarks.prompt \
   --live \
   --config benchmarks/deepseek-live.toml \
   --trials 3 \
@@ -56,7 +56,7 @@ does not commit or replace accepted evidence automatically.
 Run the same gate locally:
 
 ```bash
-PYTHONPATH=src python -m krelcode.benchmarks.prompt \
+PYTHONPATH=src python -m krelcode.scheduling.benchmarks.prompt \
   --live \
   --config benchmarks/deepseek-live.toml \
   --trials 3 \
@@ -69,7 +69,7 @@ PYTHONPATH=src python -m krelcode.benchmarks.prompt \
 Render a GitHub-friendly content-light summary from a saved CLI result:
 
 ```bash
-python -m krelcode.benchmarks.nightly --summary .nightly/result.json
+python -m krelcode.scheduling.benchmarks.nightly --summary .nightly/result.json
 ```
 
 The default destination is `.krelcode/prompts/benchmarks/latest.json`. Report
@@ -88,9 +88,9 @@ baseline (freeze mode) for 30 days.
 `interaction_latency.py` measures the harness cost paid before/without model
 latency, offline with `MockProvider`:
 
-- `fast_path_ms`: cold subprocess import of `krelcode.entrypoints.cli` (`--version` fast path);
+- `fast_path_ms`: cold subprocess import of `krelcode.scheduling.entrypoints.cli` (`--version` fast path);
 - `app_facade_import_ms`: cold subprocess import of `krelcode.app` (currently pulls the composition graph);
-- `full_cli_import_ms`: cold subprocess import of `krelcode.bootstrap.main` (conversation path);
+- `full_cli_import_ms`: cold subprocess import of `krelcode.scheduling.bootstrap.main` (conversation path);
 - `turn_ms`: one scripted `AgentLoop.run_turn` (median, after one warm-up call);
 - `command_ms`: one slash-command round trip (`/help`, median, after warm-up);
 - `runtime_task_persist_ms` / `runtime_task_ephemeral_ms`: one trivial `LocalTaskRuntime`
@@ -103,7 +103,7 @@ The report stays content-light (metric names/ms/counts only). Refresh the
 accepted baseline after a deliberate change and review the diff:
 
 ```bash
-PYTHONPATH=src python -m krelcode.benchmarks.interaction_latency \
+PYTHONPATH=src python -m krelcode.scheduling.benchmarks.interaction_latency \
   --samples 5 --import-samples 2 \
   --save-baseline benchmarks/baselines/interaction_latency.json --json
 ```

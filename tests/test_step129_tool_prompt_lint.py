@@ -6,30 +6,26 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.bootstrap.composition import default_tools
-from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.lsp.tools import build_lsp_tools
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.skills.action_tools import build_skill_runtime_tools
-from krelcode.subagent.action_tools import build_subagent_runtime_tools
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.scheduling.bootstrap.composition import default_tools
+from krelcode.execution.browser.runtime import BrowserOptions, BrowserRuntime
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.lsp.tools import build_lsp_tools
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.execution.skills.action_tools import build_skill_runtime_tools
+from krelcode.scheduling.subagent.action_tools import build_subagent_runtime_tools
 from krelcode.contracts.tool import ToolDescriptor, ToolResult, ToolSource
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.database_migration import MigrationOptions
-from krelcode.session.memory_tool import MemorySearchTool
-from krelcode.tools.builtin.notebook import NotebookOptions
-from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.database_migration import MigrationOptions
+from krelcode.state.session.memory_tool import MemorySearchTool
+from krelcode.execution.tools.builtin.notebook import NotebookOptions
+from krelcode.decision.agent.prompt.prompt_lab_tool import PromptLabTool
 from krelcode.core.tool_prompt import ToolPromptExample, ToolPromptSpec
-from krelcode.tools.catalog_tool import AssetCatalogTool
-from krelcode.tools.prompt_lint import (
-    PromptLintSeverity,
-    lint_tool_prompt_spec,
-    lint_tool_registry,
-)
-from krelcode.tools.registry import ToolRegistry
-from krelcode.web.tools import WebFetchTool, WebSearchTool
+from krelcode.execution.tools.catalog_tool import AssetCatalogTool
+from krelcode.execution.tools.prompt_lint import PromptLintSeverity, lint_tool_prompt_spec, lint_tool_registry
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.web.tools import WebFetchTool, WebSearchTool
 
 
 def _parameters(**properties: object) -> dict[str, object]:

@@ -12,12 +12,12 @@ from typing import Optional
 
 import pytest
 
-from krelcode.mcp.client import MCPClient, MCPServerConfig
-from krelcode.mcp.streamable import StreamableHTTPTransport
-from krelcode.mcp.transport import MCPError
-from krelcode.mcp.supervisor import config_from_spec
-from krelcode.mcp.sse_transport import SSETransport
-from krelcode.mcp.stdio_transport import StdioTransport
+from krelcode.execution.mcp.client import MCPClient, MCPServerConfig
+from krelcode.execution.mcp.streamable import StreamableHTTPTransport
+from krelcode.execution.mcp.transport import MCPError
+from krelcode.execution.mcp.supervisor import config_from_spec
+from krelcode.execution.mcp.sse_transport import SSETransport
+from krelcode.execution.mcp.stdio_transport import StdioTransport
 
 
 # -- Fake 服务器（HTTPConnector 端口）--------------------------------------------------------

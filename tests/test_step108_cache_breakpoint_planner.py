@@ -6,24 +6,12 @@ import json
 
 import pytest
 
-from krelcode.agent.context.context_usage import build_context_usage_snapshot
+from krelcode.decision.agent.context.context_usage import build_context_usage_snapshot
 from krelcode.core.messages import Message
-from krelcode.llm.cache import CACHE_MODE_IMPLICIT, CACHE_MODE_NONE
-from krelcode.llm.cache_planner import (
-    CACHE_BREAKPOINT_KIND_MESSAGES,
-    CACHE_BREAKPOINT_KIND_SYSTEM,
-    CACHE_BREAKPOINT_KIND_TOOLS,
-    CACHE_BREAKPOINT_REASON_BELOW_MINIMUM,
-    CACHE_BREAKPOINT_REASON_DISABLED,
-    CACHE_BREAKPOINT_SKIP_CAPACITY,
-    CacheBreakpointCandidate,
-    CacheBreakpointPlanner,
-)
-from krelcode.llm.providers.anthropic import (
-    AnthropicProvider,
-    minimum_cacheable_tokens_for_model,
-)
-from krelcode.llm.registry import ProviderSettings, create_provider
+from krelcode.decision.llm.cache import CACHE_MODE_IMPLICIT, CACHE_MODE_NONE
+from krelcode.decision.llm.cache_planner import CACHE_BREAKPOINT_KIND_MESSAGES, CACHE_BREAKPOINT_KIND_SYSTEM, CACHE_BREAKPOINT_KIND_TOOLS, CACHE_BREAKPOINT_REASON_BELOW_MINIMUM, CACHE_BREAKPOINT_REASON_DISABLED, CACHE_BREAKPOINT_SKIP_CAPACITY, CacheBreakpointCandidate, CacheBreakpointPlanner
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider, minimum_cacheable_tokens_for_model
+from krelcode.decision.llm.registry import ProviderSettings, create_provider
 
 
 def _candidate(

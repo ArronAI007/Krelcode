@@ -86,8 +86,8 @@ def test_pending_split_queue_is_tracked_in_docs():
     doc = (ROOT / "docs" / "architecture-maintenance.md").read_text(encoding="utf-8")
     assert "## 9.8 存量超限文件拆分待办" in doc
     for priority_file in (
-        "src/krelcode/agent/turn/entry/runtime.py",
-        "src/krelcode/runtime/execution/task_runtime.py",
+        "src/krelcode/decision/agent/turn/entry/runtime.py",
+        "src/krelcode/scheduling/runtime/execution/task_runtime.py",
     ):
         assert priority_file in doc, priority_file
         assert (ROOT / priority_file).exists(), priority_file

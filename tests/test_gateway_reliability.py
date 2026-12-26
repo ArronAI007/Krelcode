@@ -16,23 +16,13 @@ from krelcode.contracts.gateway_reliability import (
 )
 from krelcode.core.errors import LLMError, LLMHTTPError
 from krelcode.core.messages import Message
-from krelcode.gateway.health import LocalProviderHealth
-from krelcode.gateway.llm import LLMGateway
-from krelcode.gateway.llm_errors import (
-    LLMGatewayBudgetExhausted,
-    LLMGatewayContextLengthError,
-)
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.llm.base import (
-    EvidenceChannel,
-    LLMEvent,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolSpec,
-)
-from krelcode.llm.error_policy import classify_llm_error
-from krelcode.llm.retry import RetryPolicy, RetryingProvider
+from krelcode.scheduling.gateway.health import LocalProviderHealth
+from krelcode.scheduling.gateway.llm import LLMGateway
+from krelcode.scheduling.gateway.llm_errors import LLMGatewayBudgetExhausted, LLMGatewayContextLengthError
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
+from krelcode.decision.llm.error_policy import classify_llm_error
+from krelcode.decision.llm.retry import RetryPolicy, RetryingProvider
 
 
 class ReliabilityProvider:

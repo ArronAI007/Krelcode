@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import urllib.request
 
-from krelcode.llm.model_catalog import fetch_provider_models
+from krelcode.decision.llm.model_catalog import fetch_provider_models
 
 
 def test_model_catalog_failure_is_debug_logged(monkeypatch, tmp_path) -> None:

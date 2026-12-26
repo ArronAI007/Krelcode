@@ -20,27 +20,14 @@ from krelcode.contracts.storage_lifecycle import (
     StorageScope,
     StorageTemperature,
 )
-from krelcode.runtime.environment.shared_cache import (
-    LocalWorkspaceSharedCache,
-    SharedWorkspaceCacheError,
-)
-from krelcode.runtime.execution.state_tiering import LocalStateTierManager
-from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.storage.data_plane import LocalDataPlaneCatalog
-from krelcode.storage.storage_lifecycle import (
-    LocalStorageLifecycleReaper,
-    LocalStorageLifecycleRegistry,
-)
-from krelcode.storage.storage_lifecycle_metrics_store import (
-    LocalStorageLifecycleMetricsStore,
-)
-from krelcode.storage.project_workspace_store import (
-    LocalProjectWorkspaceStore,
-)
-from krelcode.storage.workspace_retention import (
-    WorkspaceRetentionPolicy,
-    WorkspaceRetentionReaper,
-)
+from krelcode.scheduling.runtime.environment.shared_cache import LocalWorkspaceSharedCache, SharedWorkspaceCacheError
+from krelcode.scheduling.runtime.execution.state_tiering import LocalStateTierManager
+from krelcode.state.storage.artifact_store import LocalArtifactStore
+from krelcode.state.storage.data_plane import LocalDataPlaneCatalog
+from krelcode.state.storage.storage_lifecycle import LocalStorageLifecycleReaper, LocalStorageLifecycleRegistry
+from krelcode.state.storage.storage_lifecycle_metrics_store import LocalStorageLifecycleMetricsStore
+from krelcode.state.storage.project_workspace_store import LocalProjectWorkspaceStore
+from krelcode.state.storage.workspace_retention import WorkspaceRetentionPolicy, WorkspaceRetentionReaper
 
 
 def test_artifact_scope_and_partitioned_metadata_index(

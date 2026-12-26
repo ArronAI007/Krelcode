@@ -3,21 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.prompt.prompt_surface_catalog import tool_prompt_surfaces
+from krelcode.decision.agent.prompt.prompt_surface_catalog import tool_prompt_surfaces
 from krelcode.core.redact import SecretRedactor
-from krelcode.mcp.security import (
-    MCP_PROMPT_EVIDENCE_MAX_CHARS,
-    MCP_SCHEMA_MAX_SOURCE_CHARS,
-    MCP_TOOL_DESCRIPTION_MAX_CHARS,
-    harden_tool_input_schema,
-    render_mcp_prompt_evidence,
-    sanitize_mcp_prompt_result,
-)
-from krelcode.mcp.supervisor import MCPSupervisor
-from krelcode.mcp.tools import MCPListPromptsTool, MCPTool
+from krelcode.execution.mcp.security import MCP_PROMPT_EVIDENCE_MAX_CHARS, MCP_SCHEMA_MAX_SOURCE_CHARS, MCP_TOOL_DESCRIPTION_MAX_CHARS, harden_tool_input_schema, render_mcp_prompt_evidence, sanitize_mcp_prompt_result
+from krelcode.execution.mcp.supervisor import MCPSupervisor
+from krelcode.execution.mcp.tools import MCPListPromptsTool, MCPTool
 from krelcode.contracts.tool import ToolDescriptor, ToolSource
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 CTX = ToolContext(workspace_root=Path("."))

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.context.context_checkpoint import ContextCheckpointStore
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.context.context_checkpoint import ContextCheckpointStore
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.continuation import SessionContinuationAdapter
-from krelcode.session.state_checkpoint import LocalStateCheckpointStore
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.continuation import SessionContinuationAdapter
+from krelcode.state.session.state_checkpoint import LocalStateCheckpointStore
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_continuation_adapter_restores_checkpoint_ref(tmp_path: Path) -> None:

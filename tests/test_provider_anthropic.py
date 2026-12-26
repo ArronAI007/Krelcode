@@ -8,11 +8,9 @@ import pytest
 from fakes import FakeTransport, sse
 from krelcode.core.errors import ConfigError, LLMHTTPError
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm import collect
-from krelcode.llm.base import FINISH_STOP, FINISH_TOOLS, StreamFinished, TextDelta
-from krelcode.llm.providers.anthropic import (
-    ANTHROPIC_VERSION, AnthropicProvider, to_anthropic_request_messages,
-)
+from krelcode.decision.llm import collect
+from krelcode.decision.llm.base import FINISH_STOP, FINISH_TOOLS, StreamFinished, TextDelta
+from krelcode.decision.llm.providers.anthropic import ANTHROPIC_VERSION, AnthropicProvider, to_anthropic_request_messages
 
 TOOLS = [{"name": "read_file", "description": "读文件", "parameters": {"type": "object"}}]
 
@@ -351,7 +349,7 @@ def test_no_thinking_param_by_default():
 
 
 def test_thinking_budget_via_config_registry(monkeypatch):
-    from krelcode.llm.registry import create_provider, resolve_settings
+    from krelcode.decision.llm.registry import create_provider, resolve_settings
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     config = {"providers": {"anthropic": {"thinking_budget": 4000}}}
     settings = resolve_settings(provider="anthropic", config=config)

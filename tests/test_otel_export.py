@@ -224,7 +224,7 @@ def test_otel_exporter_maps_traces_and_metrics_through_backend() -> None:
     assert resources["krelcode.session_id"] == "session-1"
 
     observation = MetricObservation(
-        "krelcode.gateway.attempt.duration",
+        "krelcode.scheduling.gateway.attempt.duration",
         1_500.0,
         labels={"provider": "provider-a"},
         buckets=DEFAULT_LATENCY_BUCKETS_MS,
@@ -255,7 +255,7 @@ def test_otel_exporter_is_fail_open_and_records_failures() -> None:
     assert "trace boom" in exporter.last_error
 
     exporter.export_metric(MetricObservation(
-        "krelcode.gateway.attempt.duration",
+        "krelcode.scheduling.gateway.attempt.duration",
         1_500.0,
         labels={"provider": "provider-a"},
         buckets=DEFAULT_LATENCY_BUCKETS_MS,

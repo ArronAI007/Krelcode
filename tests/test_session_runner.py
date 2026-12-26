@@ -8,20 +8,20 @@ from types import SimpleNamespace
 from pathlib import Path
 from typing import get_type_hints
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.usage import UsageTracker
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.usage import UsageTracker
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.events import RunStarted
 from krelcode.contracts.application import TriggerType
 from krelcode.hooks import HookRunner, HookSpec
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.input import InputProcessor
-from krelcode.session.runner import run_session
-from krelcode.session.runtime_ports import SessionRuntimePorts
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.input import InputProcessor
+from krelcode.state.session.runner import run_session
+from krelcode.state.session.runtime_ports import SessionRuntimePorts
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_run_session_uses_explicit_session_runtime_ports():

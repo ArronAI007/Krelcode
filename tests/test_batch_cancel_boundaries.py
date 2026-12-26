@@ -11,8 +11,8 @@ from __future__ import annotations
 import asyncio
 from typing import Dict, List
 
-from krelcode.agent.turn.tool.streaming_tools import StreamingToolExecutor
-from krelcode.agent.turn.entry.steering_control import _resolve_action_target
+from krelcode.decision.agent.turn.tool.streaming_tools import StreamingToolExecutor
+from krelcode.decision.agent.turn.entry.steering_control import _resolve_action_target
 from krelcode.contracts.tool import ToolDescriptor
 from krelcode.contracts.tool_execution import ActionResultStatus, ToolExecutionResult
 from krelcode.core.messages import ToolCall

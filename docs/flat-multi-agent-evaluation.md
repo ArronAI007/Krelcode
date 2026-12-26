@@ -17,13 +17,13 @@ Krelcode 现在是"单主代理 + 单层子代理"的**树形**编排：
 
 - 父子边：`spawn_agent` / `wait_agent` / `agent_read` / `send_to_agent` / `get_agent_feed`
   / `pause_agent` / `resume_agent` / `kill_agent` / `list_agents`
-  （`src/krelcode/subagent/tools.py`、`action_tools.py`）。
+  （`src/krelcode/scheduling/subagent/tools.py`、`action_tools.py`）。
 - 子代理之间**没有**共享任务板、没有兄弟消息通道、看不到彼此的 id/feed。
-- 嵌套被硬拒绝：`src/krelcode/subagent/limits.py::assert_no_nesting`（定义期 + 派生期双重校验）。
+- 嵌套被硬拒绝：`src/krelcode/scheduling/subagent/limits.py::assert_no_nesting`（定义期 + 派生期双重校验）。
 - 有 `PlanControl` DAG + `LocalWorkflowRunner`（`src/krelcode/contracts/plan.py`、
-  `src/krelcode/runtime/execution/workflow_runner.py`）做"节点间依赖"编排，
+  `src/krelcode/scheduling/runtime/execution/workflow_runner.py`）做"节点间依赖"编排，
   但那是**确定性任务图**，不是对等 agent 的交互式协作。
-- 跨进程/远程协作已有 A2A gateway（`src/krelcode/gateway/a2a.py`）。
+- 跨进程/远程协作已有 A2A gateway（`src/krelcode/scheduling/gateway/a2a.py`）。
 
 "平坦多代理协作"指把树改成**同一层多 agent 平等协作**：共享任务板、兄弟间消息/交接、
 共享范围约束与结果汇聚，主代理只做最终验收。
@@ -90,7 +90,7 @@ Krelcode 现在是"单主代理 + 单层子代理"的**树形**编排：
 ### 方案 C：经 A2A gateway 做协作（已有能力，不新增进程内模型）
 
 - **机制**：把兄弟代理当远程 agent，通过 A2A Agent Card/Task/Artifact 通信
-  （`src/krelcode/gateway/a2a.py`）。
+  （`src/krelcode/scheduling/gateway/a2a.py`）。
 - **优点**：不引入进程内共享状态；可跨进程。
 - **代价**：序列化/持久化开销，通信模型偏任务协议而非低延迟交互；对同进程兄弟是过度设计。
 - **不变量**：不触碰嵌套/分层边界，但会提升协议复杂度。

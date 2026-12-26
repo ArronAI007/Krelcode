@@ -7,11 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
-from krelcode.agent.context import (
-    TREE_MAX_ENTRIES, build_workspace_context, git_snapshot, read_agents_md,
-    render_tree,
-)
+from krelcode.decision.agent.context.attachments import ContextAttachmentKind, attachment_id
+from krelcode.decision.agent.context import TREE_MAX_ENTRIES, build_workspace_context, git_snapshot, read_agents_md, render_tree
 
 
 @pytest.fixture
@@ -131,7 +128,7 @@ def test_build_workspace_context_wraps_sections(ws, tmp_path):
     (ws / "AGENTS.md").write_text("规则A", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    from krelcode.agent.context import ContextOptions
+    from krelcode.decision.agent.context import ContextOptions
     ctx = asyncio.run(build_workspace_context(
         ws, home=home, options=ContextOptions(include_tree=True)))
     assert ctx.startswith("<workspace_context>") and ctx.endswith("</workspace_context>")
@@ -142,7 +139,7 @@ def test_build_workspace_context_wraps_sections(ws, tmp_path):
 
 
 def test_workspace_context_does_not_inject_tree_by_default(ws, tmp_path):
-    from krelcode.agent.context import ContextOptions, build_workspace_context_bundle
+    from krelcode.decision.agent.context import ContextOptions, build_workspace_context_bundle
 
     (ws / "AGENTS.md").write_text("规则A", encoding="utf-8")
     home = tmp_path / "home"
@@ -153,7 +150,7 @@ def test_workspace_context_does_not_inject_tree_by_default(ws, tmp_path):
     assert "工作区目录树" not in bundle.text
 
 def test_context_options_from_config_and_clamping():
-    from krelcode.agent.context import ContextOptions
+    from krelcode.decision.agent.context import ContextOptions
 
     opts = ContextOptions.from_config({
         "max_tokens": 999999,
@@ -170,12 +167,12 @@ def test_context_options_from_config_and_clamping():
 
 
 def test_workspace_context_bundle_exposes_sections_and_summary(ws, tmp_path):
-    from krelcode.agent.context import build_workspace_context_bundle
+    from krelcode.decision.agent.context import build_workspace_context_bundle
 
     (ws / "AGENTS.md").write_text("项目规则", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    from krelcode.agent.context import ContextOptions
+    from krelcode.decision.agent.context import ContextOptions
     bundle = asyncio.run(build_workspace_context_bundle(
         ws, home=home, options=ContextOptions(include_tree=True)))
     assert [section.name for section in bundle.sections] == ["rules", "tree"]
@@ -187,9 +184,7 @@ def test_workspace_context_bundle_exposes_sections_and_summary(ws, tmp_path):
 
 
 def test_context_budget_prioritizes_rules_and_omits_low_priority_tree(ws, tmp_path):
-    from krelcode.agent.context import (
-        ContextOptions, build_workspace_context_bundle,
-    )
+    from krelcode.decision.agent.context import ContextOptions, build_workspace_context_bundle
 
     (ws / "AGENTS.md").write_text("R" * 8000, encoding="utf-8")
     home = tmp_path / "home"
@@ -206,9 +201,7 @@ def test_context_budget_prioritizes_rules_and_omits_low_priority_tree(ws, tmp_pa
 
 
 def test_context_extra_sections_can_have_highest_priority(ws, tmp_path):
-    from krelcode.agent.context import (
-        ContextOptions, ContextSection, build_workspace_context_bundle,
-    )
+    from krelcode.decision.agent.context import ContextOptions, ContextSection, build_workspace_context_bundle
 
     home = tmp_path / "home"
     home.mkdir()
@@ -224,9 +217,7 @@ def test_context_extra_sections_can_have_highest_priority(ws, tmp_path):
 
 
 def test_context_budget_accounts_for_section_separators(ws, tmp_path):
-    from krelcode.agent.context import (
-        ContextOptions, ContextSection, build_workspace_context_bundle,
-    )
+    from krelcode.decision.agent.context import ContextOptions, ContextSection, build_workspace_context_bundle
 
     home = tmp_path / "home"
     home.mkdir()
@@ -250,12 +241,12 @@ def test_context_budget_accounts_for_section_separators(ws, tmp_path):
 
 
 def test_runtime_hook_context_is_injected_without_polluting_history(tmp_path):
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.prompts import build_system_prompt
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.prompts import build_system_prompt
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     provider = MockProvider(scripted=["ok"])
     loop = AgentLoop(
@@ -274,7 +265,7 @@ def test_runtime_hook_context_is_injected_without_polluting_history(tmp_path):
 
 
 def test_build_loop_applies_context_config_and_retains_bundle(tmp_path):
-    from krelcode.bootstrap.composition import build_loop, build_parser
+    from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
 
     (tmp_path / "visible.py").write_text("print(1)", encoding="utf-8")
     args = build_parser().parse_args(

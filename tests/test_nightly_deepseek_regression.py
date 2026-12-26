@@ -9,21 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.prompts import resolve_prompt_profile
-from krelcode.benchmarks import (
-    BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
-    FROZEN_PROMPT_PARITY_SUITE_HASH,
-    PROMPT_PARITY_CONTRACT,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorReport,
-    BehaviorTrialResult,
-    PromptParityBaseline,
-    evaluate_prompt_parity,
-)
-from krelcode.benchmarks import behavior as benchmark_behavior
-from krelcode.benchmarks.nightly import render_nightly_summary
-from krelcode.llm.registry import ProviderSettings
+from krelcode.decision.agent.prompts import resolve_prompt_profile
+from krelcode.scheduling.benchmarks import BEHAVIOR_BENCHMARK_SCHEMA_VERSION, FROZEN_PROMPT_PARITY_SUITE_HASH, PROMPT_PARITY_CONTRACT, BehaviorCheck, BehaviorMetric, BehaviorReport, BehaviorTrialResult, PromptParityBaseline, evaluate_prompt_parity
+from krelcode.scheduling.benchmarks import behavior as benchmark_behavior
+from krelcode.scheduling.benchmarks.nightly import render_nightly_summary
+from krelcode.decision.llm.registry import ProviderSettings
 
 
 ROOT = Path(__file__).resolve().parents[1]

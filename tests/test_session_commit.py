@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.business_document import (
     BusinessDocument,
     BusinessDocumentPatch,
@@ -23,20 +23,15 @@ from krelcode.contracts.session_commit import (
     SessionCommitRequest,
     SessionTaskUpdate,
 )
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.session_commit import SessionCommitService
-from krelcode.runtime.state_consistency import (
-    DurableCrossStoreCommitCoordinator,
-)
-from krelcode.storage.business_document_store import LocalBusinessDocumentStore
-from krelcode.storage.durable_commit_store import LocalDurableCommitStore
-from krelcode.storage.session_commit_store import (
-    LocalSessionCommitStore,
-    SessionCommitRequestConflict,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.session_commit import SessionCommitService
+from krelcode.scheduling.runtime.state_consistency import DurableCrossStoreCommitCoordinator
+from krelcode.state.storage.business_document_store import LocalBusinessDocumentStore
+from krelcode.state.storage.durable_commit_store import LocalDurableCommitStore
+from krelcode.state.storage.session_commit_store import LocalSessionCommitStore, SessionCommitRequestConflict
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class SimulatedCrash(BaseException):

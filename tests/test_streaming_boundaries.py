@@ -12,35 +12,16 @@ from fakes import FakeTransport, sse
 
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.messages import Message
-from krelcode.gateway.llm import LLMGateway
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.gateway.quota import InMemoryTenantQuota
-from krelcode.llm.base import (
-    EvidenceChannel,
-    LLMEvent,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolSpec,
-)
-from krelcode.llm.providers.anthropic import AnthropicProvider
-from krelcode.llm.providers.gemini import GeminiProvider
-from krelcode.llm.providers.openai import OpenAIProvider
-from krelcode.llm.streaming import (
-    ContentAccumulator,
-    ContentRetentionMode,
-    ContentRetentionPolicy,
-    LLMStreamProtocolError,
-    LLMStreamTruncatedError,
-    SSEParseLimits,
-    StreamDeadlineExceeded,
-    StreamTermination,
-    StreamTimingEvent,
-    StreamTimingPhase,
-    use_stream_controls,
-)
-from krelcode.llm.transport import SSEData, sse_data_events_measured
-from krelcode.llm.error_policy import classify_llm_error
+from krelcode.scheduling.gateway.llm import LLMGateway
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.providers.gemini import GeminiProvider
+from krelcode.decision.llm.providers.openai import OpenAIProvider
+from krelcode.decision.llm.streaming import ContentAccumulator, ContentRetentionMode, ContentRetentionPolicy, LLMStreamProtocolError, LLMStreamTruncatedError, SSEParseLimits, StreamDeadlineExceeded, StreamTermination, StreamTimingEvent, StreamTimingPhase, use_stream_controls
+from krelcode.decision.llm.transport import SSEData, sse_data_events_measured
+from krelcode.decision.llm.error_policy import classify_llm_error
 
 
 class StreamProvider:

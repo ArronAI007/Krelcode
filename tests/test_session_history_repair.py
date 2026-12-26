@@ -12,7 +12,7 @@ from krelcode.core.messages import (
     sanitize_history,
     unpaired_tool_calls,
 )
-from krelcode.session.session_files import load_history, load_history_report
+from krelcode.state.session.session_files import load_history, load_history_report
 
 
 def _call(call_id: str = "c1") -> Message:

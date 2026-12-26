@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from krelcode.capabilities import CapabilityRegistry
+from krelcode.execution.capabilities import CapabilityRegistry
 from krelcode.contracts.asset import AssetEnvelope, AssetScope, AssetStatus
 from krelcode.contracts.capability import (
     CapabilityHealth,
@@ -14,7 +14,7 @@ from krelcode.contracts.capability import (
 )
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor
 from krelcode.contracts.tool import ToolDescriptor, ToolResult, ToolSource
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class EchoTool:

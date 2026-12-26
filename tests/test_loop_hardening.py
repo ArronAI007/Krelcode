@@ -7,15 +7,15 @@ from typing import Any, Dict, List
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.replay.loop_state import AgentLoopTerminated
 from krelcode.core.events import EventBus, ToolCallCompleted
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 CTX = ToolContext(workspace_root=Path("."))
 

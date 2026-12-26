@@ -12,8 +12,8 @@ from krelcode.contracts.knowledge_state_objects import (
     knowledge_storage_capabilities,
 )
 from krelcode.contracts.state_objects import StateObjectStatus
-from krelcode.knowledge.local import LocalKnowledgeBase
-from krelcode.storage.state_objects import LocalStateObjectCatalog
+from krelcode.state.knowledge.local import LocalKnowledgeBase
+from krelcode.state.storage.state_objects import LocalStateObjectCatalog
 from krelcode.observability.cost_governance import LocalCostLedger
 
 

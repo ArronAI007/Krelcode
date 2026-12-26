@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from krelcode.llm import model_catalog
+from krelcode.decision.llm import model_catalog
 
 
 def test_remote_catalog_filters_non_chat_models(monkeypatch) -> None:

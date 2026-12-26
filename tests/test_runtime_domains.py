@@ -16,7 +16,7 @@ import pathlib
 import tomllib
 
 PROJECT_ROOT = pathlib.Path(__file__).parent.parent
-RUNTIME = PROJECT_ROOT / "src" / "krelcode" / "runtime"
+RUNTIME = PROJECT_ROOT / "src" / "krelcode" / "scheduling" / "runtime"
 MANIFEST = PROJECT_ROOT / "architecture" / "runtime_domains.toml"
 
 
@@ -83,7 +83,7 @@ def _imports(path: pathlib.Path) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             if node.level:
-                # 相对导入：以 krelcode.runtime 为基准展开
+                # 相对导入：以 krelcode.scheduling.runtime 为基准展开
                 depth = node.level - 1
                 suffix = node.module or ""
                 parts = list(path.relative_to(RUNTIME).parent.parts)
@@ -106,7 +106,7 @@ def test_domain_dependencies_follow_the_declared_directions() -> None:
         if source_domain is None:
             continue
         for target in _imports(path):
-            marker = "krelcode.runtime."
+            marker = "krelcode.scheduling.runtime."
             if marker in target:
                 relative = target.split(marker, 1)[1]
             elif not target.startswith("krelcode."):
@@ -136,7 +136,7 @@ def test_manifest_domains_are_not_empty() -> None:
 # "都是编排单元，应该都能 resume"。
 
 def test_subagent_durability_is_declared() -> None:
-    from krelcode.subagent.models import SUBAGENT_DURABILITY, AgentHandle
+    from krelcode.scheduling.subagent.models import SUBAGENT_DURABILITY, AgentHandle
 
     assert SUBAGENT_DURABILITY == "best_effort"
     assert AgentHandle.__dataclass_fields__["resumable"].default is False
@@ -155,7 +155,7 @@ def test_agents_command_states_the_recovery_semantics() -> None:
     import asyncio
     from types import SimpleNamespace
 
-    from krelcode.session.commands.handlers.command_ops import handle_agents
+    from krelcode.state.session.commands.handlers.command_ops import handle_agents
 
     manager = SimpleNamespace(
         status_lines=lambda: ["sub-1 running · task"],
@@ -176,7 +176,7 @@ def test_agents_command_shows_orchestration_snapshot() -> None:
     import asyncio
     from types import SimpleNamespace
 
-    from krelcode.session.commands.handlers.command_ops import handle_agents
+    from krelcode.state.session.commands.handlers.command_ops import handle_agents
 
     manager = SimpleNamespace(
         status_lines=lambda: ["sub-1 running · task"],
@@ -197,7 +197,7 @@ def test_agents_command_shows_orchestration_snapshot() -> None:
 def test_webui_live_status_includes_orchestration_snapshot() -> None:
     from types import SimpleNamespace
 
-    from krelcode.bootstrap.composition.webui_live import _orchestration_status
+    from krelcode.scheduling.bootstrap.composition.webui_live import _orchestration_status
 
     class _Snapshot:
         def as_dict(self) -> dict[str, object]:

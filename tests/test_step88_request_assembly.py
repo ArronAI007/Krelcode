@@ -9,30 +9,25 @@ import json
 import pytest
 
 from fakes import FakeTransport, sse
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.context_usage import build_context_usage_snapshot
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.context_usage import build_context_usage_snapshot
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.tokens import estimate_history_tokens, estimate_text_tokens
-from krelcode.agent.turn.assemble.workflows import select_task_workflow
+from krelcode.decision.agent.turn.assemble.workflows import select_task_workflow
 from krelcode.core.context_usage import CacheSegmentSnapshot
 from krelcode.core.context_events import ContextAssembled, ContextCompressed
 from krelcode.core.messages import Message
-from krelcode.llm.base import (
-    PreparedLLMRequest,
-    StreamFinished,
-    TextDelta,
-    collect,
-)
-from krelcode.llm.providers.anthropic import AnthropicProvider
-from krelcode.llm.providers.gemini import GeminiProvider
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.providers.openai import OpenAIProvider
-from krelcode.llm.retry import RetryPolicy, RetryingProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.base import PreparedLLMRequest, StreamFinished, TextDelta, collect
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.providers.gemini import GeminiProvider
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.openai import OpenAIProvider
+from krelcode.decision.llm.retry import RetryPolicy, RetryingProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 TOOLS = [{
     "name": "read_file",

@@ -19,8 +19,8 @@ from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskSt
 from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.core.redact import SecretRedactor
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_runtime import RuntimeTaskTimeout
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_runtime import RuntimeTaskTimeout
 
 
 def make_task(turn_id: str = "turn-test") -> RuntimeTask:

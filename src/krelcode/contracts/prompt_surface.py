@@ -4,7 +4,7 @@ These types deliberately live below Agent and MCP.  External protocol adapters
 can validate and bound model-visible payloads, while an injected executor port
 handles redaction and execution without importing Agent Prompt lifecycle code.
 Agent-specific contracts and the concrete executor remain in
-``krelcode.agent.prompt.prompt_surface_contract``.
+``krelcode.decision.agent.prompt.prompt_surface_contract``.
 """
 
 from __future__ import annotations

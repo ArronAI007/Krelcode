@@ -7,11 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.benchmarks.ports import (
-    BenchmarkPorts,
-    evaluate_and_admit,
-    evaluate_candidate,
-)
+from krelcode.scheduling.benchmarks.ports import BenchmarkPorts, evaluate_and_admit, evaluate_candidate
 from krelcode.contracts.application import RiskLevel
 from krelcode.contracts.change_admission import (
     AdmissionStatus,
@@ -29,9 +25,9 @@ from krelcode.contracts.evaluation_regression import (
     RegressionSet,
 )
 from krelcode.contracts.outcome import OutcomeEvaluationReport
-from krelcode.benchmarks.evaluation_manifest import build_evaluation_manifest
-from krelcode.governance.change_pipeline import DefaultAdmissionGate
-from krelcode.governance.control_plane.helpers import governance_for_change
+from krelcode.scheduling.benchmarks.evaluation_manifest import build_evaluation_manifest
+from krelcode.decision.governance.change_pipeline import DefaultAdmissionGate
+from krelcode.decision.governance.control_plane.helpers import governance_for_change
 
 
 def candidate(

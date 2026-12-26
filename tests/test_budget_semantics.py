@@ -7,12 +7,8 @@ from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
-from krelcode.agent.pricing import (
-    cost_for_usage,
-    estimate_billing,
-    price_version,
-)
-from krelcode.agent.turn.assemble.budget import BudgetLedger
+from krelcode.decision.agent.pricing import cost_for_usage, estimate_billing, price_version
+from krelcode.decision.agent.turn.assemble.budget import BudgetLedger
 from krelcode.contracts.application import TaskBudget
 from krelcode.contracts.budget import (
     BudgetGrant,
@@ -29,18 +25,11 @@ from krelcode.contracts.gateway_decision import (
 )
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.messages import Message
-from krelcode.gateway.llm import LLMGateway
-from krelcode.gateway.llm_errors import LLMGatewayDenied
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.gateway.quota import InMemoryTenantQuota
-from krelcode.llm.base import (
-    EvidenceChannel,
-    LLMEvent,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolSpec,
-)
+from krelcode.scheduling.gateway.llm import LLMGateway
+from krelcode.scheduling.gateway.llm_errors import LLMGatewayDenied
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
 
 class BudgetProvider:

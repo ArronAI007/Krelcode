@@ -6,7 +6,7 @@ from pathlib import Path
 
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.state import StateCheckpointBundle
-from krelcode.session.state_checkpoint import LocalStateCheckpointStore
+from krelcode.state.session.state_checkpoint import LocalStateCheckpointStore
 
 
 def test_state_checkpoint_bundle_round_trip(tmp_path: Path) -> None:

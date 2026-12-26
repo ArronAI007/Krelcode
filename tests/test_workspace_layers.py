@@ -35,30 +35,17 @@ from krelcode.contracts.workspace_runtime import (
     WorkspaceMountPolicy,
     WorkspaceMountStrategy,
 )
-from krelcode.runtime.environment.mounts import (
-    WorkspaceMountError,
-    apply_workspace_mounts,
-)
-from krelcode.runtime.environment.shared_cache import (
-    LocalWorkspaceSharedCache,
-)
-from krelcode.runtime.environment import workspace_layers
-from krelcode.runtime.environment.workspace_storage import (
-    LocalWorkspaceMaterializer,
-    WorkspaceMaterializationError,
-)
-from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.storage.evidence_store import LocalEvidenceStore
-from krelcode.storage.object_references import LocalObjectReferenceRegistry
-from krelcode.storage.object_references import UnifiedAssetGarbageCollector
-from krelcode.storage.object_storage_adapter import (
-    LocalObjectStorageAdapter,
-    LocalSharedFilesystemAdapter,
-)
-from krelcode.storage.project_workspace_store import (
-    LocalPartitionedProjectWorkspaceStore,
-)
-from krelcode.storage.workspace_store import LocalWorkspaceStore
+from krelcode.scheduling.runtime.environment.mounts import WorkspaceMountError, apply_workspace_mounts
+from krelcode.scheduling.runtime.environment.shared_cache import LocalWorkspaceSharedCache
+from krelcode.scheduling.runtime.environment import workspace_layers
+from krelcode.scheduling.runtime.environment.workspace_storage import LocalWorkspaceMaterializer, WorkspaceMaterializationError
+from krelcode.state.storage.artifact_store import LocalArtifactStore
+from krelcode.state.storage.evidence_store import LocalEvidenceStore
+from krelcode.state.storage.object_references import LocalObjectReferenceRegistry
+from krelcode.state.storage.object_references import UnifiedAssetGarbageCollector
+from krelcode.state.storage.object_storage_adapter import LocalObjectStorageAdapter, LocalSharedFilesystemAdapter
+from krelcode.state.storage.project_workspace_store import LocalPartitionedProjectWorkspaceStore
+from krelcode.state.storage.workspace_store import LocalWorkspaceStore
 
 
 def test_local_same_workspace_skips_redundant_tree_digest(

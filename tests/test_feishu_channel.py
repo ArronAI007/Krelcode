@@ -8,10 +8,7 @@ from typing import Mapping
 
 import pytest
 
-from krelcode.channel.feishu import (
-    FeishuChannelConnector,
-    FeishuConnectorConfig,
-)
+from krelcode.interfaces.channel.feishu import FeishuChannelConnector, FeishuConnectorConfig
 from krelcode.contracts.channel import (
     ChannelBinding,
     ChannelCapabilities,

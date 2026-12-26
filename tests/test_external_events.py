@@ -5,16 +5,16 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.tool.external_events import LocalExternalEventBroker
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.tool.external_events import LocalExternalEventBroker
 from krelcode.contracts.external_event import ExternalEvent
 from krelcode.contracts.tool import ToolContext, ToolServices
 from krelcode.core.events import LoopPhaseChanged
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.builtin.external_event import ExternalEventWaitTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.tools.builtin.external_event import ExternalEventWaitTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_external_event_broker_resumes_waiter() -> None:

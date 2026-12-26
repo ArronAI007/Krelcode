@@ -7,20 +7,20 @@ import json
 
 import pytest
 
-from krelcode.agent.prompt.fragments import GROUP_SYSTEM, LAYER_L0_MANAGED_POLICY, LAYER_L3_PROJECT_RULES, LAYER_L6_CATALOG, STABILITY_SESSION, TRUST_MANAGED, TRUST_PROJECT, PromptFragment, PromptFragmentRegistry, base_fragments
-from krelcode.agent.prompt.prompt_lab import PromptLabService
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.bootstrap.composition import build_loop, build_parser
+from krelcode.decision.agent.prompt.fragments import GROUP_SYSTEM, LAYER_L0_MANAGED_POLICY, LAYER_L3_PROJECT_RULES, LAYER_L6_CATALOG, STABILITY_SESSION, TRUST_MANAGED, TRUST_PROJECT, PromptFragment, PromptFragmentRegistry, base_fragments
+from krelcode.decision.agent.prompt.prompt_lab import PromptLabService
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
 from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot, ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.decision.agent.prompt.prompt_lab_tool import PromptLabTool
 from krelcode.core.tool_prompt import ToolPromptSpec
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _fragment(

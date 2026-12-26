@@ -24,16 +24,10 @@ from _bootstrap import ensure_repo_paths
 ensure_repo_paths()
 
 from krelcode.contracts.tool import ToolContext  # noqa: E402
-from krelcode.session.memory import MemoryStore  # noqa: E402
-from krelcode.session.memory_candidate_models import (  # noqa: E402
-    MemoryCandidateDraft,
-    MemoryCandidateTrigger,
-    MemoryEvidence,
-)
-from krelcode.session.memory_candidate_queue import (  # noqa: E402
-    MemoryCandidateQueue,
-)
-from krelcode.session.memory_tool import MemorySearchTool  # noqa: E402
+from krelcode.state.session.memory import MemoryStore  # noqa: E402
+from krelcode.state.session.memory_candidate_models import MemoryCandidateDraft, MemoryCandidateTrigger, MemoryEvidence
+from krelcode.state.session.memory_candidate_queue import MemoryCandidateQueue
+from krelcode.state.session.memory_tool import MemorySearchTool  # noqa: E402
 
 PROTOCOL_VERSION = "2025-06-18"
 MAX_PROPOSAL_CHARS = 1_000

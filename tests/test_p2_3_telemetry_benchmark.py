@@ -10,22 +10,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.benchmarks import BEHAVIOR_CASES
-from krelcode.benchmarks import behavior as benchmark_behavior
-from krelcode.benchmarks.behavior_helpers import BehaviorCheck, BehaviorMetric, ToolObservation
-from krelcode.benchmarks.behavior_models import BehaviorReport, BehaviorTrialResult
-from krelcode.benchmarks.behavior_reporting import aggregate_behavior_reports
-from krelcode.benchmarks.report_store import (
-    aggregate_behavior_report_files,
-    load_behavior_report,
-    save_behavior_report,
-)
-from krelcode.benchmarks.suite import (
-    BENCHMARK_SUITES,
-    parse_shard,
-    resolve_suite,
-    shard_cases,
-)
+from krelcode.scheduling.benchmarks import BEHAVIOR_CASES
+from krelcode.scheduling.benchmarks import behavior as benchmark_behavior
+from krelcode.scheduling.benchmarks.behavior_helpers import BehaviorCheck, BehaviorMetric, ToolObservation
+from krelcode.scheduling.benchmarks.behavior_models import BehaviorReport, BehaviorTrialResult
+from krelcode.scheduling.benchmarks.behavior_reporting import aggregate_behavior_reports
+from krelcode.scheduling.benchmarks.report_store import aggregate_behavior_report_files, load_behavior_report, save_behavior_report
+from krelcode.scheduling.benchmarks.suite import BENCHMARK_SUITES, parse_shard, resolve_suite, shard_cases
 from krelcode.core.events import (
     ErrorOccurred,
     EventBus,
@@ -37,20 +28,10 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.doctor import STATUS_FAIL, STATUS_OK, check_telemetry
-from krelcode.session.commands import CommandRequest, builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.prompt_release_ops import handle_telemetry
-from krelcode.telemetry import (
-    TelemetryConfig,
-    TelemetryConfigError,
-    TelemetryPreferenceStore,
-    TelemetryPrivacyError,
-    TelemetryRuntime,
-    TelemetryStore,
-    TelemetryTransportError,
-    build_telemetry_runtime,
-    validate_event,
-)
+from krelcode.state.session.commands import CommandRequest, builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.prompt_release_ops import handle_telemetry
+from krelcode.observability.telemetry import TelemetryConfig, TelemetryConfigError, TelemetryPreferenceStore, TelemetryPrivacyError, TelemetryRuntime, TelemetryStore, TelemetryTransportError, build_telemetry_runtime, validate_event
 
 
 def _trial(
@@ -177,7 +158,7 @@ def test_named_suites_and_shards_are_deterministic():
 
 
 def test_suite_list_cli_returns_smoke_catalogue(capsys):
-    from krelcode.benchmarks.prompt import main
+    from krelcode.scheduling.benchmarks.prompt import main
 
     assert main(["--live", "--list", "--suite", "smoke", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
@@ -243,7 +224,7 @@ def test_shard_reports_aggregate_roundtrip_and_reject_overlap(tmp_path):
 
 
 def test_aggregate_shards_cli_writes_content_light_report(tmp_path, capsys):
-    from krelcode.benchmarks.prompt import main
+    from krelcode.scheduling.benchmarks.prompt import main
 
     first = save_behavior_report(
         _report("1/2", ("read-scope", "edit-verify")),
@@ -440,7 +421,7 @@ def test_managed_policy_disables_enable_and_doctor_reports_it(tmp_path, monkeypa
 
 
 def test_doctor_and_cli_do_not_leak_environment_secrets(tmp_path, monkeypatch, capsys):
-    from krelcode.entrypoints.main import main
+    from krelcode.scheduling.entrypoints.main import main
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-must-not-appear")

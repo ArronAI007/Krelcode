@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 
 from krelcode.core.messages import Message
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.subagent.manager import SubagentManager
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.scheduling.subagent.manager import SubagentManager
 
 
 class _BlockingProvider:
@@ -58,7 +58,7 @@ def test_cascade_cancels_registered_children(tmp_path: Path) -> None:
                 return "parent done"
 
         parent = runtime.submit(
-            __import__("krelcode.subagent.submission", fromlist=["build_subagent_task"])
+            __import__("krelcode.scheduling.subagent.submission", fromlist=["build_subagent_task"])
             .build_subagent_task(agent_id="parent-task", message="父任务"),
             _ParentExecutor(),
         )
@@ -113,7 +113,7 @@ def test_queued_child_leaves_queue_on_cancel(tmp_path: Path) -> None:
                 await release.wait()
                 return "hold"
 
-        from krelcode.subagent.submission import build_subagent_task
+        from krelcode.scheduling.subagent.submission import build_subagent_task
 
         blocker = runtime.submit(
             build_subagent_task(agent_id="blocker", message="占槽"),

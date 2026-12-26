@@ -4,16 +4,11 @@ import asyncio
 
 from fakes import FakeTransport, sse
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import (
-    StreamFinished,
-    ToolCallArgumentsDelta,
-    ToolCallReady,
-    ToolCallStartedDelta,
-)
-from krelcode.llm.providers.anthropic import AnthropicProvider
-from krelcode.llm.providers.gemini import GeminiProvider
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.providers.openai import OpenAIProvider
+from krelcode.decision.llm.base import StreamFinished, ToolCallArgumentsDelta, ToolCallReady, ToolCallStartedDelta
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.providers.gemini import GeminiProvider
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.openai import OpenAIProvider
 
 
 TOOLS = [{

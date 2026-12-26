@@ -10,11 +10,8 @@ import asyncio
 from typing import List, Tuple
 
 from krelcode.contracts.environment_runtime import EnvironmentLifecycleRecord
-from krelcode.mcp.background import BackgroundTaskRunner
-from krelcode.runtime.environment.events import (
-    CompositeEnvironmentEventSink,
-    EnvironmentEventSink,
-)
+from krelcode.execution.mcp.background import BackgroundTaskRunner
+from krelcode.scheduling.runtime.environment.events import CompositeEnvironmentEventSink, EnvironmentEventSink
 
 
 def _record() -> EnvironmentLifecycleRecord:

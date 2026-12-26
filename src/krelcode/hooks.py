@@ -40,12 +40,8 @@ from .core.process import (
     quote_shell_value,
     stop_process_tree,
 )
-from .agent.prompt.prompt_surface_contract import (
-    PromptSurfaceExecutor,
-    contract_for_hook,
-    observe_surface_result,
-)
-from .safety.environment import scrub_environment
+from krelcode.decision.agent.prompt.prompt_surface_contract import PromptSurfaceExecutor, contract_for_hook, observe_surface_result
+from krelcode.execution.safety.environment import scrub_environment
 
 SUPPORTED_TRIGGERS = (
     "session_start",

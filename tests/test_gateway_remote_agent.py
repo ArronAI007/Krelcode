@@ -14,8 +14,8 @@ from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskStatus
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
-from krelcode.gateway.agent import AgentGateway
-from krelcode.gateway.remote_agent import RemoteAgentTaskExecutor
+from krelcode.scheduling.gateway.agent import AgentGateway
+from krelcode.scheduling.gateway.remote_agent import RemoteAgentTaskExecutor
 
 
 class FakeTransport:

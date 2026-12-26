@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-from krelcode.ui.tui.interactive import (
-    ApprovalOverlay,
-    ChoiceOverlay,
-    HelpOverlay,
-    SessionTreeOverlay,
-    TreeRow,
-)
+from krelcode.interfaces.ui.tui.interactive import ApprovalOverlay, ChoiceOverlay, HelpOverlay, SessionTreeOverlay, TreeRow
 
 
 def test_model_choice_keys_select_and_cancel() -> None:
@@ -58,7 +52,7 @@ def test_session_tree_folds_and_filters() -> None:
 
 def test_tree_overlay_select_schedules_tree_switch() -> None:
     import asyncio
-    from krelcode.ui.tui.overlay_actions import tree_overlay
+    from krelcode.interfaces.ui.tui.overlay_actions import tree_overlay
 
     class Controller:
         calls = []
@@ -107,7 +101,7 @@ def test_session_tree_search_filters_rows() -> None:
 
 def test_tree_switch_reports_error_and_refreshes() -> None:
     import asyncio
-    from krelcode.ui.tui.overlay_actions import schedule_tree_switch
+    from krelcode.interfaces.ui.tui.overlay_actions import schedule_tree_switch
 
     class Controller:
         async def execute_command(self, command):
@@ -165,7 +159,7 @@ def test_approval_queue_has_independent_scroll() -> None:
 
 def test_model_discovery_preserves_current_selection() -> None:
     import asyncio
-    from krelcode.ui.tui.command_overlays import schedule_model_discovery
+    from krelcode.interfaces.ui.tui.command_overlays import schedule_model_discovery
 
     class Catalog:
         def __call__(self, **kwargs):
@@ -185,7 +179,7 @@ def test_model_discovery_preserves_current_selection() -> None:
 
 def test_model_discovery_waits_for_existing_task() -> None:
     import asyncio
-    from krelcode.ui.tui.command_overlays import schedule_model_discovery
+    from krelcode.interfaces.ui.tui.command_overlays import schedule_model_discovery
 
     class Catalog:
         def __call__(self, **_kwargs):

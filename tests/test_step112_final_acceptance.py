@@ -8,32 +8,12 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from krelcode.agent.prompts import resolve_prompt_profile
-from krelcode.benchmarks import (
-    BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
-    FINAL_ACCEPTANCE_CONTRACT,
-    FROZEN_FINAL_ACCEPTANCE_CONTRACT_HASH,
-    FROZEN_PROMPT_PARITY_CONTRACT_HASH,
-    FROZEN_PROMPT_PARITY_SUITE_HASH,
-    PROMPT_PARITY_CONTRACT,
-    AcceptanceArea,
-    AcceptanceCheckStatus,
-    AcceptanceEvidenceKind,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorReport,
-    BehaviorTrialResult,
-    FinalAcceptanceContract,
-    FinalAcceptanceRunner,
-    FinalAcceptanceStatus,
-    PromptParityBaseline,
-    PromptParityStatus,
-    evaluate_prompt_parity,
-)
-from krelcode.benchmarks import acceptance as acceptance_benchmark
-from krelcode.benchmarks import behavior as benchmark_behavior
-from krelcode.benchmarks import prompt as benchmark_prompt
-from krelcode.llm.registry import ProviderSettings
+from krelcode.decision.agent.prompts import resolve_prompt_profile
+from krelcode.scheduling.benchmarks import BEHAVIOR_BENCHMARK_SCHEMA_VERSION, FINAL_ACCEPTANCE_CONTRACT, FROZEN_FINAL_ACCEPTANCE_CONTRACT_HASH, FROZEN_PROMPT_PARITY_CONTRACT_HASH, FROZEN_PROMPT_PARITY_SUITE_HASH, PROMPT_PARITY_CONTRACT, AcceptanceArea, AcceptanceCheckStatus, AcceptanceEvidenceKind, BehaviorCheck, BehaviorMetric, BehaviorReport, BehaviorTrialResult, FinalAcceptanceContract, FinalAcceptanceRunner, FinalAcceptanceStatus, PromptParityBaseline, PromptParityStatus, evaluate_prompt_parity
+from krelcode.scheduling.benchmarks import acceptance as acceptance_benchmark
+from krelcode.scheduling.benchmarks import behavior as benchmark_behavior
+from krelcode.scheduling.benchmarks import prompt as benchmark_prompt
+from krelcode.decision.llm.registry import ProviderSettings
 
 
 _MODES = (
@@ -363,7 +343,7 @@ def test_prompt_cli_final_acceptance_requires_fresh_gate_and_content_light(
     live_report = _live_report()
     baseline = PromptParityBaseline.from_report(live_report)
     baseline_path = tmp_path / "baseline.json"
-    from krelcode.benchmarks import save_prompt_baseline
+    from krelcode.scheduling.benchmarks import save_prompt_baseline
 
     save_prompt_baseline(baseline_path, baseline)
 

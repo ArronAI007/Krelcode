@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.daemon.channel_adapter import DaemonChannelTaskPort
+from krelcode.scheduling.daemon.channel_adapter import DaemonChannelTaskPort
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.channel import (
     ChannelBinding,

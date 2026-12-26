@@ -2,14 +2,7 @@
 
 from __future__ import annotations
 
-from krelcode.ui.tui.layout_tree import (
-    HStack,
-    LayoutRenderCache,
-    ScrollView,
-    StackEntry,
-    VStack,
-    render_layout,
-)
+from krelcode.interfaces.ui.tui.layout_tree import HStack, LayoutRenderCache, ScrollView, StackEntry, VStack, render_layout
 
 
 class CountingText:

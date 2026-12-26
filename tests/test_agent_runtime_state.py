@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.tool import ToolContext
 from krelcode.core.events import EventBus
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _loop(tmp_path: Path) -> AgentLoop:

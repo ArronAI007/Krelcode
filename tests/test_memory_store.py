@@ -3,25 +3,15 @@
 from __future__ import annotations
 
 import json
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.memory import (
-    FRAGMENT_ID,
-    INJECT_ENTRIES,
-    MemoryKind,
-    MemoryScope,
-    MemoryStore,
-    coerce_memory_scope,
-    memory_lines,
-    parse_memory_note,
-    sync_memory_fragment,
-)
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.memory import FRAGMENT_ID, INJECT_ENTRIES, MemoryKind, MemoryScope, MemoryStore, coerce_memory_scope, memory_lines, parse_memory_note, sync_memory_fragment
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_store(tmp_path, **kwargs) -> MemoryStore:

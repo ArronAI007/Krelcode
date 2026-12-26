@@ -6,23 +6,20 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.rehydration import (
-    CompactionRehydrationPolicy,
-    CompactionRehydrator,
-)
-from krelcode.agent.context.working_context import WorkingContextStore
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.rehydration import CompactionRehydrationPolicy, CompactionRehydrator
+from krelcode.decision.agent.context.working_context import WorkingContextStore
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import CompactionRehydrated, CompactionValidated
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.decision.agent.context.context_checkpoint_store import ContextCheckpointStore
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _summary_json() -> str:

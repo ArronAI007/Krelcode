@@ -6,11 +6,11 @@ import random
 
 import pytest
 
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.context_plan import HistoryMetricsCache
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.context_plan import HistoryMetricsCache
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.tokens import ESTIMATE_VERSION, estimate_history_tokens
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 def _manager(**kwargs) -> ContextManager:
@@ -39,7 +39,7 @@ def test_repeated_budget_check_reuses_measurement(
     measured = estimate_history_tokens(history)
     calls = {"count": 0}
 
-    import krelcode.agent.context.compression as compression
+    import krelcode.decision.agent.context.compression as compression
 
     original = compression.estimate_history_tokens
     monkeypatch.setattr(
@@ -136,7 +136,7 @@ def test_default_path_still_estimates(
 
     monkeypatch.setattr(tokens_module, "estimate_message_tokens", counting)
     monkeypatch.setattr(
-        "krelcode.agent.context.compact_savings.estimate_message_tokens",
+        "krelcode.decision.agent.context.compact_savings.estimate_message_tokens",
         counting, raising=False)
     assert manager.over_budget(history) is False
     assert calls["count"] >= len(history), "没有已测量值时必须真的估算"
@@ -153,7 +153,7 @@ def test_appending_one_message_estimates_exactly_once(
     cache = HistoryMetricsCache()
     cache.measure(history)
 
-    import krelcode.agent.context.context_plan as context_plan
+    import krelcode.decision.agent.context.context_plan as context_plan
 
     calls = {"count": 0}
     original = context_plan.estimate_message_tokens

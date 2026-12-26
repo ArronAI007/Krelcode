@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.steering_queue import SteeringQueue
-from krelcode.agent.turn.entry.steering_runtime import project_recovery_directives
-from krelcode.agent.turn.entry.query_executor import LoopTurnExecutor
-from krelcode.agent.turn.entry.runtime_adapter import AgentLoopTurnAdapter
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.steering_queue import SteeringQueue
+from krelcode.decision.agent.turn.entry.steering_runtime import project_recovery_directives
+from krelcode.decision.agent.turn.entry.query_executor import LoopTurnExecutor
+from krelcode.decision.agent.turn.entry.runtime_adapter import AgentLoopTurnAdapter
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.directives import DirectiveKind, DirectivePriority
 from krelcode.contracts.directives_derivation import directive_from_text
@@ -31,18 +31,16 @@ from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryChec
 from krelcode.contracts.side_effects import SideEffectStatus
 from krelcode.core.events import SideEffectConfirmationRequired
 from krelcode.core.messages import Message, SteeringInput, ToolCall
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.recovery_control import (
-    prepare_and_verify_recovery,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.continuation import SessionContinuationAdapter
-from krelcode.session.recovery_resources import RuntimeResourceInventory
-from krelcode.session.task_recovery import SessionTaskRecoveryVerifier
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.recovery_control import prepare_and_verify_recovery
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.continuation import SessionContinuationAdapter
+from krelcode.state.session.recovery_resources import RuntimeResourceInventory
+from krelcode.state.session.task_recovery import SessionTaskRecoveryVerifier
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class SlowTool:

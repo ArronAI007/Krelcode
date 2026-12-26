@@ -7,21 +7,19 @@ import asyncio
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_session_binding import TaskSessionBinding
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.storage.task_session_binding_store import (
-    LocalTaskSessionBindingStore,
-)
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.storage.task_session_binding_store import LocalTaskSessionBindingStore
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _binding(

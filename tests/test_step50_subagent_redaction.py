@@ -9,11 +9,11 @@ from typing import Any, Dict
 
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 SECRET = "sk-child-secret-456"
 CTX = ToolContext(workspace_root=Path("."))

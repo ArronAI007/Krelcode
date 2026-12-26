@@ -33,8 +33,8 @@ from krelcode.contracts.remote_task import RemotePushRegistration, RemoteTaskUpd
 from krelcode.contracts.remote_wire import RemoteTaskAdmission, RemoteTaskBackpressureError, RemoteTaskEventKind, RemoteTaskStatus
 from krelcode.contracts.remote_agent import RemoteTaskRequest
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.gateway.a2a import A2APushVerifier, A2ARemoteAgentTransport
-from krelcode.gateway.remote_agent import RemoteAgentTaskExecutor
+from krelcode.scheduling.gateway.a2a import A2APushVerifier, A2ARemoteAgentTransport
+from krelcode.scheduling.gateway.remote_agent import RemoteAgentTaskExecutor
 
 
 class FakeA2AClient:

@@ -3,12 +3,12 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 from krelcode.core.tool_schema import validate_tool_arguments
 
 

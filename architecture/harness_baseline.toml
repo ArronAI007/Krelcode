@@ -43,7 +43,7 @@ id = "FR-001"
 priority = "P0"
 domain = "loop"
 status = "satisfied"
-modules = ["src/krelcode/session/controller.py"]
+modules = ["src/krelcode/state/session/controller.py"]
 tests = ["tests/test_session_controller.py", "tests/test_harness_baseline.py"]
 assertions = ["test_single_flight_turn"]
 
@@ -53,10 +53,10 @@ priority = "P0"
 domain = "loop"
 status = "satisfied"
 modules = [
-  "src/krelcode/agent/turn/assemble",
-  "src/krelcode/agent/turn/model",
-  "src/krelcode/agent/turn/tool",
-  "src/krelcode/agent/turn/replay",
+  "src/krelcode/decision/agent/turn/assemble",
+  "src/krelcode/decision/agent/turn/model",
+  "src/krelcode/decision/agent/turn/tool",
+  "src/krelcode/decision/agent/turn/replay",
 ]
 tests = ["tests/test_turn_phases.py", "tests/test_explicit_loop_state.py"]
 assertions = ["test_tool_loop_emits_all_five_phases_and_observation"]
@@ -66,7 +66,7 @@ id = "FR-003"
 priority = "P0"
 domain = "loop"
 status = "satisfied"
-modules = ["src/krelcode/agent/turn/entry/loop.py"]
+modules = ["src/krelcode/decision/agent/turn/entry/loop.py"]
 tests = [
   "tests/test_agent_loop.py",
   "tests/test_explicit_loop_state.py",
@@ -82,7 +82,7 @@ id = "FR-004"
 priority = "P0"
 domain = "loop"
 status = "satisfied"
-modules = ["src/krelcode/agent/turn/assemble/budget_control.py"]
+modules = ["src/krelcode/decision/agent/turn/assemble/budget_control.py"]
 tests = [
   "tests/test_budget_ledger.py",
   "tests/test_budget_semantics.py",
@@ -95,7 +95,7 @@ id = "FR-005"
 priority = "P0"
 domain = "loop"
 status = "satisfied"
-modules = ["src/krelcode/agent/turn/tool"]
+modules = ["src/krelcode/decision/agent/turn/tool"]
 tests = ["tests/test_e2e_files.py", "tests/test_harness_baseline.py"]
 assertions = ["test_tool_error_is_result_not_exception"]
 
@@ -122,7 +122,7 @@ id = "FR-008"
 priority = "P0"
 domain = "loop"
 status = "satisfied"
-modules = ["src/krelcode/agent/turn/replay"]
+modules = ["src/krelcode/decision/agent/turn/replay"]
 tests = ["tests/test_turn_phases.py", "tests/test_harness_baseline.py"]
 assertions = ["test_replay_same_inputs_same_calls"]
 
@@ -136,7 +136,7 @@ priority = "P0"
 domain = "context"
 status = "satisfied"
 modules = [
-  "src/krelcode/agent/turn/assemble/context_turn.py",
+  "src/krelcode/decision/agent/turn/assemble/context_turn.py",
   "src/krelcode/contracts/context_manifest.py",
 ]
 tests = ["tests/test_context_assembler.py", "tests/test_context_manifest.py"]
@@ -147,7 +147,7 @@ id = "FR-010"
 priority = "P0"
 domain = "context"
 status = "satisfied"
-modules = ["src/krelcode/agent/turn/assemble/context_turn.py"]
+modules = ["src/krelcode/decision/agent/turn/assemble/context_turn.py"]
 tests = ["tests/test_context_assembler.py", "tests/test_harness_baseline.py"]
 assertions = ["test_assembly_is_deterministic"]
 
@@ -157,8 +157,8 @@ priority = "P1"
 domain = "context"
 status = "satisfied"
 modules = [
-  "src/krelcode/agent/context/compression.py",
-  "src/krelcode/llm/cache_planner.py",
+  "src/krelcode/decision/agent/context/compression.py",
+  "src/krelcode/decision/llm/cache_planner.py",
 ]
 tests = ["tests/test_context_cache_ledger.py", "tests/test_harness_baseline.py"]
 assertions = ["test_static_prefix_stable_across_turns"]
@@ -168,7 +168,7 @@ id = "FR-012"
 priority = "P0"
 domain = "context"
 status = "satisfied"
-modules = ["src/krelcode/core/durable_files.py", "src/krelcode/tools/runtime"]
+modules = ["src/krelcode/core/durable_files.py", "src/krelcode/execution/tools/runtime"]
 tests = ["tests/test_rich_tool_results.py", "tests/test_harness_baseline.py"]
 assertions = ["test_large_output_spilled_with_reference"]
 
@@ -177,7 +177,7 @@ id = "FR-013"
 priority = "P0"
 domain = "context"
 status = "satisfied"
-modules = ["src/krelcode/core/layout.py", "src/krelcode/agent/prompt"]
+modules = ["src/krelcode/core/layout.py", "src/krelcode/decision/agent/prompt"]
 tests = ["tests/test_layered_rules.py", "tests/test_context.py"]
 assertions = ["test_nonexistent_nested_target_uses_nearest_existing_ancestor_rules"]
 
@@ -186,7 +186,7 @@ id = "FR-014"
 priority = "P0"
 domain = "context"
 status = "satisfied"
-modules = ["src/krelcode/agent/turn/assemble", "src/krelcode/core/context_events.py"]
+modules = ["src/krelcode/decision/agent/turn/assemble", "src/krelcode/core/context_events.py"]
 tests = ["tests/test_harness_baseline.py"]
 assertions = ["test_source_failure_emits_warning"]
 
@@ -208,7 +208,7 @@ id = "FR-016"
 priority = "P0"
 domain = "tools"
 status = "satisfied"
-modules = ["src/krelcode/tools/builtin"]
+modules = ["src/krelcode/execution/tools/builtin"]
 tests = ["tests/test_e2e_files.py", "tests/test_e2e_shell.py", "tests/test_harness_baseline.py"]
 assertions = ["test_baseline_tool_set_present"]
 
@@ -217,7 +217,7 @@ id = "FR-017"
 priority = "P0"
 domain = "tools"
 status = "satisfied"
-modules = ["src/krelcode/tools/builtin/edit_file.py"]
+modules = ["src/krelcode/execution/tools/builtin/edit_file.py"]
 tests = ["tests/test_e2e_files.py", "tests/test_harness_baseline.py"]
 assertions = ["test_edit_requires_unique_match"]
 
@@ -227,7 +227,7 @@ priority = "P0"
 domain = "tools"
 status = "satisfied"
 modules = [
-  "src/krelcode/tools/builtin/run_command.py",
+  "src/krelcode/execution/tools/builtin/run_command.py",
   "src/krelcode/core/process.py",
 ]
 tests = ["tests/test_e2e_shell.py", "tests/test_shell_jobs.py"]
@@ -251,7 +251,7 @@ id = "FR-020"
 priority = "P0"
 domain = "tools"
 status = "satisfied"
-modules = ["src/krelcode/tools"]
+modules = ["src/krelcode/execution/tools"]
 tests = ["tests/test_architecture.py"]
 assertions = []
 
@@ -260,7 +260,7 @@ id = "FR-021"
 priority = "P1"
 domain = "tools"
 status = "satisfied"
-modules = ["src/krelcode/tools/extension", "src/krelcode/mcp"]
+modules = ["src/krelcode/execution/tools/extension", "src/krelcode/execution/mcp"]
 tests = ["tests/test_command_mcp.py", "tests/test_harness_baseline.py"]
 assertions = ["test_extension_tools_share_registry"]
 
@@ -282,7 +282,7 @@ id = "FR-023"
 priority = "P0"
 domain = "safety"
 status = "satisfied"
-modules = ["src/krelcode/safety/policy.py"]
+modules = ["src/krelcode/execution/safety/policy.py"]
 tests = ["tests/test_action_approvals.py"]
 assertions = ["test_write_requires_approval_by_default"]
 
@@ -300,7 +300,7 @@ id = "FR-025"
 priority = "P0"
 domain = "safety"
 status = "satisfied"
-modules = ["src/krelcode/agent/turn/tool/approval_runtime.py"]
+modules = ["src/krelcode/decision/agent/turn/tool/approval_runtime.py"]
 tests = ["tests/test_action_approvals.py", "tests/test_harness_baseline.py"]
 assertions = ["test_allow_once_grant_not_reused", "test_concurrent_grant_consumption"]
 
@@ -309,7 +309,7 @@ id = "FR-026"
 priority = "P0"
 domain = "safety"
 status = "satisfied"
-modules = ["src/krelcode/safety/policy.py", "src/krelcode/safety/runtime.py"]
+modules = ["src/krelcode/execution/safety/policy.py", "src/krelcode/execution/safety/runtime.py"]
 tests = ["tests/test_approval_broker.py", "tests/test_harness_baseline.py"]
 assertions = ["test_approval_wait_cancels_on_upstream_death"]
 
@@ -318,7 +318,7 @@ id = "FR-027"
 priority = "P1"
 domain = "safety"
 status = "satisfied"
-modules = ["src/krelcode/safety/sandbox.py"]
+modules = ["src/krelcode/execution/safety/sandbox.py"]
 tests = ["tests/test_isolation_control.py"]
 assertions = []
 
@@ -327,7 +327,7 @@ id = "FR-028"
 priority = "P0"
 domain = "safety"
 status = "satisfied"
-modules = ["src/krelcode/safety/credentials.py", "src/krelcode/core/redact.py"]
+modules = ["src/krelcode/execution/safety/credentials.py", "src/krelcode/core/redact.py"]
 tests = ["tests/test_security_boundaries.py"]
 assertions = ["test_outbound_data_guard_denies_secrets_classification_and_inspector"]
 
@@ -340,7 +340,7 @@ id = "FR-029"
 priority = "P0"
 domain = "model"
 status = "satisfied"
-modules = ["src/krelcode/llm/base.py", "src/krelcode/llm/providers"]
+modules = ["src/krelcode/decision/llm/base.py", "src/krelcode/decision/llm/providers"]
 tests = ["tests/test_provider_tool_streaming.py"]
 assertions = []
 
@@ -349,7 +349,7 @@ id = "FR-030"
 priority = "P0"
 domain = "model"
 status = "satisfied"
-modules = ["src/krelcode/llm/base.py"]
+modules = ["src/krelcode/decision/llm/base.py"]
 tests = ["tests/test_prompt_profiles.py", "tests/test_harness_baseline.py"]
 assertions = ["test_capability_downgrade_at_assembly"]
 
@@ -358,7 +358,7 @@ id = "FR-031"
 priority = "P0"
 domain = "model"
 status = "satisfied"
-modules = ["src/krelcode/llm/retry.py", "src/krelcode/llm/error_policy.py"]
+modules = ["src/krelcode/decision/llm/retry.py", "src/krelcode/decision/llm/error_policy.py"]
 tests = ["tests/test_gateway_attempt_budget.py"]
 assertions = ["test_fallback_attempts_have_independent_metadata_and_usage"]
 
@@ -367,7 +367,7 @@ id = "FR-032"
 priority = "P0"
 domain = "model"
 status = "satisfied"
-modules = ["src/krelcode/core/pricing.py", "src/krelcode/llm/base.py"]
+modules = ["src/krelcode/core/pricing.py", "src/krelcode/decision/llm/base.py"]
 tests = ["tests/test_context_observability.py"]
 assertions = []
 
@@ -380,7 +380,7 @@ id = "FR-033"
 priority = "P0"
 domain = "session"
 status = "satisfied"
-modules = ["src/krelcode/session/recorder.py", "src/krelcode/session/checkpoint.py"]
+modules = ["src/krelcode/state/session/recorder.py", "src/krelcode/state/session/checkpoint.py"]
 tests = [
   "tests/test_checkpoint.py",
   "tests/test_event_log.py",
@@ -393,7 +393,7 @@ id = "FR-034"
 priority = "P0"
 domain = "session"
 status = "satisfied"
-modules = ["src/krelcode/session/task_recovery.py"]
+modules = ["src/krelcode/state/session/task_recovery.py"]
 tests = ["tests/test_durable_recovery_actions.py", "tests/test_harness_baseline.py"]
 assertions = ["test_unknown_side_effect_goes_to_reconcile"]
 
@@ -402,7 +402,7 @@ id = "FR-035"
 priority = "P0"
 domain = "session"
 status = "satisfied"
-modules = ["src/krelcode/session/state.py"]
+modules = ["src/krelcode/state/session/state.py"]
 tests = ["tests/test_state_checkpoint.py", "tests/test_harness_baseline.py"]
 assertions = ["test_old_format_gives_migration_hint"]
 
@@ -411,7 +411,7 @@ id = "FR-036"
 priority = "P0"
 domain = "session"
 status = "satisfied"
-modules = ["src/krelcode/session/controller.py", "src/krelcode/ui/command_dispatch.py"]
+modules = ["src/krelcode/state/session/controller.py", "src/krelcode/interfaces/ui/command_dispatch.py"]
 tests = ["tests/test_command_handlers.py"]
 assertions = []
 
@@ -420,7 +420,7 @@ id = "FR-037"
 priority = "P1"
 domain = "session"
 status = "satisfied"
-modules = ["src/krelcode/bootstrap"]
+modules = ["src/krelcode/scheduling/bootstrap"]
 tests = ["tests/test_fork_context.py", "tests/test_harness_baseline.py"]
 assertions = [
   "test_two_sessions_do_not_share_mutable_state",
@@ -473,7 +473,7 @@ id = "FR-042"
 priority = "P1"
 domain = "events"
 status = "satisfied"
-modules = ["src/krelcode/ui", "src/krelcode/channel"]
+modules = ["src/krelcode/interfaces/ui", "src/krelcode/interfaces/channel"]
 tests = ["tests/test_channel_task_events.py", "tests/test_harness_baseline.py"]
 assertions = ["test_events_render_without_loop"]
 
@@ -486,7 +486,7 @@ id = "FR-043"
 priority = "P0"
 domain = "structure"
 status = "satisfied"
-modules = ["src/krelcode/bootstrap/application_builder.py"]
+modules = ["src/krelcode/scheduling/bootstrap/application_builder.py"]
 tests = ["tests/test_architecture.py"]
 assertions = []
 
@@ -522,7 +522,7 @@ id = "FR-047"
 priority = "P1"
 domain = "structure"
 status = "satisfied"
-modules = ["src/krelcode/bootstrap", "src/krelcode/llm/providers"]
+modules = ["src/krelcode/scheduling/bootstrap", "src/krelcode/decision/llm/providers"]
 tests = ["tests/test_provider_tool_streaming.py", "tests/test_harness_baseline.py"]
 assertions = ["test_new_provider_adapter_without_kernel_change"]
 
@@ -644,7 +644,7 @@ priority = "P0"
 domain = "events"
 status = "satisfied"
 spec = "docs/flow-integrity-baseline.md#fr-057"
-modules = ["src/krelcode/agent/turn/entry/query_stream.py", "src/krelcode/core/stream_events.py"]
+modules = ["src/krelcode/decision/agent/turn/entry/query_stream.py", "src/krelcode/core/stream_events.py"]
 tests = ["tests/test_query_stream_degradation.py", "tests/test_query_engine.py"]
 assertions = [
   "test_stream_event_class_single_source",
@@ -657,7 +657,7 @@ priority = "P0"
 domain = "session"
 status = "satisfied"
 spec = "docs/flow-integrity-baseline.md#fr-058"
-modules = ["src/krelcode/core/messages.py", "src/krelcode/session/session_files.py", "src/krelcode/session/restore.py", "src/krelcode/doctor.py"]
+modules = ["src/krelcode/core/messages.py", "src/krelcode/state/session/session_files.py", "src/krelcode/state/session/restore.py", "src/krelcode/doctor.py"]
 tests = ["tests/test_session_history_repair.py", "tests/test_doctor_session_repair.py"]
 assertions = [
   "test_dangling_tool_calls_repaired",
@@ -672,10 +672,10 @@ domain = "failure"
 status = "satisfied"
 spec = "docs/flow-integrity-baseline.md#fr-059"
 modules = [
-  "src/krelcode/agent/turn/replay/cancel_budget.py",
-  "src/krelcode/runtime/execution/task_cancel_budget.py",
-  "src/krelcode/runtime/execution/task_runtime_recovery.py",
-  "src/krelcode/agent/turn/entry/cancel_state.py",
+  "src/krelcode/decision/agent/turn/replay/cancel_budget.py",
+  "src/krelcode/scheduling/runtime/execution/task_cancel_budget.py",
+  "src/krelcode/scheduling/runtime/execution/task_runtime_recovery.py",
+  "src/krelcode/decision/agent/turn/entry/cancel_state.py",
 ]
 tests = ["tests/test_cancel_budget.py", "tests/test_pending_cancel_reconcile.py"]
 assertions = [
@@ -691,7 +691,7 @@ priority = "P0"
 domain = "safety"
 status = "satisfied"
 spec = "docs/flow-integrity-baseline.md#fr-060"
-modules = ["src/krelcode/agent/turn/tool/approval_runtime.py"]
+modules = ["src/krelcode/decision/agent/turn/tool/approval_runtime.py"]
 tests = ["tests/test_approval_consumption.py"]
 assertions = [
   "test_terminal_records_survive_capacity_pressure",
@@ -704,7 +704,7 @@ priority = "P1"
 domain = "tools"
 status = "satisfied"
 spec = "docs/flow-integrity-baseline.md#fr-061"
-modules = ["src/krelcode/agent/turn/tool/streaming_tools.py", "src/krelcode/agent/turn/entry/steering_control.py"]
+modules = ["src/krelcode/decision/agent/turn/tool/streaming_tools.py", "src/krelcode/decision/agent/turn/entry/steering_control.py"]
 tests = ["tests/test_batch_cancel_boundaries.py"]
 assertions = [
   "test_cancelled_reader_does_not_kill_independent_write",
@@ -718,7 +718,7 @@ priority = "P1"
 domain = "events"
 status = "satisfied"
 spec = "docs/flow-integrity-baseline.md#fr-062"
-modules = ["src/krelcode/mcp/background.py", "src/krelcode/runtime/environment/events.py"]
+modules = ["src/krelcode/execution/mcp/background.py", "src/krelcode/scheduling/runtime/environment/events.py"]
 tests = ["tests/test_external_event_visibility.py"]
 assertions = [
   "test_sink_failure_is_reported_and_others_still_delivered",
@@ -731,7 +731,7 @@ priority = "P1"
 domain = "structure"
 status = "partial"
 spec = "docs/flow-integrity-baseline.md#fr-063"
-modules = ["src/krelcode/runtime/execution/task_event_commit.py", "src/krelcode/runtime/execution/task_state_control.py"]
+modules = ["src/krelcode/scheduling/runtime/execution/task_event_commit.py", "src/krelcode/scheduling/runtime/execution/task_state_control.py"]
 tests = ["tests/test_event_commit_queue.py", "tests/test_journal_commit_wiring.py"]
 assertions = [
   "test_journal_sequence_monotonic_under_concurrency",

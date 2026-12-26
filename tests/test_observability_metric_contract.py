@@ -8,10 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.benchmarks.trace_replay import (
-    ReplayMode,
-    TraceReplayReport,
-)
+from krelcode.scheduling.benchmarks.trace_replay import ReplayMode, TraceReplayReport
 from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.gateway_request import GatewayCorrelation
 from krelcode.contracts.observability_metrics import (
@@ -25,8 +22,8 @@ from krelcode.contracts.observability_metrics import (
 )
 from krelcode.core.events import RunStarted
 from krelcode.core.redact import SecretRedactor
-from krelcode.gateway.metric_export import attempt_labels
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.metric_export import attempt_labels
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
 from krelcode.observability import journal as journal_module
 from krelcode.observability.journal import ObservabilitySink
 from krelcode.observability.metric_export import InMemoryMetricExporter
@@ -83,7 +80,7 @@ def test_metric_labels_reject_task_identity_and_unknown_names() -> None:
         validate_metric_label_names(("provider", "task_id"))
     with pytest.raises(MetricValidationError, match="不允许标签"):
         MetricObservation(
-            "krelcode.gateway.attempts",
+            "krelcode.scheduling.gateway.attempts",
             value=1,
             labels={"task_id": "task-1"},
         )
@@ -114,11 +111,11 @@ def test_unknown_usage_is_not_exported_as_zero_tokens() -> None:
     unknown_labels = attempt_labels(unknown)
     known_labels = attempt_labels(known)
     assert exporter.counter_value(
-        "krelcode.gateway.usage_unknown", unknown_labels) == 1
+        "krelcode.scheduling.gateway.usage_unknown", unknown_labels) == 1
     assert exporter.counter_value(
-        "krelcode.gateway.input_tokens", unknown_labels) == 0
+        "krelcode.scheduling.gateway.input_tokens", unknown_labels) == 0
     assert exporter.counter_value(
-        "krelcode.gateway.input_tokens", known_labels) == 10
+        "krelcode.scheduling.gateway.input_tokens", known_labels) == 10
 
     route = metrics.routing_analytics().routes[0]
     assert route.p95_latency_ms == 1_000
@@ -143,9 +140,9 @@ def test_generation_performance_uses_token_timestamps() -> None:
 
     metrics.record_attempt(attempt)
 
-    assert exporter.histogram_values("krelcode.gateway.tpot") == (200.0,)
+    assert exporter.histogram_values("krelcode.scheduling.gateway.tpot") == (200.0,)
     assert exporter.histogram_values(
-        "krelcode.gateway.output_tokens_per_second") == (6.25,)
+        "krelcode.scheduling.gateway.output_tokens_per_second") == (6.25,)
 
 
 def test_histogram_snapshot_reports_bucket_quantiles() -> None:
@@ -240,7 +237,7 @@ def test_observability_sink_exports_journal_write_failures(
 def test_otel_mapping_is_pinned_and_keeps_identifiers_out_of_labels() -> None:
     mapper = OTelSemanticMapper()
     mapped = mapper.map(MetricObservation(
-        "krelcode.gateway.input_tokens",
+        "krelcode.scheduling.gateway.input_tokens",
         value=12,
         labels={
             "provider": "provider-a",
@@ -257,7 +254,7 @@ def test_otel_mapping_is_pinned_and_keeps_identifiers_out_of_labels() -> None:
     assert mapper.manifest()["ids_as_metric_labels"] is False
 
     duration = mapper.map(MetricObservation(
-        "krelcode.gateway.attempt.duration",
+        "krelcode.scheduling.gateway.attempt.duration",
         value=1_500,
         labels={"provider": "provider-a"},
         buckets=DEFAULT_LATENCY_BUCKETS_MS,
@@ -267,22 +264,22 @@ def test_otel_mapping_is_pinned_and_keeps_identifiers_out_of_labels() -> None:
     assert duration.unit == "s"
 
     tpot = mapper.map(MetricObservation(
-        "krelcode.gateway.tpot",
+        "krelcode.scheduling.gateway.tpot",
         value=120,
         labels={"provider": "provider-a"},
         buckets=DEFAULT_LATENCY_BUCKETS_MS,
     ))
     throughput = mapper.map(MetricObservation(
-        "krelcode.gateway.output_tokens_per_second",
+        "krelcode.scheduling.gateway.output_tokens_per_second",
         value=10,
         labels={"provider": "provider-a"},
         buckets=DEFAULT_OUTPUT_RATE_BUCKETS,
     ))
-    assert (tpot.name, tpot.unit) == ("krelcode.gateway.tpot", "ms")
+    assert (tpot.name, tpot.unit) == ("krelcode.scheduling.gateway.tpot", "ms")
     assert (
         throughput.name,
         throughput.unit,
-    ) == ("krelcode.gateway.output_tokens_per_second", "token/s")
+    ) == ("krelcode.scheduling.gateway.output_tokens_per_second", "token/s")
 
 
 def test_trace_report_explicitly_disclaims_equivalence() -> None:

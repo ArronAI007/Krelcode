@@ -12,8 +12,8 @@ from krelcode.contracts.knowledge import (
     KnowledgeScope,
 )
 from krelcode.contracts.knowledge_query import KnowledgeQuery
-from krelcode.knowledge.local import LocalKnowledgeBase
-from krelcode.knowledge.rerank import DeterministicKnowledgeReranker
+from krelcode.state.knowledge.local import LocalKnowledgeBase
+from krelcode.state.knowledge.rerank import DeterministicKnowledgeReranker
 
 
 def _document(

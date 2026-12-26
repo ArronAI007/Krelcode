@@ -11,10 +11,7 @@ from krelcode.contracts.mcp_bridge import (
     MCPBridgeSessionMode,
     MCPBridgeSupportStatus,
 )
-from krelcode.gateway.mcp_bridge import (
-    bridge_conformance,
-    rebuild_upstream_headers,
-)
+from krelcode.scheduling.gateway.mcp_bridge import bridge_conformance, rebuild_upstream_headers
 
 
 def test_bridge_is_not_configured_or_implemented_implicitly():

@@ -4,20 +4,15 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands import (
-    CommandKind,
-    CommandSource,
-    builtin_command_registry,
-    skill_command_specs,
-)
-from krelcode.session.controller import SessionController
-from krelcode.skills import SkillManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import match_slash_commands, run_repl
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands import CommandKind, CommandSource, builtin_command_registry, skill_command_specs
+from krelcode.state.session.controller import SessionController
+from krelcode.execution.skills import SkillManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import match_slash_commands, run_repl
 
 
 def write_skill(root: Path, name: str, body: str, *, meta: str = "") -> None:

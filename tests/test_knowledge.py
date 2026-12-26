@@ -6,14 +6,14 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.context.context_contracts import CATEGORY_KNOWLEDGE
-from krelcode.agent.context.context_source import ContextRequest, KnowledgeContextSource
+from krelcode.decision.agent.context.context_contracts import CATEGORY_KNOWLEDGE
+from krelcode.decision.agent.context.context_source import ContextRequest, KnowledgeContextSource
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.contracts.tool import ToolContext
 from krelcode.core.evidence import EvidenceSource
 from krelcode.core.messages import Message
-from krelcode.knowledge import KnowledgeSearchTool, LocalKnowledgeBase
+from krelcode.state.knowledge import KnowledgeSearchTool, LocalKnowledgeBase
 
 
 def write_doc(

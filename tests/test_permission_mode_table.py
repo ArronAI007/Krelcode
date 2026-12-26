@@ -23,14 +23,14 @@ from krelcode.contracts.security_modes import (
 )
 from krelcode.contracts.tool import RuntimeSnapshot, ToolDescriptor
 from krelcode.core.messages import ToolCall
-from krelcode.enterprise.policy import EnterprisePolicy
+from krelcode.decision.enterprise.policy import EnterprisePolicy
 from krelcode.contracts.safety import (
     ToolExposureSnapshot,
     build_mode_permission_contract,
 )
-from krelcode.safety.policy import SandboxPolicy
-from krelcode.safety.runtime import RuntimePermissionManager
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.policy import SandboxPolicy
+from krelcode.execution.safety.runtime import RuntimePermissionManager
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 class ScriptedApprover:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from krelcode.storage.event_log import EVENT_LOG_META_KEY, LocalEventLog
+from krelcode.state.storage.event_log import EVENT_LOG_META_KEY, LocalEventLog
 
 
 def test_event_log_sequence_and_hash_chain(tmp_path: Path) -> None:

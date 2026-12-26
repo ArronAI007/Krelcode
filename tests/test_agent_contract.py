@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.assemble.acceptance import AcceptanceGateError
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.application.acceptance import DefaultAcceptanceEvaluator
+from krelcode.decision.agent.turn.assemble.acceptance import AcceptanceGateError
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.application.acceptance import DefaultAcceptanceEvaluator
 from krelcode.contracts.agent import (
     AgentContractFactory,
     ApprovalDecision,
@@ -33,19 +33,16 @@ from krelcode.contracts.identity import RuntimeSandboxBinding
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.core.events import RunStarted
 from krelcode.core.messages import Message, ToolCall
-from krelcode.governance.control_plane import DefaultControlPlane
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_state_store import (
-    task_from_mapping,
-    task_to_mapping,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.stream_json_parse import parse_input_line
-from krelcode.storage import LocalArtifactStore
+from krelcode.decision.governance.control_plane import DefaultControlPlane
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_state_store import task_from_mapping, task_to_mapping
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.stream_json_parse import parse_input_line
+from krelcode.state.storage import LocalArtifactStore
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class WriteTool:

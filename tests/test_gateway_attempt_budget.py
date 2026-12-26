@@ -16,20 +16,12 @@ from krelcode.contracts.gateway_decision import (
 from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
 from krelcode.contracts.gateway_routing import EndpointRouteDecision, ModelAlias, ModelRouteTarget
 from krelcode.core.messages import ImageRef, Message
-from krelcode.gateway.health import LocalProviderHealth
-from krelcode.gateway.llm import LLMGateway, LLMGatewayDenied
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.gateway.quota import InMemoryTenantQuota
-from krelcode.llm.cache import CACHE_MODE_IMPLICIT, CacheCapabilities
-from krelcode.llm.base import (
-    EvidenceChannel,
-    LLMEvent,
-    PreparedLLMRequest,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolSpec,
-)
+from krelcode.scheduling.gateway.health import LocalProviderHealth
+from krelcode.scheduling.gateway.llm import LLMGateway, LLMGatewayDenied
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.decision.llm.cache import CACHE_MODE_IMPLICIT, CacheCapabilities
+from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, PreparedLLMRequest, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
 
 class AttemptProvider:

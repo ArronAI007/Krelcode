@@ -10,8 +10,8 @@ import pytest
 
 from krelcode.core.messages import Message
 from krelcode.core.session_entries import EntryKind, project_entries
-from krelcode.session.entry_recorder import EntryRecorder
-from krelcode.session.entry_store import iter_entries
+from krelcode.state.session.entry_recorder import EntryRecorder
+from krelcode.state.session.entry_store import iter_entries
 
 
 class _Collector:

@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.usage import UsageTracker
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEngine
+from krelcode.decision.agent.usage import UsageTracker
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEngine
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.attribution import AttributionStatus, UsageAttribution
 from krelcode.contracts.cost_governance import CostDimensions
@@ -28,16 +28,16 @@ from krelcode.contracts.tool import ToolExecutionRuntime
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.core.events import LLMResponseReceived
 from krelcode.core.messages import Message
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.gateway.task_ledger import build_task_ledger_report
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.task_ledger import build_task_ledger_report
 from krelcode.observability.cost_governance import LocalCostLedger
 from krelcode.observability.task_cost_ledger import LocalTaskCostLedger
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.session.task_index import build_task_session_turn_index
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.state.session.task_index import build_task_session_turn_index
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class _Executor(RuntimeTaskExecutorPort):

@@ -13,9 +13,9 @@ from krelcode.contracts.delegation import (
 )
 from krelcode.contracts.remote_agent import RemoteTaskBinding, RemoteTaskRequest
 from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskEventKind, RemoteTaskStatus
-from krelcode.daemon.client_agents import RemoteAgentHandle
-from krelcode.daemon.remote_task import DaemonRemoteAgentTransport
-from krelcode.subagent.feed import AgentFeedEntry, AgentFeedPage
+from krelcode.scheduling.daemon.client_agents import RemoteAgentHandle
+from krelcode.scheduling.daemon.remote_task import DaemonRemoteAgentTransport
+from krelcode.scheduling.subagent.feed import AgentFeedEntry, AgentFeedPage
 
 
 class FakeManager:

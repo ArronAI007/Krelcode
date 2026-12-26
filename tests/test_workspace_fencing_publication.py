@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.assemble.runtime_environment_query import EnvironmentQueryMixin
+from krelcode.decision.agent.turn.assemble.runtime_environment_query import EnvironmentQueryMixin
 from krelcode.contracts.artifact import (
     ArtifactProvenance,
     ArtifactStatus,
@@ -27,21 +27,10 @@ from krelcode.contracts.workspace_runtime import (
     WorkspaceLeaseConflict,
     WorkspacePublishConflict,
 )
-from krelcode.storage.artifact_store import (
-    ArtifactDeleteDenied,
-    ArtifactMetadataConflict,
-    LocalArtifactStore,
-)
-from krelcode.storage.project_workspace_store import (
-    LocalPartitionedProjectWorkspaceStore,
-)
-from krelcode.storage.workspace_fencing_metrics_store import (
-    LocalWorkspaceFencingMetricsStore,
-)
-from krelcode.storage.workspace_publication_store import (
-    LocalWorkspaceBranchPublishStore,
-    LocalWorkspacePublicationService,
-)
+from krelcode.state.storage.artifact_store import ArtifactDeleteDenied, ArtifactMetadataConflict, LocalArtifactStore
+from krelcode.state.storage.project_workspace_store import LocalPartitionedProjectWorkspaceStore
+from krelcode.state.storage.workspace_fencing_metrics_store import LocalWorkspaceFencingMetricsStore
+from krelcode.state.storage.workspace_publication_store import LocalWorkspaceBranchPublishStore, LocalWorkspacePublicationService
 
 
 def test_workspace_lease_fence_takeover_and_publish_cas(

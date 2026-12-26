@@ -4,12 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.session.manager import SessionInfo
-from krelcode.session.session_tree import (
-    build_session_tree,
-    flatten_tree,
-    render_tree,
-)
+from krelcode.state.session.manager import SessionInfo
+from krelcode.state.session.session_tree import build_session_tree, flatten_tree, render_tree
 
 
 def _info(

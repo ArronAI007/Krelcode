@@ -16,7 +16,7 @@ from krelcode.doctor import (
     check_session_history,
     repair_session_file,
 )
-from krelcode.session.session_files import load_history_report
+from krelcode.state.session.session_files import load_history_report
 
 
 def _write_broken(path: Path, *, truncated_tail: bool = False) -> None:

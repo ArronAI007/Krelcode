@@ -19,8 +19,8 @@ from krelcode.contracts.architecture import (
 from krelcode.contracts.capacity import CapacityDecision, CapacityReasonCode
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.storage.data_plane import LocalDataPlaneCatalog
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.state.storage.data_plane import LocalDataPlaneCatalog
 
 
 def test_topology_and_responsibility_manifest_are_stable() -> None:

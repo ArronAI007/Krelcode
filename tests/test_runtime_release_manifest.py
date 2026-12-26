@@ -6,15 +6,13 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.bootstrap.composition import build_loop, build_parser
-from krelcode.bootstrap.composition.release_manifest import (
-    build_runtime_release_manifest,
-)
-from krelcode.enterprise.policy import EnterprisePolicy
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
+from krelcode.scheduling.bootstrap.composition.release_manifest import build_runtime_release_manifest
+from krelcode.decision.enterprise.policy import EnterprisePolicy
 from krelcode.observability.models import RunManifest, RuntimeReleaseManifest
-from krelcode.plugins import PluginManager
-from krelcode.skills import SkillManager
-from krelcode.webui.store import DashboardStore
+from krelcode.execution.plugins import PluginManager
+from krelcode.execution.skills import SkillManager
+from krelcode.interfaces.webui.store import DashboardStore
 
 
 class Supervisor:

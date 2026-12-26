@@ -5,19 +5,19 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.context import ContextOptions, build_workspace_context_bundle
-from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_rule_fragments
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.rules import RuleLoader, RuleScope
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.context_ops import handle_context
-from krelcode.session.commands.types import CommandRequest
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.agent.context import ContextOptions, build_workspace_context_bundle
+from krelcode.decision.agent.context.context_inspection import ContextInspectionService
+from krelcode.decision.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_rule_fragments
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.rules import RuleLoader, RuleScope
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.context_ops import handle_context
+from krelcode.state.session.commands.types import CommandRequest
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _rule_workspace(tmp_path: Path) -> tuple[Path, Path]:
@@ -109,7 +109,7 @@ def test_context_why_reports_effective_rule_provenance(tmp_path):
 
 
 def test_build_loop_registers_explicit_rule_fragments(monkeypatch, tmp_path):
-    from krelcode.bootstrap.composition import build_loop, build_parser
+    from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
 
     home, workspace = _rule_workspace(tmp_path)
     monkeypatch.setenv("HOME", str(home))

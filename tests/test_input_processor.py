@@ -7,8 +7,8 @@ import base64
 from pathlib import Path
 
 from krelcode.core.messages import ImageRef
-from krelcode.session.commands import CommandRegistry, CommandSpec
-from krelcode.session.input import InputEnvelope, InputKind, InputProcessor
+from krelcode.state.session.commands import CommandRegistry, CommandSpec
+from krelcode.state.session.input import InputEnvelope, InputKind, InputProcessor
 
 
 def test_empty_prompt_is_normalized(tmp_path):

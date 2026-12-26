@@ -112,80 +112,80 @@ _OBSERVABILITY_LABELS = ("reason", "kind")
 _WORKFLOW_LABELS = ("policy", "outcome")
 _WORKFLOW_NODE_LABELS = ("role", "status")
 METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
-    "krelcode.gateway.attempts": MetricDefinition(
-        "krelcode.gateway.attempts",
+    "krelcode.scheduling.gateway.attempts": MetricDefinition(
+        "krelcode.scheduling.gateway.attempts",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.attempt.duration": MetricDefinition(
-        "krelcode.gateway.attempt.duration",
+    "krelcode.scheduling.gateway.attempt.duration": MetricDefinition(
+        "krelcode.scheduling.gateway.attempt.duration",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.ttft": MetricDefinition(
-        "krelcode.gateway.ttft",
+    "krelcode.scheduling.gateway.ttft": MetricDefinition(
+        "krelcode.scheduling.gateway.ttft",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.stage.gateway_pre_upstream": MetricDefinition(
-        "krelcode.gateway.stage.gateway_pre_upstream",
+    "krelcode.scheduling.gateway.stage.gateway_pre_upstream": MetricDefinition(
+        "krelcode.scheduling.gateway.stage.gateway_pre_upstream",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.stage.upstream_headers_wait": MetricDefinition(
-        "krelcode.gateway.stage.upstream_headers_wait",
+    "krelcode.scheduling.gateway.stage.upstream_headers_wait": MetricDefinition(
+        "krelcode.scheduling.gateway.stage.upstream_headers_wait",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.stage.headers_to_first_byte": MetricDefinition(
-        "krelcode.gateway.stage.headers_to_first_byte",
+    "krelcode.scheduling.gateway.stage.headers_to_first_byte": MetricDefinition(
+        "krelcode.scheduling.gateway.stage.headers_to_first_byte",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.stage.first_byte_to_generation": MetricDefinition(
-        "krelcode.gateway.stage.first_byte_to_generation",
+    "krelcode.scheduling.gateway.stage.first_byte_to_generation": MetricDefinition(
+        "krelcode.scheduling.gateway.stage.first_byte_to_generation",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.stage.generation": MetricDefinition(
-        "krelcode.gateway.stage.generation",
+    "krelcode.scheduling.gateway.stage.generation": MetricDefinition(
+        "krelcode.scheduling.gateway.stage.generation",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.stage.post_generation": MetricDefinition(
-        "krelcode.gateway.stage.post_generation",
+    "krelcode.scheduling.gateway.stage.post_generation": MetricDefinition(
+        "krelcode.scheduling.gateway.stage.post_generation",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.failures": MetricDefinition(
-        "krelcode.gateway.failures",
+    "krelcode.scheduling.gateway.failures": MetricDefinition(
+        "krelcode.scheduling.gateway.failures",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_FAILURE_LABELS,
     ),
-    "krelcode.gateway.decisions": MetricDefinition(
-        "krelcode.gateway.decisions",
+    "krelcode.scheduling.gateway.decisions": MetricDefinition(
+        "krelcode.scheduling.gateway.decisions",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_DECISION_LABELS,
     ),
-    "krelcode.mcp.calls": MetricDefinition(
-        "krelcode.mcp.calls",
+    "krelcode.execution.mcp.calls": MetricDefinition(
+        "krelcode.execution.mcp.calls",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_MCP_LABELS,
     ),
-    "krelcode.mcp.call.duration": MetricDefinition(
-        "krelcode.mcp.call.duration",
+    "krelcode.execution.mcp.call.duration": MetricDefinition(
+        "krelcode.execution.mcp.call.duration",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_MCP_LABELS,
@@ -262,98 +262,98 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         unit="ms",
         allowed_labels=_ENVIRONMENT_LABELS,
     ),
-    "krelcode.gateway.infrastructure.active_connections": MetricDefinition(
-        "krelcode.gateway.infrastructure.active_connections",
+    "krelcode.scheduling.gateway.infrastructure.active_connections": MetricDefinition(
+        "krelcode.scheduling.gateway.infrastructure.active_connections",
         MetricKind.HISTOGRAM,
         unit="1",
         allowed_labels=_INFRASTRUCTURE_LABELS,
     ),
-    "krelcode.gateway.infrastructure.connection_wait": MetricDefinition(
-        "krelcode.gateway.infrastructure.connection_wait",
+    "krelcode.scheduling.gateway.infrastructure.connection_wait": MetricDefinition(
+        "krelcode.scheduling.gateway.infrastructure.connection_wait",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_INFRASTRUCTURE_LABELS,
     ),
-    "krelcode.gateway.infrastructure.requests_running": MetricDefinition(
-        "krelcode.gateway.infrastructure.requests_running",
+    "krelcode.scheduling.gateway.infrastructure.requests_running": MetricDefinition(
+        "krelcode.scheduling.gateway.infrastructure.requests_running",
         MetricKind.HISTOGRAM,
         unit="1",
         allowed_labels=_INFRASTRUCTURE_LABELS,
     ),
-    "krelcode.gateway.tpot": MetricDefinition(
-        "krelcode.gateway.tpot",
+    "krelcode.scheduling.gateway.tpot": MetricDefinition(
+        "krelcode.scheduling.gateway.tpot",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.output_tokens_per_second": MetricDefinition(
-        "krelcode.gateway.output_tokens_per_second",
+    "krelcode.scheduling.gateway.output_tokens_per_second": MetricDefinition(
+        "krelcode.scheduling.gateway.output_tokens_per_second",
         MetricKind.HISTOGRAM,
         unit="token/s",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.stream.duration": MetricDefinition(
-        "krelcode.gateway.stream.duration",
+    "krelcode.scheduling.gateway.stream.duration": MetricDefinition(
+        "krelcode.scheduling.gateway.stream.duration",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_STREAM_LABELS,
     ),
-    "krelcode.gateway.stream.idle": MetricDefinition(
-        "krelcode.gateway.stream.idle",
+    "krelcode.scheduling.gateway.stream.idle": MetricDefinition(
+        "krelcode.scheduling.gateway.stream.idle",
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_STREAM_LABELS,
     ),
-    "krelcode.gateway.input_tokens": MetricDefinition(
-        "krelcode.gateway.input_tokens",
+    "krelcode.scheduling.gateway.input_tokens": MetricDefinition(
+        "krelcode.scheduling.gateway.input_tokens",
         MetricKind.COUNTER,
         unit="token",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.output_tokens": MetricDefinition(
-        "krelcode.gateway.output_tokens",
+    "krelcode.scheduling.gateway.output_tokens": MetricDefinition(
+        "krelcode.scheduling.gateway.output_tokens",
         MetricKind.COUNTER,
         unit="token",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.cache_read_tokens": MetricDefinition(
-        "krelcode.gateway.cache_read_tokens",
+    "krelcode.scheduling.gateway.cache_read_tokens": MetricDefinition(
+        "krelcode.scheduling.gateway.cache_read_tokens",
         MetricKind.COUNTER,
         unit="token",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.cache_creation_tokens": MetricDefinition(
-        "krelcode.gateway.cache_creation_tokens",
+    "krelcode.scheduling.gateway.cache_creation_tokens": MetricDefinition(
+        "krelcode.scheduling.gateway.cache_creation_tokens",
         MetricKind.COUNTER,
         unit="token",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.settled_cost": MetricDefinition(
-        "krelcode.gateway.settled_cost",
+    "krelcode.scheduling.gateway.settled_cost": MetricDefinition(
+        "krelcode.scheduling.gateway.settled_cost",
         MetricKind.COUNTER,
         unit="USD",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.usage_unknown": MetricDefinition(
-        "krelcode.gateway.usage_unknown",
+    "krelcode.scheduling.gateway.usage_unknown": MetricDefinition(
+        "krelcode.scheduling.gateway.usage_unknown",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.unknown_hold": MetricDefinition(
-        "krelcode.gateway.unknown_hold",
+    "krelcode.scheduling.gateway.unknown_hold": MetricDefinition(
+        "krelcode.scheduling.gateway.unknown_hold",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.retry": MetricDefinition(
-        "krelcode.gateway.retry",
+    "krelcode.scheduling.gateway.retry": MetricDefinition(
+        "krelcode.scheduling.gateway.retry",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_ATTEMPT_LABELS,
     ),
-    "krelcode.gateway.fallback": MetricDefinition(
-        "krelcode.gateway.fallback",
+    "krelcode.scheduling.gateway.fallback": MetricDefinition(
+        "krelcode.scheduling.gateway.fallback",
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_ATTEMPT_LABELS,

@@ -6,7 +6,7 @@ import asyncio
 import time
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import ExternalObjectRef
 from krelcode.contracts.loop import WaitCondition
@@ -25,11 +25,11 @@ from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.task_lifecycle import TaskContinuation
 from krelcode.core.messages import ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.tools.runtime.execution import LocalToolRuntime
-from krelcode.tools.registry import ToolRegistry
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.task_recovery import SessionTaskRecoveryVerifier
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.tools.runtime.execution import LocalToolRuntime
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.task_recovery import SessionTaskRecoveryVerifier
 
 
 class LongRunningTool:

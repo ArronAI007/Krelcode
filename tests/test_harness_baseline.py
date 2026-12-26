@@ -26,23 +26,23 @@ from typing import Any, Callable
 
 import pytest
 
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_contracts import ContextLayer
-from krelcode.agent.context.context_request import ContextRequest
-from krelcode.agent.prompts import build_system_prompt
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
-from krelcode.agent.turn.tool.approval_runtime import settle_approval_consumption
-from krelcode.bootstrap.application_stages.context import BuildStageError
-from krelcode.bootstrap.application_stages.task_state_guard import open_task_runtime
-from krelcode.runtime.execution.task_runtime import LocalTaskRuntime
-from krelcode.session.state_checkpoint import LocalStateCheckpointStore
-from krelcode.storage.event_log import LocalEventLog
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_contracts import ContextLayer
+from krelcode.decision.agent.context.context_request import ContextRequest
+from krelcode.decision.agent.prompts import build_system_prompt
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.replay.loop_state import AgentLoopTerminated
+from krelcode.decision.agent.turn.tool.approval_runtime import settle_approval_consumption
+from krelcode.scheduling.bootstrap.application_stages.context import BuildStageError
+from krelcode.scheduling.bootstrap.application_stages.task_state_guard import open_task_runtime
+from krelcode.scheduling.runtime.execution.task_runtime import LocalTaskRuntime
+from krelcode.state.session.state_checkpoint import LocalStateCheckpointStore
+from krelcode.state.storage.event_log import LocalEventLog
 from krelcode.contracts.approval_consumption import (
     ApprovalConsumptionConflict,
     ApprovalGrantConsumptionStatus,
 )
-from krelcode.agent.turn.entry.loop import DEFAULT_MAX_STEPS
+from krelcode.decision.agent.turn.entry.loop import DEFAULT_MAX_STEPS
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.contracts.state import StateCheckpointBundle
 from krelcode.contracts.tool_execution import ActionResultStatus, ToolExecutionResult
@@ -63,22 +63,22 @@ from krelcode.core.events import (
     ToolCallStarted,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.core.abort import TurnAbortSignal
-from krelcode.llm.base import FINISH_STOP, ProviderCapabilities, StreamFinished, TextDelta
-from krelcode.agent.turn.tool.approval_runtime import InMemoryApprovalGrantConsumptionStore
+from krelcode.decision.llm.base import FINISH_STOP, ProviderCapabilities, StreamFinished, TextDelta
+from krelcode.decision.agent.turn.tool.approval_runtime import InMemoryApprovalGrantConsumptionStore
 from krelcode.contracts.approvals import ApprovalPolicy
-from krelcode.safety.policy import AllowAllPolicy, ToolPermissionPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.session.controller import SessionController
-from krelcode.tools.builtin.edit_file import EditFileTool
-from krelcode.tools.builtin.glob import GlobTool
-from krelcode.tools.builtin.grep import GrepTool
-from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.approval import ApprovalBroker
+from krelcode.execution.safety.policy import AllowAllPolicy, ToolPermissionPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.state.session.controller import SessionController
+from krelcode.execution.tools.builtin.edit_file import EditFileTool
+from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.grep import GrepTool
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.approval import ApprovalBroker
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "architecture" / "harness_baseline.toml"

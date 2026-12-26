@@ -4,18 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_models import (
-    MemoryEntry,
-    MemoryScope,
-    MemoryType,
-)
-from krelcode.session.memory_retrieval import (
-    LocalEntityRelationMemoryAdapter,
-    LocalHashingEmbeddingMemoryAdapter,
-    reciprocal_rank_fusion,
-    score_memory_entry,
-)
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_models import MemoryEntry, MemoryScope, MemoryType
+from krelcode.state.session.memory_retrieval import LocalEntityRelationMemoryAdapter, LocalHashingEmbeddingMemoryAdapter, reciprocal_rank_fusion, score_memory_entry
 
 
 def _store(tmp_path: Path) -> MemoryStore:

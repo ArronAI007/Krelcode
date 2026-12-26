@@ -70,7 +70,7 @@ def test_overview_steps_are_ordered() -> None:
 
 def test_module_table_covers_every_package_in_the_chain() -> None:
     packages = {path.split("/")[2] for path, _, _ in _rows()}
-    expected = {"governance", "safety", "contracts", "storage", "agent", "ui"}
+    expected = {"decision", "execution", "contracts", "state", "interfaces"}
     assert expected <= packages, f"链路缺少包的落点: {sorted(expected - packages)}"
 
 

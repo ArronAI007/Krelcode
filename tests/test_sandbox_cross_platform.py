@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from krelcode.core.commands import classify_command
-from krelcode.safety.sandbox import ExecutionSandbox
+from krelcode.execution.safety.sandbox import ExecutionSandbox
 from krelcode.core.process import ProcessPlatform
 
 

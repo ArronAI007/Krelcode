@@ -8,9 +8,9 @@ import pytest
 
 from krelcode.core.events import ToolCallCompleted, ToolCallStarted
 from krelcode.core.messages import ToolCall
-from krelcode.ui.alt_screen import AltScreenSurface, strip_ansi
-from krelcode.ui.render import StreamRenderer
-from krelcode.ui.tui.mouse import MouseEvent
+from krelcode.interfaces.ui.alt_screen import AltScreenSurface, strip_ansi
+from krelcode.interfaces.ui.render import StreamRenderer
+from krelcode.interfaces.ui.tui.mouse import MouseEvent
 
 
 @pytest.fixture(autouse=True)
@@ -257,7 +257,7 @@ def test_unknown_settings_fall_back_safely() -> None:
 
 def test_editor_routes_fullscreen_keys() -> None:
     """Ctrl+F 开搜索、搜索态下字符进查询、Enter 下一个、Esc 关闭。"""
-    from krelcode.ui.repl_primitives import TerminalLineEditor
+    from krelcode.interfaces.ui.repl_primitives import TerminalLineEditor
 
     routed: list[str] = []
     surface = _surface()
@@ -289,7 +289,7 @@ def test_editor_routes_fullscreen_keys() -> None:
 
 def test_command_output_uses_overlay_not_transcript() -> None:
     """命令输出是临时视图（overlay），不得写进会话记录。"""
-    from krelcode.ui.tui.command_overlays import build_command_overlay
+    from krelcode.interfaces.ui.tui.command_overlays import build_command_overlay
 
     class _Result:
         output = ("编排上限: 4", "事件投递: 16")
@@ -307,7 +307,7 @@ def test_command_output_uses_overlay_not_transcript() -> None:
 
 def test_native_mode_command_output_stays_ephemeral() -> None:
     """原生模式：命令输出进输入区上方面板，不写会话记录，提交后清除。"""
-    from krelcode.ui.terminal_presenter import TerminalPresenter
+    from krelcode.interfaces.ui.terminal_presenter import TerminalPresenter
 
     class _Prompt:
         enabled = True
@@ -335,7 +335,7 @@ def test_native_mode_command_output_stays_ephemeral() -> None:
 
 
 def test_fullscreen_command_output_uses_overlay_not_panel() -> None:
-    from krelcode.ui.terminal_presenter import TerminalPresenter
+    from krelcode.interfaces.ui.terminal_presenter import TerminalPresenter
 
     presenter = object.__new__(TerminalPresenter)
     presenter.alt_screen = object()  # 全屏模式由 overlay 负责
@@ -344,7 +344,7 @@ def test_fullscreen_command_output_uses_overlay_not_panel() -> None:
 
 
 def test_long_command_output_is_capped_in_panel() -> None:
-    from krelcode.ui.terminal_presenter import TerminalPresenter
+    from krelcode.interfaces.ui.terminal_presenter import TerminalPresenter
 
     class _Prompt:
         enabled = True
@@ -367,7 +367,7 @@ def test_long_command_output_is_capped_in_panel() -> None:
 
 def test_ctrl_t_toggles_all_thinking_blocks() -> None:
     """pi 的 app.thinking.toggle：Ctrl+T 折叠/展开推理块。"""
-    from krelcode.ui.tui.viewport_keys import VIEWPORT_KEYS
+    from krelcode.interfaces.ui.tui.viewport_keys import VIEWPORT_KEYS
 
     assert VIEWPORT_KEYS[b"\x14"] == "toggle-thinking"
     surface = _surface()
@@ -388,7 +388,7 @@ def test_ctrl_t_toggles_all_thinking_blocks() -> None:
 
 
 def test_thinking_live_line_matches_pi() -> None:
-    from krelcode.ui.render import THINKING_LIVE
+    from krelcode.interfaces.ui.render import THINKING_LIVE
 
     assert THINKING_LIVE == "Thinking..."
 

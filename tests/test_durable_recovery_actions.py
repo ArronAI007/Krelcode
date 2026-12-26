@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.tool.side_effect_runtime import _external_object_fields
-from krelcode.channel.agui_recovery import build_recovery_snapshot
+from krelcode.decision.agent.turn.tool.side_effect_runtime import _external_object_fields
+from krelcode.interfaces.channel.agui_recovery import build_recovery_snapshot
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
     ExternalObjectObservation,
@@ -39,11 +39,9 @@ from krelcode.contracts.tool import (
 )
 from krelcode.contracts.viewer import ViewerContext, ViewerRole
 from krelcode.core.messages import ToolCall
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.external_state import (
-    LocalAuthoritativeQueryRegistry,
-)
-from krelcode.runtime.execution.task_state_store import state_to_mapping
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.external_state import LocalAuthoritativeQueryRegistry
+from krelcode.scheduling.runtime.execution.task_state_store import state_to_mapping
 
 
 def _mail_effect(

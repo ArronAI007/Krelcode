@@ -7,10 +7,7 @@ from pathlib import Path
 
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import MemoryCandidateObserved, MemoryLoaded, MemoryWritten
-from krelcode.session.memory_lineage import (
-    MemoryLineageRecorder,
-    MemoryLineageStore,
-)
+from krelcode.state.session.memory_lineage import MemoryLineageRecorder, MemoryLineageStore
 
 
 def test_candidate_write_and_recall_share_one_content_free_trace(

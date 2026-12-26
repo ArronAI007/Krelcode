@@ -4,14 +4,7 @@ from __future__ import annotations
 
 import json
 
-from krelcode.benchmarks.interaction_latency import (
-    DEFAULT_BASELINE,
-    LATENCY_KEYS,
-    RATIO_KEYS,
-    collect_metrics,
-    default_tool_names,
-    evaluate_gate,
-)
+from krelcode.scheduling.benchmarks.interaction_latency import DEFAULT_BASELINE, LATENCY_KEYS, RATIO_KEYS, collect_metrics, default_tool_names, evaluate_gate
 
 
 def _baseline(**overrides: object) -> dict[str, object]:

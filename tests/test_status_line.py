@@ -5,15 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from krelcode.ui.status_line import (
-    DEFAULT_TEMPLATE,
-    format_cwd,
-    format_reasoning,
-    git_branch_state,
-    StatusLineOptions,
-    StatusLineRenderer,
-    read_git_branch,
-)
+from krelcode.interfaces.ui.status_line import DEFAULT_TEMPLATE, format_cwd, format_reasoning, git_branch_state, StatusLineOptions, StatusLineRenderer, read_git_branch
 
 
 def test_default_status_line_cleans_empty_status_separator():
@@ -56,7 +48,7 @@ def test_from_config_disabled_and_branch_lookup(tmp_path):
     assert not options.enabled
     assert StatusLineRenderer(options).render(status="x") == ""
     assert read_git_branch(tmp_path) == ""
-    with patch("krelcode.ui.status_line.subprocess.run") as run:
+    with patch("krelcode.interfaces.ui.status_line.subprocess.run") as run:
         run.return_value.returncode = 0
         run.return_value.stdout = "feature/status\n"
         assert read_git_branch(tmp_path) == "feature/status"
@@ -149,9 +141,9 @@ def _presenter(tmp_path, **overrides):
     """Build a TerminalPresenter with just the collaborators render_status reads."""
     from types import SimpleNamespace
 
-    from krelcode.session.state import SessionViewState
-    from krelcode.ui.status_line import format_cwd
-    from krelcode.ui.terminal_presenter import TerminalPresenter
+    from krelcode.state.session.state import SessionViewState
+    from krelcode.interfaces.ui.status_line import format_cwd
+    from krelcode.interfaces.ui.terminal_presenter import TerminalPresenter
 
     presenter = TerminalPresenter.__new__(TerminalPresenter)
     workspace = tmp_path / "Code" / "Krelcode"
@@ -308,7 +300,7 @@ def test_narrow_terminal_degrades_right_block_instead_of_dropping_it():
     旧实现放不下时把左右块拼成超长行，最后被 dock 截掉 —— 用户看到的是
     "模型名突然消失"，而状态行其实白算了一遍。
     """
-    from krelcode.ui.status_line import _display_width
+    from krelcode.interfaces.ui.status_line import _display_width
 
     renderer = StatusLineRenderer()
     common = dict(
@@ -343,7 +335,7 @@ def test_max_length_caps_the_whole_row_even_with_right_block():
 
 def test_format_cwd_measures_columns_for_wide_characters():
     """CJK 目录名按 2 列计算，不能只看字符数。"""
-    from krelcode.ui.status_line import _display_width
+    from krelcode.interfaces.ui.status_line import _display_width
 
     text = format_cwd("/Users/arron/项目/子目录名称很长的项目/另一个很长的目录名",
                       "/Users/arron", max_chars=24)

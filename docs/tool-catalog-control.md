@@ -1,10 +1,10 @@
 # Tool Catalog Control Plane
 
-团队控制面通过 `krelcode.tools.catalog_control.ToolCatalogControlPlane` 管理工具目录，
+团队控制面通过 `krelcode.execution.tools.catalog_control.ToolCatalogControlPlane` 管理工具目录，
 它不是模型工具，不会出现在 provider tools list 中。
 
 ```python
-from krelcode.tools.catalog_control import ToolCatalogControlPlane
+from krelcode.execution.tools.catalog_control import ToolCatalogControlPlane
 
 control = ToolCatalogControlPlane(
     loop.registry,

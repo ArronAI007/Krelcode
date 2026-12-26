@@ -29,18 +29,16 @@ from krelcode.contracts.environment_models import (
 from krelcode.contracts.environment_template import EnvironmentTemplateManifest
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.contracts.isolation import TaskCapabilityGrant
-from krelcode.daemon.environment_gateway import EnvironmentHttpGateway
+from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpGateway
 from krelcode.environment_sdk import EnvironmentClient, HttpEnvironmentClient
-from krelcode.runtime.environment.api import LocalEnvironmentApi
-from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
-from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
-from krelcode.runtime.environment.pool import EnvironmentPool
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.storage.environment_template_store import (
-    LocalEnvironmentTemplateRegistry,
-)
-from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
+from krelcode.scheduling.runtime.environment.api import LocalEnvironmentApi
+from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.environment.pool import EnvironmentPool
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.state.storage.artifact_store import LocalArtifactStore
+from krelcode.state.storage.environment_template_store import LocalEnvironmentTemplateRegistry
+from krelcode.state.storage.project_workspace_store import LocalProjectWorkspaceStore
 
 
 def _contract() -> EnvironmentContract:

@@ -11,7 +11,7 @@ from krelcode.contracts.governance import (
     SecurityDecisionValue,
 )
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
-from krelcode.governance.control_plane import DefaultControlPlane
+from krelcode.decision.governance.control_plane import DefaultControlPlane
 
 
 def _request(**overrides):

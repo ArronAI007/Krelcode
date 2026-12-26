@@ -1,7 +1,7 @@
 """tools 层测试：注册表 schema 生成（不碰 LLM）。"""
 
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_registry_unified_tool_spec():

@@ -1,6 +1,6 @@
 """Incremental history token/digest caches must match the pure functions."""
 
-from krelcode.agent.context.context_plan import HistoryMetricsCache, history_digest
+from krelcode.decision.agent.context.context_plan import HistoryMetricsCache, history_digest
 from krelcode.core import tokens
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.tokens import MessageTokenCache, estimate_history_tokens

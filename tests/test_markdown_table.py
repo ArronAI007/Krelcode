@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import os
 
-from krelcode.ui.terminal_markdown import (
-    MarkdownStream,
-    render_markdown,
-)
-from krelcode.ui.tui.graphemes import display_width, strip_ansi
+from krelcode.interfaces.ui.terminal_markdown import MarkdownStream, render_markdown
+from krelcode.interfaces.ui.tui.graphemes import display_width, strip_ansi
 
 
 TABLE = """项目 | 定位 | 数据结构 | License | 自托管 | 备注
@@ -20,7 +17,7 @@ Graphiti | 实时时序知识图谱 | 双时态图 + 向量 + 全文 | Apache-2.
 
 def _width(monkeypatch, columns: int) -> None:
     monkeypatch.setattr(
-        "krelcode.ui.terminal_markdown.shutil.get_terminal_size",
+        "krelcode.interfaces.ui.terminal_markdown.shutil.get_terminal_size",
         lambda *_args, **_kwargs: os.terminal_size((columns, 30)),
     )
 
@@ -84,10 +81,10 @@ def test_markdown_stream_buffers_and_renders_complete_table(monkeypatch) -> None
 
 def test_separatorless_search_snippets_render_as_tables(monkeypatch) -> None:
     from krelcode.core.messages import ToolCall
-    from krelcode.ui.render import colorize_diff
-    from krelcode.ui.stream_format import ToolOutputRecord
-    from krelcode.ui.tool_blocks import expanded_panel_lines
-    from krelcode.ui.tui.markdown_table import render_text_tables
+    from krelcode.interfaces.ui.render import colorize_diff
+    from krelcode.interfaces.ui.stream_format import ToolOutputRecord
+    from krelcode.interfaces.ui.tool_blocks import expanded_panel_lines
+    from krelcode.interfaces.ui.tui.markdown_table import render_text_tables
 
     lines = [
         "Benchmark | Old | New | Tokens | Latency p50",

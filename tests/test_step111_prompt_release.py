@@ -8,41 +8,22 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragments
-from krelcode.agent.prompt.prompt_release import MODEL_PROFILE_CALIBRATION_SCHEMA_VERSION, ModelProfileCalibration, ProfileCalibrationStatus, PromptReleaseRegistry, build_prompt_release, load_model_profile_calibration, save_model_profile_calibration
-from krelcode.agent.prompts import (
-    CURRENT_PROMPT_RELEASE,
-    CURRENT_PROMPT_RELEASE_ID,
-    FROZEN_PROMPT_RELEASE_HASH,
-    PROMPT_BASE_SECTIONS,
-    PROMPT_PROFILES,
-    resolve_prompt_profile,
-)
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.bootstrap.composition import build_loop, build_parser
-from krelcode.benchmarks import (
-    BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
-    PROMPT_BASELINE_SCHEMA_VERSION,
-    FROZEN_PROMPT_PARITY_SUITE_HASH,
-    PROMPT_PARITY_CONTRACT,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorReport,
-    BehaviorTrialResult,
-    PromptParityBaseline,
-    evaluate_prompt_parity,
-    save_prompt_baseline,
-)
-from krelcode.benchmarks import prompt as benchmark_prompt
+from krelcode.decision.agent.context.context_inspection import ContextInspectionService
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragments
+from krelcode.decision.agent.prompt.prompt_release import MODEL_PROFILE_CALIBRATION_SCHEMA_VERSION, ModelProfileCalibration, ProfileCalibrationStatus, PromptReleaseRegistry, build_prompt_release, load_model_profile_calibration, save_model_profile_calibration
+from krelcode.decision.agent.prompts import CURRENT_PROMPT_RELEASE, CURRENT_PROMPT_RELEASE_ID, FROZEN_PROMPT_RELEASE_HASH, PROMPT_BASE_SECTIONS, PROMPT_PROFILES, resolve_prompt_profile
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
+from krelcode.scheduling.benchmarks import BEHAVIOR_BENCHMARK_SCHEMA_VERSION, PROMPT_BASELINE_SCHEMA_VERSION, FROZEN_PROMPT_PARITY_SUITE_HASH, PROMPT_PARITY_CONTRACT, BehaviorCheck, BehaviorMetric, BehaviorReport, BehaviorTrialResult, PromptParityBaseline, evaluate_prompt_parity, save_prompt_baseline
+from krelcode.scheduling.benchmarks import prompt as benchmark_prompt
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.errors import ConfigError
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _resolution(*, provider="deepseek", model="deepseek-chat", profile="deepseek"):
@@ -300,7 +281,7 @@ def test_baseline_loader_rejects_legacy_record_without_calibration(tmp_path):
     raw["schema_version"] = 1
     raw.pop("calibration")
     path.write_text(json.dumps(raw), encoding="utf-8")
-    from krelcode.agent.prompt.prompt_parity import load_prompt_baseline
+    from krelcode.decision.agent.prompt.prompt_parity import load_prompt_baseline
 
     with pytest.raises(ValueError, match="schema 2"):
         load_prompt_baseline(path)

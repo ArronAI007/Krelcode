@@ -33,18 +33,9 @@ from krelcode.contracts.task_notifications import (
     TaskReconciliationAction,
     TaskStateNotification,
 )
-from krelcode.runtime.capacity import CapacityLimits, LocalCapacityController
-from krelcode.runtime.execution import (
-    LocalFairTaskScheduler,
-    LocalTaskNotificationHub,
-    LocalTaskRuntime,
-    TaskSchedulingReconciler,
-    TaskSchedulingRebuildPolicy,
-)
-from krelcode.runtime.execution.task_state_store import (
-    task_from_mapping,
-    task_to_mapping,
-)
+from krelcode.scheduling.runtime.capacity import CapacityLimits, LocalCapacityController
+from krelcode.scheduling.runtime.execution import LocalFairTaskScheduler, LocalTaskNotificationHub, LocalTaskRuntime, TaskSchedulingReconciler, TaskSchedulingRebuildPolicy
+from krelcode.scheduling.runtime.execution.task_state_store import task_from_mapping, task_to_mapping
 
 
 def _task(task_id: str) -> RuntimeTask:

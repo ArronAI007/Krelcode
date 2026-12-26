@@ -7,12 +7,8 @@ import json
 from pathlib import Path
 
 from krelcode.contracts.knowledge_query import KnowledgeQuery, KnowledgeSearchResult
-from krelcode.knowledge.ab_eval import (
-    KnowledgeABObservation,
-    KnowledgeABTaskCase,
-    evaluate_knowledge_ab,
-)
-from krelcode.knowledge.local import LocalKnowledgeBase
+from krelcode.state.knowledge.ab_eval import KnowledgeABObservation, KnowledgeABTaskCase, evaluate_knowledge_ab
+from krelcode.state.knowledge.local import LocalKnowledgeBase
 
 
 def _knowledge_base(root: Path) -> LocalKnowledgeBase:

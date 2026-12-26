@@ -195,7 +195,7 @@ python scripts/real_acceptance.py --provider anthropic --keep
 最终发布门禁使用 fresh 的 16-case × 3-trial suite：
 
 ```bash
-PYTHONPATH=src python -m krelcode.benchmarks.prompt --live \
+PYTHONPATH=src python -m krelcode.observability.benchmarks.prompt --live \
   --gate benchmarks/baselines/PROVIDER-MODEL.json \
   --final-acceptance --json
 ```
@@ -208,13 +208,13 @@ DeepSeek nightly/freeze 使用独立固定配置，避免用户全局配置漂�
 
 ```bash
 export DEEPSEEK_API_KEY=sk-...
-PYTHONPATH=src python -m krelcode.benchmarks.prompt \
+PYTHONPATH=src python -m krelcode.observability.benchmarks.prompt \
   --live --config benchmarks/deepseek-live.toml --trials 3 \
   --sandbox-backend static \
   --save-baseline benchmarks/baselines/deepseek-flash.json \
   --save-report .krelcode/prompts/benchmarks/deepseek-freeze.json --json
 
-PYTHONPATH=src python -m krelcode.benchmarks.prompt \
+PYTHONPATH=src python -m krelcode.observability.benchmarks.prompt \
   --live --config benchmarks/deepseek-live.toml --trials 3 \
   --sandbox-backend static \
   --gate benchmarks/baselines/deepseek-flash.json \

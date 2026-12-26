@@ -11,10 +11,7 @@ from krelcode.contracts.state import (
     StateSnapshotStatus,
 )
 from krelcode.core.redact import SecretRedactor
-from krelcode.storage.state_store import (
-    LocalTransactionalStateStore,
-    StateCommitError,
-)
+from krelcode.state.storage.state_store import LocalTransactionalStateStore, StateCommitError
 
 
 def _bundle(bundle_id: str = "snapshot-1") -> StateCheckpointBundle:

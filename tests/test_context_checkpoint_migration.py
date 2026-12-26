@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from krelcode.agent.context.compact_summary import CompactSummary
-from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
+from krelcode.decision.agent.context.compact_summary import CompactSummary
+from krelcode.decision.agent.context.context_checkpoint_store import ContextCheckpointStore
 from krelcode.core.codec import history_to_dicts
 from krelcode.core.messages import Message
 
@@ -109,7 +109,7 @@ def test_workspace_fingerprint_reuses_tree_walk_when_status_unchanged(
 ) -> None:
     import subprocess
 
-    from krelcode.agent.context import context_checkpoint_workspace as workspace_mod
+    from krelcode.decision.agent.context import context_checkpoint_workspace as workspace_mod
 
     root = tmp_path / "repo"
     root.mkdir()
@@ -148,7 +148,7 @@ def test_hash_tracked_files_reuses_cache_and_invalidates_on_change(
 ) -> None:
     import os
 
-    from krelcode.agent.context import context_checkpoint_models as models
+    from krelcode.decision.agent.context import context_checkpoint_models as models
 
     models._FILE_HASH_CACHE.clear()
     target = tmp_path / "a.py"

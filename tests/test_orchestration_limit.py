@@ -13,11 +13,7 @@ from krelcode.contracts.orchestration_limit import (
     OrchestrationLimitView,
 )
 from krelcode.core.settings import Settings
-from krelcode.subagent.limits import (
-    SubagentNestingRejected,
-    assert_no_nesting,
-    resolve_total,
-)
+from krelcode.scheduling.subagent.limits import SubagentNestingRejected, assert_no_nesting, resolve_total
 
 
 def test_default_total_is_max_concurrency_plus_two() -> None:

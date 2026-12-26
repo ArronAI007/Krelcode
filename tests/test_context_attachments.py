@@ -6,26 +6,26 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.context.attachments import ATTACHMENT_KIND_ORDER, ContextAttachment, ContextAttachmentKind, ContextAttachmentStore, agent_catalog_attachment, attachment_id, date_attachment, environment_attachments, mcp_instructions_attachment, mode_reminder_attachment, skill_catalog_attachment, token_budget_reminder_attachment
-from krelcode.agent.context import ContextSection, WorkspaceContext
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.prompt.fragments import LAYER_L6_CATALOG, LAYER_L8_ENVIRONMENT, LAYER_L12_REMINDER, STABILITY_TURN, TRUST_UNTRUSTED, PromptFragmentRegistry, base_fragment, workspace_rule_fragments
-from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.decision.agent.context.attachments import ATTACHMENT_KIND_ORDER, ContextAttachment, ContextAttachmentKind, ContextAttachmentStore, agent_catalog_attachment, attachment_id, date_attachment, environment_attachments, mcp_instructions_attachment, mode_reminder_attachment, skill_catalog_attachment, token_budget_reminder_attachment
+from krelcode.decision.agent.context import ContextSection, WorkspaceContext
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_source import ContextRequest
+from krelcode.decision.agent.prompt.fragments import LAYER_L6_CATALOG, LAYER_L8_ENVIRONMENT, LAYER_L12_REMINDER, STABILITY_TURN, TRUST_UNTRUSTED, PromptFragmentRegistry, base_fragment, workspace_rule_fragments
+from krelcode.decision.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.context_ops import handle_context
-from krelcode.session.commands.types import CommandRequest
-from krelcode.skills import SkillManager
-from krelcode.subagent.definition import AgentDefinitionManager
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.context_ops import handle_context
+from krelcode.state.session.commands.types import CommandRequest
+from krelcode.execution.skills import SkillManager
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
 from krelcode.contracts.tool import PermissionMode, RunMode
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def workspace(bundle_root: Path, git: str, tree: str) -> WorkspaceContext:

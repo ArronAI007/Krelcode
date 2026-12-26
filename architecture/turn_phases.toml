@@ -2,14 +2,14 @@ version = 1
 
 # 一次 Turn 的四阶段目录（见 ARCHITECTURE.md §22）。
 #
-#   agent/turn/assemble/  装配上下文/提示词/预算
-#   agent/turn/model/     一次模型调用与其路由证据
-#   agent/turn/tool/      工具池、执行、审批、副作用、等待
-#   agent/turn/replay/    结果应用、中间件提交、验收、进度与停滞恢复
-#   agent/turn/entry/     进程级入口（loop/runtime/query/steering），编排四个阶段
+#   decision/agent/turn/assemble/  装配上下文/提示词/预算
+#   decision/agent/turn/model/     一次模型调用与其路由证据
+#   decision/agent/turn/tool/      工具池、执行、审批、副作用、等待
+#   decision/agent/turn/replay/    结果应用、中间件提交、验收、进度与停滞恢复
+#   decision/agent/turn/entry/     进程级入口（loop/runtime/query/steering），编排四个阶段
 #
 # 规则：
-# 1. `agent/turn/<phase>/*.py` 下的每个模块必须登记在本文件对应阶段里；
+# 1. `decision/agent/turn/<phase>/*.py` 下的每个模块必须登记在本文件对应阶段里；
 # 2. 跨阶段 import 边记录在 [edges]，只允许下降（同其他棘轮）；
 # 3. 想新增一条跨阶段边，先问是不是拆错了模块，而不是抬高基线。
 # 4. 本文件是“目录阶段”的单一来源；`contracts/loop.py::LoopPhase` 是“事件阶段”的
@@ -131,7 +131,6 @@ modules = [
 "entry -> replay" = 1
 "entry -> tool" = 1
 "replay -> assemble" = 6
-"replay -> entry" = 2
 "replay -> model" = 1
 "tool -> assemble" = 7
 "tool -> model" = 1

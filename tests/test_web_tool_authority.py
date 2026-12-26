@@ -8,10 +8,7 @@ from krelcode.contracts.agent import AgentContractFactory
 from krelcode.contracts.agent_authority import ApprovalDecision, AuthorityEnvelope
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.identity import RuntimeSandboxBinding
-from krelcode.subagent.authority import (
-    build_subagent_authority,
-    parent_authority_envelope,
-)
+from krelcode.scheduling.subagent.authority import build_subagent_authority, parent_authority_envelope
 
 
 def _app():

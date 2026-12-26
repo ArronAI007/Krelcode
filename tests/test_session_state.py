@@ -2,7 +2,7 @@
 
 import pytest
 
-from krelcode.session.state import SessionPhase, SessionViewState
+from krelcode.state.session.state import SessionPhase, SessionViewState
 
 
 def test_new_state_is_idle():

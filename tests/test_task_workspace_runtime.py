@@ -16,21 +16,14 @@ from krelcode.contracts.environment_models import (
 )
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.contracts.environment_runtime import EnvironmentCompletion
-from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
-from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
-from krelcode.runtime.environment.templates import (
-    EnvironmentTemplateName,
-    build_task_environment_contract,
-)
-from krelcode.runtime.environment.workspace import (
-    build_task_workspace_manifest,
-    prepare_task_workspace,
-    verify_task_workspace,
-)
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.code_execute import CodeExecuteTool
+from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from krelcode.scheduling.runtime.environment.templates import EnvironmentTemplateName, build_task_environment_contract
+from krelcode.scheduling.runtime.environment.workspace import build_task_workspace_manifest, prepare_task_workspace, verify_task_workspace
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.state.storage.artifact_store import LocalArtifactStore
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.code_execute import CodeExecuteTool
 
 
 def _sandbox(workspace: Path) -> ExecutionSandbox:

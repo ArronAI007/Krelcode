@@ -4,19 +4,9 @@ from __future__ import annotations
 
 import json
 
-from krelcode.benchmarks import (
-    BEHAVIOR_CASES,
-    BehaviorBenchmarkRunner,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorReport,
-    BehaviorTrialResult,
-    FailureCause,
-    FailureTrajectoryAnalyzer,
-    analyze_failure_trajectories,
-)
+from krelcode.scheduling.benchmarks import BEHAVIOR_CASES, BehaviorBenchmarkRunner, BehaviorCheck, BehaviorMetric, BehaviorReport, BehaviorTrialResult, FailureCause, FailureTrajectoryAnalyzer, analyze_failure_trajectories
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 def _case(case_id: str):

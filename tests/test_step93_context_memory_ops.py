@@ -9,29 +9,26 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.context.context_plan import ContextPlanSnapshot
-from krelcode.agent.context.context_source import ContextAssembly, ContextLayer, ContextTokenContribution
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.decision.agent.context.context_source import ContextAssembly, ContextLayer, ContextTokenContribution
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextDropped, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.session.input import InputProcessor
-from krelcode.session.memory import MemoryScope, MemoryStore
-from krelcode.session.memory_lineage import MemoryLineageRecorder
-from krelcode.session.stream_json import (
-    StreamJsonEncoder,
-    StreamJsonMetadata,
-)
-from krelcode.session.stream_json_runner import run_stream_json_session
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.usage import UsageTracker
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.input import InputProcessor
+from krelcode.state.session.memory import MemoryScope, MemoryStore
+from krelcode.state.session.memory_lineage import MemoryLineageRecorder
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.state.session.stream_json_runner import run_stream_json_session
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.usage import UsageTracker
 from krelcode.core.redact import SecretRedactor
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_loop(tmp_path: Path) -> AgentLoop:
@@ -475,7 +472,7 @@ def test_stream_json_executes_context_and_memory_commands_without_model(tmp_path
 
 
 def test_repl_panel_redraws_do_not_rescan_memory(tmp_path, monkeypatch):
-    from krelcode.ui.repl import run_repl
+    from krelcode.interfaces.ui.repl import run_repl
 
     loop = make_loop(tmp_path)
     store = loop.memory_store
@@ -507,7 +504,7 @@ def test_repl_panel_redraws_do_not_rescan_memory(tmp_path, monkeypatch):
 
 
 def test_real_request_emits_memory_loaded_ids_without_memory_text(tmp_path):
-    from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
+    from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
 
     loop = make_loop(tmp_path)
     entry = loop.memory_store.add("项目测试命令是 pytest -q")

@@ -23,11 +23,8 @@ from krelcode.contracts.runtime_snapshot import (
     ensure_compatible,
 )
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.runtime_snapshot import (
-    TaskRuntimeSnapshot,
-    persisted_snapshot,
-)
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot, persisted_snapshot
 
 
 class _IdleExecutor(RuntimeTaskExecutorPort):
@@ -344,10 +341,10 @@ def test_status_text_prefers_snapshot_orchestration(tmp_path: Path) -> None:
             orchestration_snapshot_provider=lambda: {
                 "waiting": 1, "observation_error": ""},
         )
-        from krelcode.session.commands.handlers.runtime_ops import handle_status
-        from krelcode.session.commands.context import CommandContext
-        from krelcode.session.commands.registry import CommandRegistry
-        from krelcode.session.commands.types import CommandKind, CommandRequest
+        from krelcode.state.session.commands.handlers.runtime_ops import handle_status
+        from krelcode.state.session.commands.context import CommandContext
+        from krelcode.state.session.commands.registry import CommandRegistry
+        from krelcode.state.session.commands.types import CommandKind, CommandRequest
 
         class _Loop:
             services = object()
@@ -386,10 +383,10 @@ def test_capacity_section_includes_environment_pool_metrics(tmp_path: Path) -> N
 
 
 def test_status_text_renders_environment_capacity_metrics(tmp_path: Path) -> None:
-    from krelcode.session.commands.context import CommandContext
-    from krelcode.session.commands.handlers.runtime_ops import handle_status
-    from krelcode.session.commands.registry import CommandRegistry
-    from krelcode.session.commands.types import CommandRequest
+    from krelcode.state.session.commands.context import CommandContext
+    from krelcode.state.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.state.session.commands.registry import CommandRegistry
+    from krelcode.state.session.commands.types import CommandRequest
 
     class _Loop:
         services = object()
@@ -415,10 +412,10 @@ def test_status_text_renders_environment_capacity_metrics(tmp_path: Path) -> Non
 
 
 def test_reconcile_section_projects_query_counters_and_status_line(tmp_path: Path) -> None:
-    from krelcode.session.commands.context import CommandContext
-    from krelcode.session.commands.handlers.runtime_ops import handle_status
-    from krelcode.session.commands.registry import CommandRegistry
-    from krelcode.session.commands.types import CommandRequest
+    from krelcode.state.session.commands.context import CommandContext
+    from krelcode.state.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.state.session.commands.registry import CommandRegistry
+    from krelcode.state.session.commands.types import CommandRequest
 
     class _Loop:
         services = object()
@@ -455,10 +452,10 @@ def test_reconcile_section_projects_query_counters_and_status_line(tmp_path: Pat
 
 
 def test_status_text_renders_schedules_section(tmp_path: Path) -> None:
-    from krelcode.session.commands.context import CommandContext
-    from krelcode.session.commands.handlers.runtime_ops import handle_status
-    from krelcode.session.commands.registry import CommandRegistry
-    from krelcode.session.commands.types import CommandRequest
+    from krelcode.state.session.commands.context import CommandContext
+    from krelcode.state.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.state.session.commands.registry import CommandRegistry
+    from krelcode.state.session.commands.types import CommandRequest
 
     class _Loop:
         services = object()
@@ -485,10 +482,10 @@ def test_status_text_renders_schedules_section(tmp_path: Path) -> None:
 def test_plan_section_projects_dag_nodes_and_status_line(tmp_path: Path) -> None:
     from krelcode.contracts.plan import PlanControlMode, PlanNode, PlanNodeStatus
     from krelcode.contracts.plan_control import PlanControl
-    from krelcode.session.commands.context import CommandContext
-    from krelcode.session.commands.handlers.runtime_ops import handle_status
-    from krelcode.session.commands.registry import CommandRegistry
-    from krelcode.session.commands.types import CommandRequest
+    from krelcode.state.session.commands.context import CommandContext
+    from krelcode.state.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.state.session.commands.registry import CommandRegistry
+    from krelcode.state.session.commands.types import CommandRequest
 
     class _Loop:
         services = object()

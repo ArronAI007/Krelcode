@@ -10,21 +10,13 @@ from krelcode.contracts.mcp_context import (
     MCPDiscoverySnapshot,
     MCPProtocolGeneration,
 )
-from krelcode.mcp.conformance import (
-    STATUS_UNVERIFIED,
-    STATUS_NOT_APPLICABLE,
-    STATUS_PARTIAL,
-    STATUS_SUPPORTED,
-    STATUS_UNSUPPORTED,
-    build_conformance_report,
-    format_conformance_report,
-)
-from krelcode.mcp.supervisor import MCPSupervisor
-from krelcode.session.commands import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.command_ops import handle_mcp
-from krelcode.session.commands.types import CommandRequest
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.mcp.conformance import STATUS_UNVERIFIED, STATUS_NOT_APPLICABLE, STATUS_PARTIAL, STATUS_SUPPORTED, STATUS_UNSUPPORTED, build_conformance_report, format_conformance_report
+from krelcode.execution.mcp.supervisor import MCPSupervisor
+from krelcode.state.session.commands import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.command_ops import handle_mcp
+from krelcode.state.session.commands.types import CommandRequest
+from krelcode.execution.tools.registry import ToolRegistry
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
 STUB_SPEC = {"command": sys.executable, "args": [str(STUB)]}

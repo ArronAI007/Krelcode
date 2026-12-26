@@ -7,14 +7,8 @@ from pathlib import Path
 
 from krelcode.contracts.derived_view import DerivedJobStatus, DerivedViewKind
 from krelcode.core.events import EventBus, RunFinished
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_dream import (
-    DREAM_VIEW_ID,
-    DreamKind,
-    MemoryDreamCoordinator,
-    MemoryDreamScheduler,
-    MemoryDreamStore,
-)
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_dream import DREAM_VIEW_ID, DreamKind, MemoryDreamCoordinator, MemoryDreamScheduler, MemoryDreamStore
 
 
 def _store(root: Path) -> MemoryStore:
@@ -133,9 +127,7 @@ def test_auto_dream_failure_emits_governance_event_and_metrics(
     tmp_path: Path, monkeypatch
 ) -> None:
     from krelcode.core.context_events import MemoryGovernanceChanged
-    from krelcode.session.commands.handlers.memory_governance_ops import (
-        metrics_result,
-    )
+    from krelcode.state.session.commands.handlers.memory_governance_ops import metrics_result
 
     async def scenario() -> None:
         store = _store(tmp_path)

@@ -6,21 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.safety.tool_context import ToolContext
-from krelcode.web.http import (
-    RawHttpResponse,
-    SafeHttpClient,
-    UnsafeUrlError,
-    WebResponseError,
-)
-from krelcode.web.tools import (
-    BraveSearchBackend,
-    WebFetchTool,
-    WebOptions,
-    WebRuntime,
-    WebSearchService,
-    WebSearchTool,
-)
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.web.http import RawHttpResponse, SafeHttpClient, UnsafeUrlError, WebResponseError
+from krelcode.execution.web.tools import BraveSearchBackend, WebFetchTool, WebOptions, WebRuntime, WebSearchService, WebSearchTool
 
 
 GLOBAL = "93.184.216.34"
@@ -178,7 +166,7 @@ def test_runtime_fails_search_closed_without_configured_backend():
 
 
 def test_runtime_hides_web_search_without_api_key():
-    from krelcode.web.tools import WebRuntime
+    from krelcode.execution.web.tools import WebRuntime
 
     missing = WebRuntime.from_options(WebOptions(
         search_provider="brave", search_enabled=True,
@@ -204,7 +192,7 @@ class _FakeJsonHttp:
         self.calls: list[tuple[str, dict[str, object], str, float | None]] = []
 
     async def post_json(self, url, payload, *, bearer_token="", timeout=None):
-        from krelcode.web.http import HttpResponse
+        from krelcode.execution.web.http import HttpResponse
         self.calls.append((url, dict(payload), bearer_token, timeout))
         return HttpResponse(
             status=200, reason="OK",
@@ -215,7 +203,7 @@ class _FakeJsonHttp:
 
 
 def test_deepseek_search_backend_posts_json_and_parses_results():
-    from krelcode.web.tools import DeepSeekSearchBackend
+    from krelcode.execution.web.tools import DeepSeekSearchBackend
 
     http = _FakeJsonHttp({"results": [{
         "title": "DeepSeek V4",
@@ -245,8 +233,8 @@ def test_deepseek_search_backend_posts_json_and_parses_results():
 
 
 def test_deepseek_search_requires_key_and_runtime_exposes_tool():
-    from krelcode.web.tools import DeepSeekSearchBackend, WebRuntime
-    from krelcode.web.http import WebResponseError
+    from krelcode.execution.web.tools import DeepSeekSearchBackend, WebRuntime
+    from krelcode.execution.web.http import WebResponseError
 
     options = WebOptions.from_config({}, {
         "provider": "deepseek",
@@ -270,8 +258,8 @@ def test_deepseek_search_requires_key_and_runtime_exposes_tool():
 
 
 def test_safe_http_post_json_sends_bearer_and_body():
-    from krelcode.web.http import SafeHttpClient
-    from krelcode.web.http import RawHttpResponse
+    from krelcode.execution.web.http import SafeHttpClient
+    from krelcode.execution.web.http import RawHttpResponse
 
     captured: dict[str, object] = {}
 
@@ -303,9 +291,7 @@ def test_safe_http_post_json_sends_bearer_and_body():
 
 
 def test_deepseek_search_reuses_provider_api_key_fallback(monkeypatch):
-    from krelcode.bootstrap.composition.foundation import (
-        _deepseek_search_environ,
-    )
+    from krelcode.scheduling.bootstrap.composition.foundation import _deepseek_search_environ
 
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     options = WebOptions.from_config({}, {"provider": "deepseek"})
@@ -326,7 +312,7 @@ def test_deepseek_search_reuses_provider_api_key_fallback(monkeypatch):
 
 
 def test_safe_http_post_json_rejects_redirects():
-    from krelcode.web.http import RawHttpResponse, SafeHttpClient, WebResponseError
+    from krelcode.execution.web.http import RawHttpResponse, SafeHttpClient, WebResponseError
 
     def redirect_transport(validated, headers, body, max_bytes, timeout):
         return RawHttpResponse(

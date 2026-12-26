@@ -5,7 +5,7 @@ from __future__ import annotations
 
 def test_workspace_file_index_reuses_until_tree_changes(tmp_path, monkeypatch):
     from krelcode.contracts.tool import TurnAbortSignal
-    from krelcode.tools import workspace_search
+    from krelcode.execution.tools import workspace_search
 
     (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
     calls = []

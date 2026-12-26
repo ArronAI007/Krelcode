@@ -6,9 +6,9 @@ import asyncio
 import time
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.turn.tool.wait_executor import WaitRecordExecutor
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.tool.wait_executor import WaitRecordExecutor
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
     ExternalObjectObservation,
@@ -19,16 +19,14 @@ from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.recovery_actions import TaskRecoveryAction
 from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIdempotencyCapability, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.external_state import (
-    LocalAuthoritativeQueryRegistry,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.storage.wake_store import LocalWakeInbox
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.external_state import LocalAuthoritativeQueryRegistry
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.storage.wait_store import LocalWaitRecordStore
+from krelcode.state.storage.wake_store import LocalWakeInbox
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_pending_external_operation_parks_and_resumes_task(

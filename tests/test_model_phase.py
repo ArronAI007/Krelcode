@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.model_phase import (
     ModelAttemptLimitExceeded,
@@ -20,13 +20,13 @@ from krelcode.contracts.tool_invocation import (
     ToolInvocationRecord,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
 
 
 class FailingProvider:

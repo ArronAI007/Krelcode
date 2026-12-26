@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.semantic_events import (
     EventVisibility,
     SemanticCategory,
@@ -15,13 +15,13 @@ from krelcode.core.events import ApprovalResolved, ArtifactLifecycleChanged, Err
 from krelcode.core.context_events import ContextAssembled
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.session_events import SessionEvent
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.semantic_protocol import classify_event, event_cursor
-from krelcode.session.envelope import SessionEnvelope
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.semantic_protocol import classify_event, event_cursor
+from krelcode.state.session.envelope import SessionEnvelope
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def metadata(*, include_debug: bool = False) -> StreamJsonMetadata:

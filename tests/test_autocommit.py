@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.autocommit import AutoCommitter
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.autocommit import AutoCommitter
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git 不可用")
 

@@ -26,22 +26,20 @@ from _bootstrap import ensure_repo_paths
 # 允许未安装时直接跑（源码树内）
 ensure_repo_paths()
 
-from krelcode.agent.turn.entry.loop import AgentLoop          # noqa: E402
-from krelcode.agent.pricing import default_budget_for          # noqa: E402
-from krelcode.agent.prompts import build_system_prompt         # noqa: E402
-from krelcode.agent.usage import UsageTracker                  # noqa: E402
-from krelcode.agent.context import build_workspace_context     # noqa: E402
+from krelcode.decision.agent.turn.entry.loop import AgentLoop          # noqa: E402
+from krelcode.decision.agent.pricing import default_budget_for          # noqa: E402
+from krelcode.decision.agent.prompts import build_system_prompt         # noqa: E402
+from krelcode.decision.agent.usage import UsageTracker                  # noqa: E402
+from krelcode.decision.agent.context import build_workspace_context     # noqa: E402
 from krelcode.app import default_tools                         # noqa: E402
 from krelcode.config import load_config                        # noqa: E402
 from krelcode.core.events import EventBus                      # noqa: E402
-from krelcode.llm.registry import create_provider, resolve_settings  # noqa: E402
-from krelcode.llm.retry import RetryPolicy, RetryingProvider   # noqa: E402
-from krelcode.safety.policy import SandboxPolicy               # noqa: E402
-from krelcode.session.recorder import (                        # noqa: E402
-    SessionRecorder, load_history, new_session_path,
-)
-from krelcode.tools.base import ToolContext                    # noqa: E402
-from krelcode.tools.registry import ToolRegistry               # noqa: E402
+from krelcode.decision.llm.registry import create_provider, resolve_settings  # noqa: E402
+from krelcode.decision.llm.retry import RetryPolicy, RetryingProvider   # noqa: E402
+from krelcode.execution.safety.policy import SandboxPolicy               # noqa: E402
+from krelcode.state.session.recorder import SessionRecorder, load_history, new_session_path
+from krelcode.execution.tools.base import ToolContext                    # noqa: E402
+from krelcode.execution.tools.registry import ToolRegistry               # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +163,7 @@ async def run_acceptance(args) -> int:
         context = await build_workspace_context(workspace)
         loop.history[0].content = build_system_prompt(context)
         if loop.context_manager is None:
-            from krelcode.agent.compression import DEFAULT_MAX_TOKENS, ContextManager
+            from krelcode.decision.agent.compression import DEFAULT_MAX_TOKENS, ContextManager
             budget = (args.context_tokens or default_budget_for(
                 getattr(provider, "model", None)) or DEFAULT_MAX_TOKENS)
             loop.context_manager = ContextManager(loop.llm, max_tokens=budget)

@@ -19,40 +19,40 @@ OTEL_GENAI_MAPPING_VERSION = "krelcode-otel-genai-development-v1"
 OTEL_SEMCONV_STATUS = "development"
 
 _METRIC_NAMES = {
-    "krelcode.gateway.attempt.duration": (
+    "krelcode.scheduling.gateway.attempt.duration": (
         "gen_ai.client.operation.duration", "s", 0.001),
-    "krelcode.gateway.input_tokens": (
+    "krelcode.scheduling.gateway.input_tokens": (
         "gen_ai.client.token.usage", "token", 1.0),
-    "krelcode.gateway.output_tokens": (
+    "krelcode.scheduling.gateway.output_tokens": (
         "gen_ai.client.token.usage", "token", 1.0),
-    "krelcode.gateway.tpot": (
-        "krelcode.gateway.tpot", "ms", 1.0),
-    "krelcode.gateway.output_tokens_per_second": (
-        "krelcode.gateway.output_tokens_per_second", "token/s", 1.0),
-    "krelcode.gateway.infrastructure.active_connections": (
-        "krelcode.gateway.infrastructure.active_connections", "1", 1.0),
-    "krelcode.gateway.infrastructure.connection_wait": (
-        "krelcode.gateway.infrastructure.connection_wait", "ms", 1.0),
-    "krelcode.gateway.infrastructure.requests_running": (
-        "krelcode.gateway.infrastructure.requests_running", "1", 1.0),
+    "krelcode.scheduling.gateway.tpot": (
+        "krelcode.scheduling.gateway.tpot", "ms", 1.0),
+    "krelcode.scheduling.gateway.output_tokens_per_second": (
+        "krelcode.scheduling.gateway.output_tokens_per_second", "token/s", 1.0),
+    "krelcode.scheduling.gateway.infrastructure.active_connections": (
+        "krelcode.scheduling.gateway.infrastructure.active_connections", "1", 1.0),
+    "krelcode.scheduling.gateway.infrastructure.connection_wait": (
+        "krelcode.scheduling.gateway.infrastructure.connection_wait", "ms", 1.0),
+    "krelcode.scheduling.gateway.infrastructure.requests_running": (
+        "krelcode.scheduling.gateway.infrastructure.requests_running", "1", 1.0),
 }
 
 _LABEL_NAMES = {
-    "layer": "krelcode.gateway.layer",
+    "layer": "krelcode.scheduling.gateway.layer",
     "provider": "gen_ai.provider.name",
     "logical_model": "gen_ai.request.model",
     "model_version": "gen_ai.response.model",
-    "route_id": "krelcode.gateway.route_id",
-    "endpoint_id": "krelcode.gateway.endpoint_id",
-    "outcome": "krelcode.gateway.outcome",
+    "route_id": "krelcode.scheduling.gateway.route_id",
+    "endpoint_id": "krelcode.scheduling.gateway.endpoint_id",
+    "outcome": "krelcode.scheduling.gateway.outcome",
     "error_kind": "error.type",
-    "termination": "krelcode.gateway.termination",
+    "termination": "krelcode.scheduling.gateway.termination",
     "usage_source": "krelcode.usage.source",
     "settlement_status": "krelcode.usage.settlement_status",
     "reason": "krelcode.reason",
     "kind": "krelcode.kind",
     "tool_name": "gen_ai.tool.name",
-    "runtime": "krelcode.runtime",
+    "runtime": "krelcode.scheduling.runtime",
     "outcome": "krelcode.outcome",
     "error_class": "error.type",
     "termination": "krelcode.process.termination",
@@ -106,12 +106,12 @@ class OTelSemanticMapper:
             _LABEL_NAMES.get(key, "krelcode." + key): value
             for key, value in observation.labels.items()
         }
-        if observation.name == "krelcode.gateway.input_tokens":
+        if observation.name == "krelcode.scheduling.gateway.input_tokens":
             attributes["gen_ai.token.type"] = "input"
-        elif observation.name == "krelcode.gateway.output_tokens":
+        elif observation.name == "krelcode.scheduling.gateway.output_tokens":
             attributes["gen_ai.token.type"] = "output"
         elif (
-            observation.name.startswith("krelcode.gateway.")
+            observation.name.startswith("krelcode.scheduling.gateway.")
             and "gen_ai.operation.name" not in attributes
         ):
             attributes["gen_ai.operation.name"] = "chat"

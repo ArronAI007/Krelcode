@@ -6,13 +6,10 @@ import asyncio
 from pathlib import Path
 
 from krelcode.core.messages import Message
-from krelcode.llm.base import (
-    ProviderCapabilities,
-    StreamFinished,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
-from krelcode.safety.tool_context import ToolContext
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 class BlockingProvider:
@@ -69,8 +66,8 @@ def test_inline_subagent_skips_orchestration_limiter():
     import asyncio
     from types import SimpleNamespace
 
-    from krelcode.runtime.orchestration.limiter import OrchestrationLimiter
-    from krelcode.subagent.manager_control import SubagentControlMixin
+    from krelcode.scheduling.runtime.orchestration.limiter import OrchestrationLimiter
+    from krelcode.scheduling.subagent.manager_control import SubagentControlMixin
 
     class _Host(SubagentControlMixin):
         runtime_task_port = object()

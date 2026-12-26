@@ -4,7 +4,7 @@ import asyncio
 
 from krelcode.contracts.approvals import ActionApprovalRequest, ActionPreview
 from krelcode.core.messages import ToolCall
-from krelcode.ui.approval import ApprovalBroker
+from krelcode.interfaces.ui.approval import ApprovalBroker
 
 
 def _action_request(risk: str) -> ActionApprovalRequest:

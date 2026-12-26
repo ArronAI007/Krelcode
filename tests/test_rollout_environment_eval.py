@@ -5,16 +5,10 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.benchmarks.behavior_models import (
-    BehaviorCase,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorOutcome,
-    BehaviorReport,
-)
-from krelcode.benchmarks.behavior_runner import BehaviorBenchmarkRunner
-from krelcode.benchmarks.evaluation_manifest import build_evaluation_manifest
-from krelcode.benchmarks.ports import BenchmarkPorts, evaluate_candidate
+from krelcode.scheduling.benchmarks.behavior_models import BehaviorCase, BehaviorCheck, BehaviorMetric, BehaviorOutcome, BehaviorReport
+from krelcode.scheduling.benchmarks.behavior_runner import BehaviorBenchmarkRunner
+from krelcode.scheduling.benchmarks.evaluation_manifest import build_evaluation_manifest
+from krelcode.scheduling.benchmarks.ports import BenchmarkPorts, evaluate_candidate
 from krelcode.contracts.change_admission import (
     ChangeCandidate,
     ChangeType,
@@ -41,12 +35,12 @@ from krelcode.contracts.rollout import (
     RolloutStatus,
 )
 from krelcode.core.errors import LLMHTTPError
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
-from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
-from krelcode.runtime.environment.pool import EnvironmentPool
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.artifact_store import LocalArtifactStore
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.environment.pool import EnvironmentPool
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.state.storage.artifact_store import LocalArtifactStore
 
 
 def _contract() -> EnvironmentContract:

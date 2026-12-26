@@ -1,16 +1,6 @@
 """Grapheme-aware terminal width, wrapping and selection primitives."""
 
-from krelcode.ui.tui.graphemes import (
-    clip_columns,
-    display_width,
-    grapheme_width,
-    graphemes,
-    render_cursor,
-    slice_columns,
-    strip_ansi,
-    truncate_columns,
-    wrap_columns,
-)
+from krelcode.interfaces.ui.tui.graphemes import clip_columns, display_width, grapheme_width, graphemes, render_cursor, slice_columns, strip_ansi, truncate_columns, wrap_columns
 
 
 def test_extended_grapheme_clusters_are_not_split() -> None:

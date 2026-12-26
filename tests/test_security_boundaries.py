@@ -6,8 +6,8 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.turn.tool.action_plane import build_action_request
-from krelcode.browser.tools import BrowserDownloadTool
+from krelcode.decision.agent.turn.tool.action_plane import build_action_request
+from krelcode.execution.browser.tools import BrowserDownloadTool
 from krelcode.contracts.agent_identity_lifecycle import AgentIdentityEvidence
 from krelcode.contracts.context_manifest import (
     ContextManifest,
@@ -49,19 +49,19 @@ from krelcode.contracts.tool_definition_trust import (
 )
 from krelcode.contracts.tool_execution import ActionRequest
 from krelcode.core.messages import ToolCall
-from krelcode.enterprise.agent_identity import AgentIdentityRegistry
-from krelcode.governance.control_plane.core import DefaultControlPlane
-from krelcode.safety.file_scan import CallbackFileScanner
+from krelcode.decision.enterprise.agent_identity import AgentIdentityRegistry
+from krelcode.decision.governance.control_plane.core import DefaultControlPlane
+from krelcode.execution.safety.file_scan import CallbackFileScanner
 from krelcode.contracts.tool_execution import (
     RuleBasedOutboundDataGuard,
     build_security_provenance,
     sinks_for_tool,
 )
 from krelcode.contracts.tool_definition_trust import tool_definition_identity
-from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
+from krelcode.execution.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.core.tool_prompt import ToolPromptSpec
-from krelcode.web.http import SafeHttpClient
-from krelcode.web.tools import WebFetchTool
+from krelcode.execution.web.http import SafeHttpClient
+from krelcode.execution.web.tools import WebFetchTool
 
 
 def _manifest() -> ContextManifest:
@@ -394,7 +394,7 @@ def test_security_decision_keeps_correlation_out_of_trace_id() -> None:
     曾经这里写成 `audit.trace_id or audit.correlation_id`，结果是 "turn-1:call-1"
     这样的字符串进了 TraceContext，投影失败并丢掉整条安全决策事件。
     """
-    from krelcode.agent.turn.tool.tool_governance import _security_decision
+    from krelcode.decision.agent.turn.tool.tool_governance import _security_decision
     from krelcode.contracts.governance import (
         AuditCorrelation,
         GovernanceDecision,
@@ -428,7 +428,7 @@ def test_security_decision_keeps_correlation_out_of_trace_id() -> None:
 
 
 def test_security_decision_passes_through_real_trace_id() -> None:
-    from krelcode.agent.turn.tool.tool_governance import _security_decision
+    from krelcode.decision.agent.turn.tool.tool_governance import _security_decision
     from krelcode.contracts.governance import (
         AuditCorrelation,
         GovernanceDecision,

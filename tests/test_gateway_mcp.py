@@ -12,9 +12,9 @@ from krelcode.contracts.mcp_context import (
     MCPProtocolContext,
     MCPProtocolGeneration,
 )
-from krelcode.gateway.audit import InMemoryGatewayAudit
-from krelcode.gateway.mcp import MCPGateway
-from krelcode.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.audit import InMemoryGatewayAudit
+from krelcode.scheduling.gateway.mcp import MCPGateway
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
 
 
 class FakeClient:

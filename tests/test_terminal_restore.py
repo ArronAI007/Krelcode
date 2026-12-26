@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from krelcode.ui import terminal_restore
+from krelcode.interfaces.ui import terminal_restore
 
 
 class _FakeTermios:

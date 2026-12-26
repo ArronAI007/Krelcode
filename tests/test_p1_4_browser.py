@@ -7,26 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.browser.runtime import (
-    ALL_CAPABILITIES,
-    BrowserOptions,
-    BrowserPage,
-    BrowserRuntime,
-    BrowserSessionError,
-    StaticBrowserBackend,
-)
-from krelcode.browser.tools import (
-    BrowserClickTool,
-    BrowserDownloadTool,
-    BrowserFillTool,
-    BrowserOpenTool,
-    BrowserScreenshotTool,
-    BrowserSnapshotTool,
-    BrowserUploadTool,
-    build_browser_tools,
-)
-from krelcode.safety.tool_context import ToolContext
-from krelcode.web.http import RawHttpResponse, SafeHttpClient
+from krelcode.execution.browser.runtime import ALL_CAPABILITIES, BrowserOptions, BrowserPage, BrowserRuntime, BrowserSessionError, StaticBrowserBackend
+from krelcode.execution.browser.tools import BrowserClickTool, BrowserDownloadTool, BrowserFillTool, BrowserOpenTool, BrowserScreenshotTool, BrowserSnapshotTool, BrowserUploadTool, build_browser_tools
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.web.http import RawHttpResponse, SafeHttpClient
 
 
 HTML_PAGE = b"""<!doctype html>

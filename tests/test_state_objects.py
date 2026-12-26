@@ -32,27 +32,19 @@ from krelcode.contracts.state_objects import (
 )
 from krelcode.contracts.state_pointers import DerivedIndexStatus, ObjectReference
 from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
-from krelcode.knowledge.adapters import (
-    LocalDeterministicVectorIndex,
-    LocalHybridSearchAdapter,
-)
-from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
-from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.state.knowledge.adapters import LocalDeterministicVectorIndex, LocalHybridSearchAdapter
+from krelcode.scheduling.runtime.state_consistency import LocalCrossStoreCommitCoordinator
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.session.memory_models import (
-    MemoryEntry,
-    MemoryKind,
-    MemoryScope,
-    memory_entry_state_object,
-)
-from krelcode.storage.project_semantics import LocalProjectSemanticGraph
-from krelcode.storage.state_objects import LocalStateObjectCatalog
-from krelcode.storage.state_objects import StateObjectRequirementError
-from krelcode.storage.state_pointer_store import LocalStatePointerStore
-from krelcode.storage.derived_index_store import LocalDerivedIndexStore
-from krelcode.storage.object_references import LocalObjectReferenceRegistry
+from krelcode.state.session.memory_models import MemoryEntry, MemoryKind, MemoryScope, memory_entry_state_object
+from krelcode.state.storage.project_semantics import LocalProjectSemanticGraph
+from krelcode.state.storage.state_objects import LocalStateObjectCatalog
+from krelcode.state.storage.state_objects import StateObjectRequirementError
+from krelcode.state.storage.state_pointer_store import LocalStatePointerStore
+from krelcode.state.storage.derived_index_store import LocalDerivedIndexStore
+from krelcode.state.storage.object_references import LocalObjectReferenceRegistry
 
 
 def _manifest(

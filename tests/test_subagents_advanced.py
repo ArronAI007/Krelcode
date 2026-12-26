@@ -8,12 +8,12 @@ import pytest
 
 from krelcode.core.events import EventBus, SubagentFinished
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
 from krelcode.core.messages import sanitize_history
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.tools import SendToAgentTool, WaitAgentTool
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.tools import SendToAgentTool, WaitAgentTool
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 CTX = ToolContext(workspace_root=Path("."))
 

@@ -5,17 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.models import SUBAGENT_SYSTEM_PROMPT
-from krelcode.subagent.tools import SpawnAgentTool, WaitAgentTool
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.models import SUBAGENT_SYSTEM_PROMPT
+from krelcode.scheduling.subagent.tools import SpawnAgentTool, WaitAgentTool
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 class EchoProvider:
@@ -48,7 +48,7 @@ def make_env(tmp_path):
 
 
 def ToolRegistry_():
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.execution.tools.registry import ToolRegistry
     return ToolRegistry()
 
 

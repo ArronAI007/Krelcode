@@ -6,30 +6,30 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.context import ContextSection, WorkspaceContext
-from krelcode.agent.context.context_usage import build_context_usage_snapshot, estimate_tool_schema_tokens
-from krelcode.agent.prompt.fragments import GROUP_RUNTIME, PromptFragment, PromptFragmentRegistry, base_fragment, workspace_fragments
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.context import ContextSection, WorkspaceContext
+from krelcode.decision.agent.context.context_usage import build_context_usage_snapshot, estimate_tool_schema_tokens
+from krelcode.decision.agent.prompt.fragments import GROUP_RUNTIME, PromptFragment, PromptFragmentRegistry, base_fragment, workspace_fragments
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.tokens import estimate_history_tokens
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import EventBus, LLMStreamDelta, RunFinished
 from krelcode.core.context_events import ContextAssembled
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.context_ops import handle_context
-from krelcode.session.commands.types import CommandRequest
-from krelcode.session.recorder import SessionRecorder
-from krelcode.session.state import SessionEventReducer, SessionViewState
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.context_ops import handle_context
+from krelcode.state.session.commands.types import CommandRequest
+from krelcode.state.session.recorder import SessionRecorder
+from krelcode.state.session.state import SessionEventReducer, SessionViewState
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.render import StreamRenderer
-from krelcode.ui.tui.panels import build_panels
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.render import StreamRenderer
+from krelcode.interfaces.ui.tui.panels import build_panels
 
 
 class EchoTool:

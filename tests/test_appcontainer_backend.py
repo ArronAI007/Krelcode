@@ -13,16 +13,16 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.bootstrap.composition.security import build_execution_sandbox
+from krelcode.scheduling.bootstrap.composition.security import build_execution_sandbox
 from krelcode.doctor import STATUS_FAIL, check_sandbox
-from krelcode.safety.sandbox import SandboxError
-from krelcode.safety.sandbox_degradation import removed_backend_reason
+from krelcode.execution.safety.sandbox import SandboxError
+from krelcode.execution.safety.sandbox_degradation import removed_backend_reason
 
 
 @pytest.mark.parametrize("module", [
-    "krelcode.safety.appcontainer_win",
-    "krelcode.safety.appcontainer_launcher",
-    "krelcode.safety.appcontainer_sandbox",
+    "krelcode.execution.safety.appcontainer_win",
+    "krelcode.execution.safety.appcontainer_launcher",
+    "krelcode.execution.safety.appcontainer_sandbox",
 ])
 def test_appcontainer_modules_are_gone(module: str) -> None:
     with pytest.raises(ModuleNotFoundError):

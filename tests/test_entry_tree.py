@@ -5,14 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from krelcode.core.messages import Message
-from krelcode.session.entry_tree import (
-    build_entry_tree,
-    entry_history,
-    flatten_entry_tree,
-    load_entry_records,
-    render_entry_tree,
-)
-from krelcode.session.recorder import SessionRecorder
+from krelcode.state.session.entry_tree import build_entry_tree, entry_history, flatten_entry_tree, load_entry_records, render_entry_tree
+from krelcode.state.session.recorder import SessionRecorder
 
 
 def test_recorder_writes_parent_linked_entries(tmp_path: Path) -> None:

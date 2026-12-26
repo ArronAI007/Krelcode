@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from krelcode.agent.turn.assemble.capability_lock import build_task_capability_lock
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.decision.agent.turn.assemble.capability_lock import build_task_capability_lock
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.contracts.capability_lock import TaskCapabilityLock
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.contracts.tool import ToolResult
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class EchoTool:

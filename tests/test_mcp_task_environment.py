@@ -17,12 +17,12 @@ from krelcode.contracts.environment_models import (
     EnvironmentWorkspacePolicy,
 )
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.mcp.supervisor import MCPSupervisor, config_from_spec
-from krelcode.mcp.task_runtime import TaskMCPRuntime
-from krelcode.runtime.environment.resources import EnvironmentResourceRegistry
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.mcp.supervisor import MCPSupervisor, config_from_spec
+from krelcode.execution.mcp.task_runtime import TaskMCPRuntime
+from krelcode.scheduling.runtime.environment.resources import EnvironmentResourceRegistry
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
 

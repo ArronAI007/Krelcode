@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.safety.tool_context import ToolContext
-from krelcode.skills.action_tools import SkillTool
-from krelcode.subagent.action_tools import AgentReadTool
-from krelcode.tools.builtin.database_migration import MigrationOptions
-from krelcode.tools.builtin.migration_action import MigrationActionTool
-from krelcode.tools.builtin.job_tools import JobOutputTool
-from krelcode.tools.builtin.notebook import NotebookEditTool, NotebookOptions
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.skills.action_tools import SkillTool
+from krelcode.scheduling.subagent.action_tools import AgentReadTool
+from krelcode.execution.tools.builtin.database_migration import MigrationOptions
+from krelcode.execution.tools.builtin.migration_action import MigrationActionTool
+from krelcode.execution.tools.builtin.job_tools import JobOutputTool
+from krelcode.execution.tools.builtin.notebook import NotebookEditTool, NotebookOptions
 
 
 def run(coro):
@@ -73,10 +73,10 @@ def test_skill_action_list_dispatches(tmp_path):
 
 
 def test_default_tools_use_consolidated_feature_families(tmp_path):
-    from krelcode.bootstrap.composition.tools import default_tools
-    from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
-    from krelcode.tools.builtin.database_migration import MigrationOptions
-    from krelcode.tools.builtin.notebook import NotebookOptions
+    from krelcode.scheduling.bootstrap.composition.tools import default_tools
+    from krelcode.execution.browser.runtime import BrowserOptions, BrowserRuntime
+    from krelcode.execution.tools.builtin.database_migration import MigrationOptions
+    from krelcode.execution.tools.builtin.notebook import NotebookOptions
 
     browser = BrowserRuntime.from_options(BrowserOptions())
     names = {

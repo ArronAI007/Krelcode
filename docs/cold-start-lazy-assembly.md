@@ -1,12 +1,12 @@
 # 冷启动惰性装配设计（Cold-Start Lazy Assembly）
 
 本文是一份**设计文档**，目标是把 Krelcode 对话路径的冷启动成本（当前实测
-`import krelcode.bootstrap.main` ≈ 5–6s、拉起 **920** 个 `krelcode` 模块）降到可接受
+`import krelcode.scheduling.bootstrap.main` ≈ 5–6s、拉起 **920** 个 `krelcode` 模块）降到可接受
 范围，同时不破坏分层依赖、契约纯度、装配根唯一与兼容门面政策。
 
 ## 1. 目标与基线
 
-度量口径来自已提交的离线基准（`src/krelcode/benchmarks/interaction_latency.py`、
+度量口径来自已提交的离线基准（`src/krelcode/scheduling/benchmarks/interaction_latency.py`、
 基线 `benchmarks/baselines/interaction_latency.json`）：
 
 | 指标 | 本机实测 | 说明 |
@@ -30,11 +30,11 @@
 | 包 | self 时间 | 占比 |
 |---|---|---|
 | `krelcode.contracts` | **2.09s** | 44% |
-| `krelcode.agent` | 0.62s | 13% |
+| `krelcode.decision.agent` | 0.62s | 13% |
 | 标准库/第三方 | 0.38s | 8% |
 | `krelcode.core` | 0.31s | 7% |
-| `krelcode.session` | 0.27s | 6% |
-| `krelcode.bootstrap` | 0.10s | 2% |
+| `krelcode.state.session` | 0.27s | 6% |
+| `krelcode.scheduling.bootstrap` | 0.10s | 2% |
 | 其余（tools/knowledge/ui/subagent/runtime/llm…） | 每个 <0.1s | — |
 
 单模块 self 时间前列（示例）：
@@ -177,7 +177,7 @@
   `plugins` 约 60ms 级、`browser` 约 5–50ms 级，合计约 **120–200ms**
   （总启动 self ≈ 4.7s，仅 ~3–4%）；
 - 且它们**默认都启用**：`[browser].enabled` 默认 true、knowledge 无条件构造
-  （`src/krelcode/bootstrap/composition/runtime.py` 的 `LocalKnowledgeBase` +
+  （`src/krelcode/scheduling/bootstrap/composition/runtime.py` 的 `LocalKnowledgeBase` +
   `KnowledgeSearchTool`）、plugins 默认加载；没有"默认关闭可直接跳过"的整块子系统；
 - 真正的大头是核心层本身：`contracts` 2.09s（44%）、`agent` 0.62s（13%）、
   `core` 0.31s、`session` 0.27s，合计约 70%，且被 `AgentLoop` / 最终上下文装配

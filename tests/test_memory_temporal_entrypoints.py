@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.tool import ToolContext
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_tool import MemorySearchTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_tool import MemorySearchTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _controller(tmp_path: Path) -> SessionController:

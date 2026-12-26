@@ -5,56 +5,33 @@ from __future__ import annotations
 import asyncio
 import json
 
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
-from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.prompts import PROMPT_BASE_SECTIONS
-from krelcode.agent.prompt.tool_playbooks import DEFAULT_TOOL_PLAYBOOK_CATALOG
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
-from krelcode.bootstrap.composition import default_tools
-from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
-from krelcode.browser.tools import (
-    BrowserClickTool,
-    BrowserCloseTool,
-    BrowserFillTool,
-    BrowserOpenTool,
-    BrowserScreenshotTool,
-    BrowserSnapshotTool,
-)
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_source import ContextRequest
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
+from krelcode.decision.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.decision.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.decision.agent.prompts import PROMPT_BASE_SECTIONS
+from krelcode.decision.agent.prompt.tool_playbooks import DEFAULT_TOOL_PLAYBOOK_CATALOG
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.scheduling.bootstrap.composition import default_tools
+from krelcode.execution.browser.runtime import BrowserOptions, BrowserRuntime
+from krelcode.execution.browser.tools import BrowserClickTool, BrowserCloseTool, BrowserFillTool, BrowserOpenTool, BrowserScreenshotTool, BrowserSnapshotTool
 from krelcode.core.messages import Message
-from krelcode.lsp.tools import build_lsp_tools
-from krelcode.skills.tools import (
-    ListSkillResourcesTool,
-    ListSkillsTool,
-    LoadSkillTool,
-    ReadSkillResourceTool,
-    RunSkillScriptTool,
-)
-from krelcode.subagent.tools import build_subagent_tools
-from krelcode.tools.extension.ask_user import AskUserTool
-from krelcode.tools.builtin.database_migration import (
-    MigrationCreateTool,
-    MigrationInspectTool,
-    MigrationOptions,
-    MigrationValidateTool,
-)
-from krelcode.tools.builtin.edit_file import EditFileTool
-from krelcode.session.memory_tool import MemorySearchTool
-from krelcode.tools.builtin.notebook import (
-    NotebookCreateTool,
-    NotebookEditTool,
-    NotebookInspectTool,
-    NotebookOptions,
-)
-from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.run_command import RunCommandTool
+from krelcode.execution.lsp.tools import build_lsp_tools
+from krelcode.execution.skills.tools import ListSkillResourcesTool, ListSkillsTool, LoadSkillTool, ReadSkillResourceTool, RunSkillScriptTool
+from krelcode.scheduling.subagent.tools import build_subagent_tools
+from krelcode.execution.tools.extension.ask_user import AskUserTool
+from krelcode.execution.tools.builtin.database_migration import MigrationCreateTool, MigrationInspectTool, MigrationOptions, MigrationValidateTool
+from krelcode.execution.tools.builtin.edit_file import EditFileTool
+from krelcode.state.session.memory_tool import MemorySearchTool
+from krelcode.execution.tools.builtin.notebook import NotebookCreateTool, NotebookEditTool, NotebookInspectTool, NotebookOptions
+from krelcode.decision.agent.prompt.prompt_lab_tool import PromptLabTool
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
 from krelcode.contracts.tool import ToolResult
 from krelcode.core.tool_prompt import ToolPromptSpec
-from krelcode.tools.registry import ToolRegistry
-from krelcode.web.tools import WebFetchTool, WebSearchTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.web.tools import WebFetchTool, WebSearchTool
 
 
 def _normalized(value: str) -> str:

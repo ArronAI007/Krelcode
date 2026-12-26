@@ -8,32 +8,22 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.context.context_source import (
-    ContextRequest,
-    KnowledgeContextSource,
-)
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.context.context_source import ContextRequest, KnowledgeContextSource
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.core.messages import Message
-from krelcode.knowledge import LocalKnowledgeBase
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_candidate_coordinator import AutoMemoryCoordinator
-from krelcode.session.memory_candidate_models import (
-    AutoMemoryMode,
-    MemoryCandidateStatus,
-)
-from krelcode.session.memory_candidate_queue import MemoryCandidateQueue
-from krelcode.session.memory_models import (
-    MemoryClass,
-    MemoryReviewState,
-    MemoryScope,
-)
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.state.knowledge import LocalKnowledgeBase
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_candidate_coordinator import AutoMemoryCoordinator
+from krelcode.state.session.memory_candidate_models import AutoMemoryMode, MemoryCandidateStatus
+from krelcode.state.session.memory_candidate_queue import MemoryCandidateQueue
+from krelcode.state.session.memory_models import MemoryClass, MemoryReviewState, MemoryScope
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _coordinator(tmp_path: Path) -> tuple[AutoMemoryCoordinator, MemoryStore]:

@@ -25,8 +25,8 @@ from krelcode.contracts.tool import (
     ToolSource,
 )
 from krelcode.core.messages import ToolCall
-from krelcode.safety.policy import SandboxPolicy
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.policy import SandboxPolicy
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 class DeclaredNetworkTool:
@@ -127,7 +127,7 @@ def test_review_run_mode_denies_declared_network_tool(tmp_path):
 
 def test_tool_pool_uses_the_descriptor_flag():
     """工具池与策略层读同一字段：不会出现"界面已隐藏、策略仍放行"。"""
-    from krelcode.agent.turn.tool.tool_pool import TurnToolPool
+    from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
 
     runtime = RuntimeSnapshot(permission_mode=PermissionMode.READ_ONLY)
     network = TurnToolPool._runtime_exclusion(

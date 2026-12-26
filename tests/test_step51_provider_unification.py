@@ -10,22 +10,20 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.usage import UsageTracker
-from krelcode.bootstrap.composition import build_model_switcher, build_parser
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.usage import UsageTracker
+from krelcode.scheduling.bootstrap.composition import build_model_switcher, build_parser
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.providers.openai import OpenAIProvider
-from krelcode.llm.registry import (
-    PROVIDERS, ProviderSettings, create_provider, list_providers,
-)
-from krelcode.llm.retry import RetryingProvider
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.openai import OpenAIProvider
+from krelcode.decision.llm.registry import PROVIDERS, ProviderSettings, create_provider, list_providers
+from krelcode.decision.llm.retry import RetryingProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 CTX = ToolContext(workspace_root=Path("."))
 

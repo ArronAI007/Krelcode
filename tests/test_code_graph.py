@@ -11,17 +11,10 @@ from krelcode.contracts.json import JsonObject
 from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType
 from krelcode.contracts.state_semantics import ProjectSemanticRelation
 from krelcode.contracts.tool import ToolContext
-from krelcode.tools.code_graph import (
-    CodeGraphIndex,
-    impacted_entities,
-)
-from krelcode.tools.code_impact_tool import CodeImpactTool
-from krelcode.tools.code_graph_policy import (
-    CodeGraphPathRule,
-    CodeGraphVisibilityPolicy,
-    filter_code_graph,
-)
-from krelcode.tools.ontology_schema import OntologySchemaError
+from krelcode.execution.tools.code_graph import CodeGraphIndex, impacted_entities
+from krelcode.execution.tools.code_impact_tool import CodeImpactTool
+from krelcode.execution.tools.code_graph_policy import CodeGraphPathRule, CodeGraphVisibilityPolicy, filter_code_graph
+from krelcode.execution.tools.ontology_schema import OntologySchemaError
 
 
 def _write_fixture(root: Path) -> None:

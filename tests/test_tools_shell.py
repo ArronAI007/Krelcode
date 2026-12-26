@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.glob import GlobTool
-from krelcode.tools.builtin.grep import GrepTool
-from krelcode.tools.builtin.run_command import RunCommandTool, scrub_environment
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.grep import GrepTool
+from krelcode.execution.tools.builtin.run_command import RunCommandTool, scrub_environment
 from krelcode.core.fsutils import truncate_middle
 
 
@@ -302,7 +302,7 @@ def test_run_command_strips_sensitive_env(ws, monkeypatch):
 
 
 def test_bounded_text_keeps_head_and_tail_with_real_marker():
-    from krelcode.tools.builtin.run_command import MAX_OUTPUT_CHARS, _bounded_text
+    from krelcode.execution.tools.builtin.run_command import MAX_OUTPUT_CHARS, _bounded_text
 
     head = "a" * MAX_OUTPUT_CHARS
     tail = "z" * MAX_OUTPUT_CHARS
@@ -316,7 +316,7 @@ def test_bounded_text_keeps_head_and_tail_with_real_marker():
 
 
 def test_tool_output_path_sanitizes_provider_call_id():
-    from krelcode.agent.turn.tool.tool_support import _safe_call_id
+    from krelcode.decision.agent.turn.tool.tool_support import _safe_call_id
 
     escaped = _safe_call_id("../../escape", 1)
     assert "/" not in escaped and escaped.endswith("escape")
@@ -326,8 +326,8 @@ def test_tool_output_path_sanitizes_provider_call_id():
 
 def test_scan_tools_check_abort_before_work(tmp_path):
     from krelcode.contracts.tool import TurnAbortSignal
-    from krelcode.tools.builtin.find_refs import FindRefsTool
-    from krelcode.tools.builtin.glob import GlobTool
+    from krelcode.execution.tools.builtin.find_refs import FindRefsTool
+    from krelcode.execution.tools.builtin.glob import GlobTool
 
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     ctx = ToolContext(

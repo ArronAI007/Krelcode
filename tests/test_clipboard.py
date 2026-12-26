@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from krelcode.ui import clipboard
+from krelcode.interfaces.ui import clipboard
 
 
 def test_linux_wayland_clipboard_png_is_detected(monkeypatch):

@@ -11,34 +11,30 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
-from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_plan import PromptFragmentSnapshot, PromptMemoryHitSnapshot, PromptPlanSnapshot
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.context.context_cache_ledger import ContextCacheLedger
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot, history_digest
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_plan import PromptFragmentSnapshot, PromptMemoryHitSnapshot, PromptPlanSnapshot
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import ContextAssembled
 from krelcode.core.messages import Message
-from krelcode.llm.base import (
-    PreparedLLMRequest,
-    ProviderCapabilities,
-    StreamFinished,
-)
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.context_ops import handle_context
-from krelcode.session.commands.types import CommandRequest
-from krelcode.agent.context.context_checkpoint import ContextCheckpointStore, hash_tracked_files, restore_context_checkpoint
-from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
-from krelcode.session.state import SessionViewState
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.sidechain import read_sidechain
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.tui.panels import build_panels
+from krelcode.decision.llm.base import PreparedLLMRequest, ProviderCapabilities, StreamFinished
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.context_ops import handle_context
+from krelcode.state.session.commands.types import CommandRequest
+from krelcode.decision.agent.context.context_checkpoint import ContextCheckpointStore, hash_tracked_files, restore_context_checkpoint
+from krelcode.state.session.memory import MemoryKind, MemoryScope, MemoryStore
+from krelcode.state.session.state import SessionViewState
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.sidechain import read_sidechain
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.tui.panels import build_panels
 
 
 def _prompt_plan(**changes) -> PromptPlanSnapshot:

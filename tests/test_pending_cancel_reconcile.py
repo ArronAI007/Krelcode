@@ -14,8 +14,8 @@ from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_cancel_budget import mark_pending_cancel
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_cancel_budget import mark_pending_cancel
 
 
 class _IdleExecutor(RuntimeTaskExecutorPort):

@@ -80,7 +80,7 @@ enabled = true
 ## 4. Skills（文件系统型 Agent Skills）
 
 - 发现位置：项目 `.agents/skills/`、`.krelcode/skills/`；全局 `~/.agents/skills/`、
-  `~/.krelcode/skills/`；以及内置 `src/krelcode/builtin_skills/`。
+  `~/.krelcode/skills/`；以及内置 `src/krelcode/execution/builtin_skills/`。
 - 形态：`<name>/SKILL.md`，以 YAML frontmatter 开头，正文**按需加载**（渐进披露：
   先注入名称/描述，模型需要时再读正文），避免把整份 skill 内容提前塞进上下文。
 - 管理入口：`/skills`（列表/重载）、`/skill`（查看与调用）；配置扩展路径见 `CONFIG.md`。
@@ -113,7 +113,7 @@ enabled = true
 
 - `/agents list` 首行显示编排占用（活动/上限、任务数、子代理数、等待数，以及上限来源）；观测失败会输出告警行而不是静默按 0。
 - 子代理最多**一层**：定义里声明 `spawn_agent` 会被装配期校验拒绝（`assert_no_nesting`）。
-- 多个子代理并行写文件时传 `isolated=true`，各自在独立 git worktree 分支（`krelcode/agent-<id>`）工作。
+- 多个子代理并行写文件时传 `isolated=true`，各自在独立 git worktree 分支（`krelcode/decision/agent-<id>`）工作。
 - 并发上限：`runtime.max_concurrency`（默认 2）、`max_subagents`（默认 8）、
   可选总量天花板 `runtime.max_orchestration_concurrency`（默认 0 不限，子代理让路给任务）。
 

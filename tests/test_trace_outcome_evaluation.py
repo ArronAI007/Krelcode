@@ -7,10 +7,7 @@ import json
 import stat
 from pathlib import Path
 
-from krelcode.benchmarks.trace_replay import (
-    ProductionTraceReplayAdapter,
-    ReplayTrace,
-)
+from krelcode.scheduling.benchmarks.trace_replay import ProductionTraceReplayAdapter, ReplayTrace
 from krelcode.contracts.application import RiskLevel
 from krelcode.contracts.change_admission import (
     ChangeCandidate,
@@ -39,7 +36,7 @@ from krelcode.observability.models import EventEnvelope, RunManifest
 from krelcode.observability.outcomes import OutcomeEvaluator, OutcomeStore
 from krelcode.observability.projection import EventProjector
 from krelcode.observability.retention import TraceRetentionPolicy
-from krelcode.webui.store import DashboardStore
+from krelcode.interfaces.webui.store import DashboardStore
 
 
 def envelope(

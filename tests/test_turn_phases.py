@@ -27,7 +27,7 @@ import tomllib
 from collections import Counter
 
 PROJECT_ROOT = pathlib.Path(__file__).parent.parent
-TURN_DIR = PROJECT_ROOT / "src" / "krelcode" / "agent" / "turn"
+TURN_DIR = PROJECT_ROOT / "src" / "krelcode" / "decision" / "agent" / "turn"
 MANIFEST = PROJECT_ROOT / "architecture" / "turn_phases.toml"
 
 

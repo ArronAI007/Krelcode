@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.model.routing import HarnessRoutingTracker
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.model.routing import HarnessRoutingTracker
 from krelcode.contracts.gateway_routing_policy import (
     ModelRouteTier,
     ModelRoutingAutonomyPolicy,
@@ -23,19 +23,12 @@ from krelcode.core.events import AcceptanceEvaluated, ModelRouteSelected, RunSta
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import ToolCall
 from krelcode.core.events import EventBus
-from krelcode.gateway.model_routing import (
-    assess_route_switch_cost,
-    evaluate_route_autonomy,
-    evaluate_route_autonomy_by_family,
-)
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution.task_state_store import (
-    state_from_mapping,
-    state_to_mapping,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.scheduling.gateway.model_routing import assess_route_switch_cost, evaluate_route_autonomy, evaluate_route_autonomy_by_family
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution.task_state_store import state_from_mapping, state_to_mapping
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_harness_tracker_emits_explicit_step_evidence() -> None:

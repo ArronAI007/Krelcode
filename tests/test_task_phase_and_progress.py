@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
@@ -17,13 +17,13 @@ from krelcode.contracts.task_phase import (
     TaskPhaseDescriptor,
     TaskPhaseStatus,
 )
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_phase import TaskPhaseHandlerRegistry
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_phase import TaskPhaseHandlerRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class ImmediateExecutor(RuntimeTaskExecutorPort):

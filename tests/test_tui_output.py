@@ -14,8 +14,8 @@ from unittest import mock
 
 import pytest
 
-from krelcode.ui import repl_surface
-from krelcode.ui.repl_surface import print_banner
+from krelcode.interfaces.ui import repl_surface
+from krelcode.interfaces.ui.repl_surface import print_banner
 
 
 def _loop(workspace: Path) -> SimpleNamespace:
@@ -72,7 +72,7 @@ def test_banner_stays_compact_on_short_terminals(tmp_path: Path) -> None:
 
 def test_presenter_routes_banner_into_the_viewport(monkeypatch) -> None:
     """全屏模式：横幅必须进 transcript，不能写 stdout。"""
-    from krelcode.ui import terminal_presenter
+    from krelcode.interfaces.ui import terminal_presenter
 
     written: list[str] = []
     monkeypatch.setattr(
@@ -88,7 +88,7 @@ def test_presenter_routes_banner_into_the_viewport(monkeypatch) -> None:
 
 
 def test_presenter_routes_notice_into_the_viewport(monkeypatch) -> None:
-    from krelcode.ui import terminal_presenter
+    from krelcode.interfaces.ui import terminal_presenter
 
     written: list[str] = []
     monkeypatch.setattr(
@@ -134,7 +134,7 @@ def _fake_presenter(module):
 # 只有固定 dock（输入行/状态行）可以裁剪。
 
 def test_wrap_line_is_cjk_aware() -> None:
-    from krelcode.ui.alt_screen import wrap_line
+    from krelcode.interfaces.ui.alt_screen import wrap_line
 
     rows = wrap_line("中文中文中文中文中文", 10)
     assert rows == ["中文中文中", "文中文中文"]
@@ -142,14 +142,14 @@ def test_wrap_line_is_cjk_aware() -> None:
 
 
 def test_wrap_line_keeps_short_lines_untouched() -> None:
-    from krelcode.ui.alt_screen import wrap_line
+    from krelcode.interfaces.ui.alt_screen import wrap_line
 
     assert wrap_line("short", 40) == ["short"]
     assert wrap_line("", 40) == [""]
 
 
 def test_viewport_wraps_instead_of_truncating(monkeypatch) -> None:
-    from krelcode.ui import alt_screen as module
+    from krelcode.interfaces.ui import alt_screen as module
 
     monkeypatch.setattr(
         module.shutil, "get_terminal_size",
@@ -167,7 +167,7 @@ def test_viewport_wraps_instead_of_truncating(monkeypatch) -> None:
 
 
 def test_clickable_anchor_follows_wrapped_rows(monkeypatch) -> None:
-    from krelcode.ui import alt_screen as module
+    from krelcode.interfaces.ui import alt_screen as module
 
     surface = module.AltScreenSurface(color=False)
     surface.start()
@@ -183,13 +183,13 @@ def test_clickable_anchor_follows_wrapped_rows(monkeypatch) -> None:
 
 def test_wrapped_continuation_aligns_under_the_marker() -> None:
     """带标记（⏺ / ❯）的行折行后，续行要与正文列对齐，而不是顶格。"""
-    from krelcode.ui.alt_screen import wrap_line
+    from krelcode.interfaces.ui.alt_screen import wrap_line
 
     rows = wrap_line("\x1b[36m⏺\x1b[0m " + "中文" * 18, 40)
 
     assert len(rows) == 2
     # 首行正文从第 2 列开始，续行也对齐到第 2 列
-    from krelcode.ui.tui.text import strip_ansi
+    from krelcode.interfaces.ui.tui.text import strip_ansi
 
     assert strip_ansi(rows[0])[:2] == "⏺ "
     assert strip_ansi(rows[1]).startswith("  文")
@@ -197,7 +197,7 @@ def test_wrapped_continuation_aligns_under_the_marker() -> None:
 
 
 def test_plain_paragraph_wraps_without_fake_indent() -> None:
-    from krelcode.ui.alt_screen import wrap_line
+    from krelcode.interfaces.ui.alt_screen import wrap_line
 
     rows = wrap_line("x" * 60, 30)
 
@@ -211,8 +211,8 @@ def test_plain_paragraph_wraps_without_fake_indent() -> None:
 # 下一次输入里插入空行，看起来像"回车按了两次"。
 
 def _editor():
-    from krelcode.ui.prompt_writer import PromptWriter
-    from krelcode.ui.repl_primitives import TerminalLineEditor
+    from krelcode.interfaces.ui.prompt_writer import PromptWriter
+    from krelcode.interfaces.ui.repl_primitives import TerminalLineEditor
 
     return TerminalLineEditor(PromptWriter(enabled=False), lambda _text: [])
 
@@ -301,7 +301,7 @@ def test_file_lock_default_timeout_is_load_tolerant(tmp_path) -> None:
 # 否则长会话会把 shell 刷满。
 
 def test_exit_dump_skips_the_banner(monkeypatch) -> None:
-    from krelcode.ui import alt_screen as module
+    from krelcode.interfaces.ui import alt_screen as module
 
     written: list[str] = []
     surface = module.AltScreenSurface(color=False, write=written.append)
@@ -319,7 +319,7 @@ def test_exit_dump_skips_the_banner(monkeypatch) -> None:
 
 
 def test_exit_dump_keeps_print_final_false_silent(monkeypatch) -> None:
-    from krelcode.ui import alt_screen as module
+    from krelcode.interfaces.ui import alt_screen as module
 
     written: list[str] = []
     surface = module.AltScreenSurface(color=False, write=written.append)
@@ -333,7 +333,7 @@ def test_exit_dump_keeps_print_final_false_silent(monkeypatch) -> None:
 
 
 def test_exit_dump_is_capped_keeping_head_and_tail(monkeypatch) -> None:
-    from krelcode.ui import alt_screen as module
+    from krelcode.interfaces.ui import alt_screen as module
 
     monkeypatch.setattr(module.AltScreenSurface, "FINAL_DUMP_MAX_LINES", 8)
     written: list[str] = []
@@ -352,7 +352,7 @@ def test_exit_dump_is_capped_keeping_head_and_tail(monkeypatch) -> None:
 
 
 def test_presenter_banner_is_marked_as_header(monkeypatch) -> None:
-    from krelcode.ui import terminal_presenter
+    from krelcode.interfaces.ui import terminal_presenter
 
     presenter = _fake_presenter(terminal_presenter)
     presenter.show_banner()
@@ -372,8 +372,8 @@ def test_banner_shows_full_webui_url_without_ellipsis(tmp_path: Path) -> None:
 
 
 def test_exit_dump_keeps_thinking_content_without_click_prompt(monkeypatch) -> None:
-    from krelcode.ui import alt_screen as module
-    from krelcode.ui.role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
+    from krelcode.interfaces.ui import alt_screen as module
+    from krelcode.interfaces.ui.role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
 
     written: list[str] = []
     surface = module.AltScreenSurface(color=True, write=written.append)

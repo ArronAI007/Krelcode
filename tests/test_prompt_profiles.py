@@ -7,25 +7,19 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.agent.prompt.fragments import LAYER_L1_BASE_AGENT, STABILITY_STATIC, TRUST_MANAGED, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, base_fragments, replace_base_fragments
-from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompts import (
-    DEFAULT_PROMPT_PROFILE,
-    PROMPT_BASE_SECTIONS,
-    ModelPromptProfile,
-    build_system_prompt,
-    resolve_prompt_profile,
-)
-from krelcode.agent.usage import UsageTracker
-from krelcode.bootstrap.composition import build_loop, build_model_switcher, build_parser
+from krelcode.decision.agent.prompt.fragments import LAYER_L1_BASE_AGENT, STABILITY_STATIC, TRUST_MANAGED, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, base_fragments, replace_base_fragments
+from krelcode.decision.agent.context.context_inspection import ContextInspectionService
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompts import DEFAULT_PROMPT_PROFILE, PROMPT_BASE_SECTIONS, ModelPromptProfile, build_system_prompt, resolve_prompt_profile
+from krelcode.decision.agent.usage import UsageTracker
+from krelcode.scheduling.bootstrap.composition import build_loop, build_model_switcher, build_parser
 from krelcode.core.errors import ConfigError
 from krelcode.core.events import EventBus
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_default_and_model_profiles_resolve_deterministically():
@@ -60,7 +54,7 @@ def test_explicit_profile_overrides_auto_and_unknown_profile_fails():
 
 
 def test_longest_model_pattern_wins(monkeypatch):
-    import krelcode.agent.prompts as prompts
+    import krelcode.decision.agent.prompts as prompts
 
     short = replace(
         DEFAULT_PROMPT_PROFILE,
@@ -146,7 +140,7 @@ def test_replace_base_fragments_is_atomic_and_removes_old_profile(tmp_path):
 
 
 def base_fragment_for_retained_source(_tmp_path):
-    from krelcode.agent.prompt.fragments import PromptFragment
+    from krelcode.decision.agent.prompt.fragments import PromptFragment
 
     return PromptFragment(
         id="project:retained",

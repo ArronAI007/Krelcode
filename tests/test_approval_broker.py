@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from krelcode.core.messages import ToolCall
-from krelcode.safety.policy import SandboxPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.ui.approval import ALWAYS, NO, YES, ApprovalBroker
+from krelcode.execution.safety.policy import SandboxPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.interfaces.ui.approval import ALWAYS, NO, YES, ApprovalBroker
 
 
 def test_broker_hands_request_to_repl_and_resolves_answer():

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from krelcode.ui.tui.dock import BottomDock, InputDock, PanelDock, Status
-from krelcode.ui.tui.overlay import OverlayStack, TextOverlay
+from krelcode.interfaces.ui.tui.dock import BottomDock, InputDock, PanelDock, Status
+from krelcode.interfaces.ui.tui.overlay import OverlayStack, TextOverlay
 
 
 def test_overlay_stack_routes_top_and_closes() -> None:

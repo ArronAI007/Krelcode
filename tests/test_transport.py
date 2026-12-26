@@ -6,7 +6,7 @@ import pytest
 
 from fakes import FakeResponse, sse
 from krelcode.core.errors import LLMError
-from krelcode.llm.transport import aiter_lines, aread, parse_json_event, sse_data_events
+from krelcode.decision.llm.transport import aiter_lines, aread, parse_json_event, sse_data_events
 
 
 def collect_sse(body: bytes):

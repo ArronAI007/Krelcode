@@ -7,21 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.messages import ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import SandboxPolicy
-from krelcode.safety.rules import (
-    AllowRules,
-    RuleDecision,
-    workspace_relative_path,
-)
-from krelcode.safety.runtime import RuntimePermissionManager
-from krelcode.session.controller import SessionController
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import SandboxPolicy
+from krelcode.execution.safety.rules import AllowRules, RuleDecision, workspace_relative_path
+from krelcode.execution.safety.runtime import RuntimePermissionManager
+from krelcode.state.session.controller import SessionController
 from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot, ToolDescriptor
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import ReplControl, TerminalLineEditor
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import ReplControl, TerminalLineEditor
 
 
 def run(coro):
@@ -269,7 +265,7 @@ def test_permission_command_persists_workspace_rule(tmp_path):
 
 
 def test_quick_permission_cycle_reaches_plan_mode(tmp_path, capsys):
-    from krelcode.ui.repl import run_repl
+    from krelcode.interfaces.ui.repl import run_repl
 
     loop = AgentLoop(
         llm=MockProvider(fallback="ok"),

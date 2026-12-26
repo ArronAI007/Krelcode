@@ -5,22 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.errors import LLMError
 from krelcode.core.events import EventBus, ToolCallCompleted
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import (
-    FINISH_STOP,
-    FINISH_TOOLS,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolCallReady,
-)
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.base import FINISH_STOP, FINISH_TOOLS, ProviderCapabilities, StreamFinished, TextDelta, ToolCallReady
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 CTX = ToolContext(workspace_root=Path("."), sandbox_enabled=False)

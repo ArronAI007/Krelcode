@@ -36,7 +36,7 @@ class _Controller:
 
 
 def _runner(leftovers: List[Any], inbox: InputInbox) -> Any:
-    from krelcode.session.repl_session import ReplSessionRunner
+    from krelcode.state.session.repl_session import ReplSessionRunner
 
     runner = object.__new__(ReplSessionRunner)
     runner.controller = _Controller(leftovers, inbox)
@@ -114,7 +114,7 @@ def test_return_failure_is_visible() -> None:
 
 
 def test_should_auto_send_only_after_completed() -> None:
-    from krelcode.session.repl_session import should_auto_send_queued
+    from krelcode.state.session.repl_session import should_auto_send_queued
 
     assert should_auto_send_queued(completed=True, has_queue=True) is True
     assert should_auto_send_queued(completed=True, has_queue=False) is False

@@ -16,9 +16,9 @@ from krelcode.contracts.task_observability import (
     TaskCostEntry,
     TaskRuntimeObservation,
 )
-from krelcode.gateway.runtime_metrics import build_task_runtime_metrics
-from krelcode.gateway.task_cost import build_task_cost_report
-from krelcode.gateway.agent import AgentGateway
+from krelcode.scheduling.gateway.runtime_metrics import build_task_runtime_metrics
+from krelcode.scheduling.gateway.task_cost import build_task_cost_report
+from krelcode.scheduling.gateway.agent import AgentGateway
 
 
 def _correlation(task_id: str) -> GatewayCorrelation:

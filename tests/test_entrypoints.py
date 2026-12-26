@@ -30,9 +30,9 @@ def _run_python(source: str, *, cwd: Path, extra_env=None):
 def test_version_fast_path_does_not_load_full_cli():
     result = _run_python(
         "import sys\n"
-        "from krelcode.entrypoints.cli import main\n"
+        "from krelcode.scheduling.entrypoints.cli import main\n"
         "assert main(['--version']) == 0\n"
-        "assert 'krelcode.entrypoints.main' not in sys.modules\n"
+        "assert 'krelcode.scheduling.entrypoints.main' not in sys.modules\n"
         "assert 'krelcode.app' not in sys.modules\n"
         "assert 'krelcode.config' not in sys.modules\n",
         cwd=ROOT,
@@ -44,7 +44,7 @@ def test_version_fast_path_does_not_load_full_cli():
 def test_version_ignores_broken_project_config(tmp_path):
     (tmp_path / "krelcode.toml").write_text("this is not = toml [", encoding="utf-8")
     result = _run_python(
-        "from krelcode.entrypoints.cli import main\n"
+        "from krelcode.scheduling.entrypoints.cli import main\n"
         "raise SystemExit(main(['--version']))\n",
         cwd=tmp_path,
     )
@@ -70,10 +70,10 @@ def test_python_dash_m_uses_light_entrypoint():
 
 
 def test_version_token_used_as_option_value_stays_on_full_cli(monkeypatch):
-    from krelcode.entrypoints import cli
+    from krelcode.scheduling.entrypoints import cli
 
     received = []
-    fake_main = types.ModuleType("krelcode.entrypoints.main")
+    fake_main = types.ModuleType("krelcode.scheduling.entrypoints.main")
 
     def main(argv):
         received.append(argv)
@@ -87,10 +87,10 @@ def test_version_token_used_as_option_value_stays_on_full_cli(monkeypatch):
 
 
 def test_non_fast_path_forwards_original_argv(monkeypatch):
-    from krelcode.entrypoints import cli
+    from krelcode.scheduling.entrypoints import cli
 
     received = []
-    fake_main = types.ModuleType("krelcode.entrypoints.main")
+    fake_main = types.ModuleType("krelcode.scheduling.entrypoints.main")
 
     def main(argv):
         received.append(argv)
@@ -99,7 +99,7 @@ def test_non_fast_path_forwards_original_argv(monkeypatch):
     fake_main.main = main
     monkeypatch.setattr(
         cli, "import_module",
-        lambda name: fake_main if name == "krelcode.entrypoints.main" else None,
+        lambda name: fake_main if name == "krelcode.scheduling.entrypoints.main" else None,
     )
 
     argv = ["doctor", "--workspace", "repo with spaces", "--config", "x.toml"]
@@ -110,7 +110,7 @@ def test_non_fast_path_forwards_original_argv(monkeypatch):
 def test_doctor_route_does_not_load_agent_composition_root(tmp_path):
     result = _run_python(
         "import sys\n"
-        "from krelcode.entrypoints.main import main\n"
+        "from krelcode.scheduling.entrypoints.main import main\n"
         "main(['doctor', '--workspace', '.'])\n"
         "assert 'krelcode.app' not in sys.modules\n",
         cwd=tmp_path,
@@ -121,7 +121,7 @@ def test_doctor_route_does_not_load_agent_composition_root(tmp_path):
 
 def test_full_cli_loads_agent_composition_root_lazily(monkeypatch, tmp_path):
     import krelcode.app as app
-    from krelcode.entrypoints import main as full_cli
+    from krelcode.scheduling.entrypoints import main as full_cli
 
     seen = []
 
@@ -137,13 +137,13 @@ def test_full_cli_loads_agent_composition_root_lazily(monkeypatch, tmp_path):
 def test_full_help_does_not_require_config_or_agent_root(tmp_path):
     result = _run_python(
         "import sys\n"
-        "from krelcode.entrypoints.main import main\n"
+        "from krelcode.scheduling.entrypoints.main import main\n"
         "try:\n"
         "    main(['--help'])\n"
         "except SystemExit as exc:\n"
         "    assert exc.code == 0\n"
         "assert 'krelcode.app' not in sys.modules\n"
-        "assert 'krelcode.agent' not in sys.modules\n",
+        "assert 'krelcode.decision.agent' not in sys.modules\n",
         cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr
@@ -154,9 +154,9 @@ def test_full_help_does_not_require_config_or_agent_root(tmp_path):
 def test_composition_package_import_is_lazy():
     result = _run_python(
         "import sys\n"
-        "import krelcode.bootstrap.composition as composition\n"
-        "assert 'krelcode.bootstrap.composition.daemon' not in sys.modules\n"
-        "assert 'krelcode.bootstrap.composition.runtime' not in sys.modules\n"
+        "import krelcode.scheduling.bootstrap.composition as composition\n"
+        "assert 'krelcode.scheduling.bootstrap.composition.daemon' not in sys.modules\n"
+        "assert 'krelcode.scheduling.bootstrap.composition.runtime' not in sys.modules\n"
         "assert 'RuntimeGraph' in dir(composition)\n",
         cwd=ROOT,
     )
@@ -166,9 +166,9 @@ def test_composition_package_import_is_lazy():
 def test_entrypoint_module_is_importable_without_agent_dependencies():
     result = _run_python(
         "import sys\n"
-        "import krelcode.entrypoints.cli\n"
+        "import krelcode.scheduling.entrypoints.cli\n"
         "assert 'krelcode.app' not in sys.modules\n"
-        "assert 'krelcode.agent' not in sys.modules\n",
+        "assert 'krelcode.decision.agent' not in sys.modules\n",
         cwd=ROOT,
     )
     assert result.returncode == 0, result.stderr

@@ -5,32 +5,15 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.benchmarks.evaluation_layers import LayeredEvaluationAggregator
-from krelcode.benchmarks.evaluation_manifest import (
-    build_evaluation_manifest,
-    manifest_compatibility_errors,
-    manifest_diff,
-)
-from krelcode.benchmarks.failure_clusters import (
-    FailureClusterer,
-    FailureSample,
-    HarnessPatchPlanner,
-    StaleHarnessRuleDetector,
-)
-from krelcode.benchmarks.improvement_loop import EvaluationImprovementLoop
-from krelcode.benchmarks.regression_corpus import (
-    RegressionCorpusBuilder,
-    RegressionCorpusStore,
-)
-from krelcode.benchmarks.release_policy import CanaryEvaluator, ReleasePolicy
-from krelcode.benchmarks.scorers import ScorerRegistry, ScorerSample
-from krelcode.benchmarks.truth import TruthReconciler
-from krelcode.benchmarks.tuning import (
-    PROMPT_TUNING_SCHEMA_VERSION,
-    FailureAttribution,
-    FailureCause,
-    PromptTuningReport,
-)
+from krelcode.scheduling.benchmarks.evaluation_layers import LayeredEvaluationAggregator
+from krelcode.scheduling.benchmarks.evaluation_manifest import build_evaluation_manifest, manifest_compatibility_errors, manifest_diff
+from krelcode.scheduling.benchmarks.failure_clusters import FailureClusterer, FailureSample, HarnessPatchPlanner, StaleHarnessRuleDetector
+from krelcode.scheduling.benchmarks.improvement_loop import EvaluationImprovementLoop
+from krelcode.scheduling.benchmarks.regression_corpus import RegressionCorpusBuilder, RegressionCorpusStore
+from krelcode.scheduling.benchmarks.release_policy import CanaryEvaluator, ReleasePolicy
+from krelcode.scheduling.benchmarks.scorers import ScorerRegistry, ScorerSample
+from krelcode.scheduling.benchmarks.truth import TruthReconciler
+from krelcode.scheduling.benchmarks.tuning import PROMPT_TUNING_SCHEMA_VERSION, FailureAttribution, FailureCause, PromptTuningReport
 from krelcode.contracts.application import RiskLevel
 from krelcode.contracts.change_admission import (
     AdmissionDecision,

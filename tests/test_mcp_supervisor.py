@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.mcp.supervisor import MCPSupervisor, config_from_spec
-from krelcode.mcp.tools import server_prefix
+from krelcode.execution.mcp.supervisor import MCPSupervisor, config_from_spec
+from krelcode.execution.mcp.tools import server_prefix
 from krelcode.contracts.mcp_context import (
     MCPHealthLayerKind,
     MCPHealthStatus,
 )
 from krelcode.contracts.tool import ToolSource
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.tools.registry import ToolRegistry
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
 STUB_SPEC = {"command": sys.executable, "args": [str(STUB)], "timeout": 15.0}
@@ -275,7 +275,7 @@ def test_check_and_restart_recovers_crashed_server():
         # 工具重注册且可调用
         assert len(registry.names()) == 13
         echo = registry.get("stub__echo")
-        from krelcode.safety.tool_context import ToolContext
+        from krelcode.execution.safety.tool_context import ToolContext
         assert registry.descriptor("stub__echo").mcp_server == "stub"
         result = await echo.execute({"text": "复活"}, ToolContext(workspace_root=Path(".")))
         assert result.content == "复活"
@@ -295,7 +295,7 @@ def test_check_and_restart_noop_when_healthy():
 # -- registry 前缀注销 ---------------------------------------------------------------------------
 
 def test_registry_unregister_and_prefix():
-    from krelcode.mcp.tools import MCPTool
+    from krelcode.execution.mcp.tools import MCPTool
 
     class DummyClient:
         name = "srv"
@@ -316,7 +316,7 @@ def test_registry_unregister_and_prefix():
 
 
 def test_mcp_tool_honors_read_only_annotation():
-    from krelcode.mcp.tools import MCPTool
+    from krelcode.execution.mcp.tools import MCPTool
 
     class DummyClient:
         name = "srv"
@@ -333,7 +333,7 @@ def test_mcp_tool_honors_read_only_annotation():
 
 def test_mcp_tool_passes_idempotent_hint_as_unverified_capability():
     from krelcode.contracts.tool import SideEffectKind, ToolDescriptor
-    from krelcode.mcp.tools import MCPTool
+    from krelcode.execution.mcp.tools import MCPTool
 
     class DummyClient:
         name = "srv"

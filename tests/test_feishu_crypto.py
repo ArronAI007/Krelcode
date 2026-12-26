@@ -6,10 +6,7 @@ import hashlib
 
 import pytest
 
-from krelcode.channel.feishu_crypto import (
-    decrypt_feishu_payload,
-    verify_feishu_signature,
-)
+from krelcode.interfaces.channel.feishu_crypto import decrypt_feishu_payload, verify_feishu_signature
 
 ENCRYPTED_PAYLOAD = (
     "AAECAwQFBgcICQoLDA0OD4VnjfGgceE0p5wq/RT6ZZIi+p90+IXMSMZoXONoUmzL"

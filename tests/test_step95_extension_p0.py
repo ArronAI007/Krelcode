@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.bootstrap.composition import build_loop, build_parser, compose_hook_specs, compose_mcp_config
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser, compose_hook_specs, compose_mcp_config
 from krelcode.config import load_config_layers
 from krelcode.core.errors import ConfigError
 from krelcode.doctor import STATUS_FAIL, check_config_layers
@@ -18,12 +18,12 @@ from krelcode.extensions import (
     collect_extension_records,
 )
 from krelcode.hooks import HookRunner, parse_hooks
-from krelcode.plugins import PluginManager, PluginManifestError, parse_manifest
-from krelcode.session.controller import SessionController
+from krelcode.execution.plugins import PluginManager, PluginManifestError, parse_manifest
+from krelcode.state.session.controller import SessionController
 
 
 TOOL_SOURCE = '''
-from krelcode.tools.base import ToolResult
+from krelcode.execution.tools.base import ToolResult
 
 class EchoTool:
     name = "echo"
@@ -407,7 +407,7 @@ paths = ["../outside"]
         asyncio.run(manager.install(source, scope="user"))
 
     (source / "link").unlink()
-    import krelcode.plugins.manager as manager_module
+    import krelcode.execution.plugins.manager as manager_module
     monkeypatch.setattr(manager_module, "MAX_INSTALL_FILES", 1)
     with pytest.raises(ValueError, match="文件过多"):
         asyncio.run(manager.install(source, scope="user"))

@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 import krelcode.app as app
-from krelcode.bootstrap import main as bootstrap_main
-from krelcode.bootstrap.main import AsyncMain
-from krelcode.session.runtime_ports import SessionRuntimePorts
-from krelcode.ui import conversation_host as host_module
-from krelcode.ui.repl import run_repl
+from krelcode.scheduling.bootstrap import main as bootstrap_main
+from krelcode.scheduling.bootstrap.main import AsyncMain
+from krelcode.state.session.runtime_ports import SessionRuntimePorts
+from krelcode.interfaces.ui import conversation_host as host_module
+from krelcode.interfaces.ui.repl import run_repl
 
 
 def test_app_facade_preserves_public_composition_symbols():
@@ -27,7 +27,7 @@ def test_composition_implementations_use_explicit_dependencies():
         Path(__file__).resolve().parents[1]
         / "src"
         / "krelcode"
-        / "bootstrap"
+        / "scheduling" / "bootstrap"
         / "composition"
     )
     violations: dict[str, int] = {}
@@ -49,7 +49,7 @@ def test_composition_implementations_use_explicit_dependencies():
 
 def test_composition_and_app_facades_have_no_star_imports():
     src_root = Path(__file__).resolve().parents[1] / "src" / "krelcode"
-    paths = sorted((src_root / "bootstrap" / "composition").glob("*.py"))
+    paths = sorted((src_root / "scheduling" / "bootstrap" / "composition").glob("*.py"))
     paths.append(src_root / "app.py")
     violations: dict[str, int] = {}
     for path in paths:
@@ -60,22 +60,14 @@ def test_composition_and_app_facades_have_no_star_imports():
             ):
                 violations[path.name] = node.lineno
     assert not violations, violations
-    assert not (src_root / "bootstrap" / "composition" / "_deps.py").exists()
+    assert not (src_root / "scheduling" / "bootstrap" / "composition" / "_deps.py").exists()
 
 
 def test_bootstrap_has_explicit_build_phases_and_thin_host():
-    from krelcode.bootstrap.application import create_application
-    from krelcode.bootstrap.application_builder import (
-        BuiltRuntime,
-        build_application,
-    )
-    from krelcode.bootstrap.composition.foundation import (
-        RuntimeFoundation,
-        build_runtime_foundation,
-    )
-    from krelcode.bootstrap.composition.model_switcher import (
-        build_model_switcher,
-    )
+    from krelcode.scheduling.bootstrap.application import create_application
+    from krelcode.scheduling.bootstrap.application_builder import BuiltRuntime, build_application
+    from krelcode.scheduling.bootstrap.composition.foundation import RuntimeFoundation, build_runtime_foundation
+    from krelcode.scheduling.bootstrap.composition.model_switcher import build_model_switcher
 
     assert callable(create_application)
     assert callable(build_application)
@@ -87,7 +79,7 @@ def test_bootstrap_has_explicit_build_phases_and_thin_host():
         Path(__file__).resolve().parents[1]
         / "src"
         / "krelcode"
-        / "bootstrap"
+        / "scheduling" / "bootstrap"
         / "application.py"
     )
     assert len(application_source.read_text(encoding="utf-8").splitlines()) < 200
@@ -159,13 +151,9 @@ def test_run_repl_is_a_thin_conversation_host_adapter(monkeypatch):
 
 
 def test_bootstrapped_application_uses_runtime_graph_for_run_and_close(monkeypatch):
-    from krelcode.bootstrap import application as application_module
-    from krelcode.bootstrap.composition import (
-        CoreRuntime,
-        ExtensionRuntime,
-        RuntimeGraph,
-    )
-    from krelcode.bootstrap.application import BootstrappedApplication
+    from krelcode.scheduling.bootstrap import application as application_module
+    from krelcode.scheduling.bootstrap.composition import CoreRuntime, ExtensionRuntime, RuntimeGraph
+    from krelcode.scheduling.bootstrap.application import BootstrappedApplication
 
     events = []
 
@@ -246,7 +234,7 @@ def test_bootstrapped_application_uses_runtime_graph_for_run_and_close(monkeypat
 
 
 def test_application_builder_runs_declarative_stages_in_order(monkeypatch):
-    from krelcode.bootstrap import application_builder as builder_module
+    from krelcode.scheduling.bootstrap import application_builder as builder_module
 
     events = []
     created = {}
@@ -345,7 +333,7 @@ def test_application_builder_runs_declarative_stages_in_order(monkeypatch):
 def test_application_builder_turns_stage_failure_into_exit_code(
     monkeypatch, capsys,
 ):
-    from krelcode.bootstrap import application_builder as builder_module
+    from krelcode.scheduling.bootstrap import application_builder as builder_module
 
     async def fail(_args):
         raise builder_module.BuildStageError("invalid bootstrap input")
@@ -358,7 +346,7 @@ def test_application_builder_turns_stage_failure_into_exit_code(
 
 
 def test_runtime_graph_contracts_have_no_any_fields():
-    from krelcode.bootstrap.composition import CoreRuntime, ExtensionRuntime
+    from krelcode.scheduling.bootstrap.composition import CoreRuntime, ExtensionRuntime
 
     for contract in (CoreRuntime, ExtensionRuntime):
         assert all(
@@ -372,7 +360,7 @@ def test_application_builder_is_a_thin_stage_orchestrator():
         Path(__file__).resolve().parents[1]
         / "src"
         / "krelcode"
-        / "bootstrap"
+        / "scheduling" / "bootstrap"
         / "application_builder.py"
     )
     lines = source.read_text(encoding="utf-8").splitlines()
@@ -382,11 +370,9 @@ def test_stale_task_state_becomes_an_actionable_build_error(tmp_path):
     """旧版本写下的任务状态必须给出可执行提示，而不是运行时 traceback。"""
     import json
 
-    from krelcode.bootstrap.application_stages.context import BuildStageError
-    from krelcode.bootstrap.application_stages.task_state_guard import (
-        open_task_runtime,
-    )
-    from krelcode.runtime.execution.task_runtime import LocalTaskRuntime
+    from krelcode.scheduling.bootstrap.application_stages.context import BuildStageError
+    from krelcode.scheduling.bootstrap.application_stages.task_state_guard import open_task_runtime
+    from krelcode.scheduling.runtime.execution.task_runtime import LocalTaskRuntime
 
     state_directory = tmp_path / "runtime" / "tasks"
     task_dir = state_directory / "task-legacy"

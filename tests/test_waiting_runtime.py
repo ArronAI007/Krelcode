@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.tool.external_events import LocalExternalEventBroker
+from krelcode.decision.agent.turn.tool.external_events import LocalExternalEventBroker
 from krelcode.contracts.external_event import ExternalEvent
 from krelcode.contracts.waiting import (
     WaitRecord,
@@ -13,9 +13,9 @@ from krelcode.contracts.waiting import (
     WaitTimeoutAction,
 )
 from krelcode.contracts.tool import ToolContext, ToolServices
-from krelcode.storage.external_event_inbox import LocalExternalEventInbox
-from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.tools.builtin.external_event import ExternalEventWaitTool
+from krelcode.state.storage.external_event_inbox import LocalExternalEventInbox
+from krelcode.state.storage.wait_store import LocalWaitRecordStore
+from krelcode.execution.tools.builtin.external_event import ExternalEventWaitTool
 
 
 def test_wait_record_store_persists_and_resolves(tmp_path: Path) -> None:

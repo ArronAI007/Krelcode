@@ -39,7 +39,7 @@ otel = [
 ]
 
 [project.scripts]
-krelcode = "krelcode.entrypoints.cli:main"
+krelcode = "krelcode.scheduling.entrypoints.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -53,13 +53,13 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 krelcode = [
-    "builtin_skills/**/SKILL.md",
-    "channel/agui_ui.html",
-    "channel/agui_ui.css",
-    "channel/agui_ui.js",
-    "webui/static/*.html",
-    "webui/static/*.css",
-    "webui/static/*.js",
+    "execution/builtin_skills/**/SKILL.md",
+    "interfaces/channel/agui_ui.html",
+    "interfaces/channel/agui_ui.css",
+    "interfaces/channel/agui_ui.js",
+    "interfaces/webui/static/*.html",
+    "interfaces/webui/static/*.css",
+    "interfaces/webui/static/*.js",
 ]
 
 [tool.pytest.ini_options]

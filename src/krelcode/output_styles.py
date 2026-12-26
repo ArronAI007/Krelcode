@@ -18,16 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
-from .agent.prompt.fragments import (
-    GROUP_SYSTEM,
-    LAYER_L4_AGENT_STYLE,
-    STABILITY_SESSION,
-    PromptFragment,
-    PromptFragmentRegistry,
-    TRUST_MANAGED,
-    TRUST_PROJECT,
-    TRUST_USER,
-)
+from krelcode.decision.agent.prompt.fragments import GROUP_SYSTEM, LAYER_L4_AGENT_STYLE, STABILITY_SESSION, PromptFragment, PromptFragmentRegistry, TRUST_MANAGED, TRUST_PROJECT, TRUST_USER
 
 MAX_STYLE_BYTES = 64 * 1024
 MAX_STYLE_NAME = 80

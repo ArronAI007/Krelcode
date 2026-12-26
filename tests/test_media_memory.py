@@ -18,19 +18,19 @@ from krelcode.contracts.media_memory import (
     MediaTimeRange,
 )
 from krelcode.contracts.tool import ToolResult
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, RunStarted
 from krelcode.core.messages import ImageBlock, ResourceBlock
 from krelcode.core.messages import ImageRef
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.media_memory import MediaMemoryService
-from krelcode.session.media_memory_tool import MediaMemoryIngestTool
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_tool import MemorySearchTool
-from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.media_memory import MediaMemoryService
+from krelcode.state.session.media_memory_tool import MediaMemoryIngestTool
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_tool import MemorySearchTool
+from krelcode.state.storage.artifact_store import LocalArtifactStore
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"

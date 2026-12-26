@@ -8,35 +8,35 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id, mode_permission_contract_attachment
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
-from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.context.context_plan import ContextPlanSnapshot
-from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
-from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
+from krelcode.decision.agent.context.attachments import ContextAttachmentKind, attachment_id, mode_permission_contract_attachment
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_cache_ledger import ContextCacheLedger
+from krelcode.decision.agent.context.context_inspection import ContextInspectionService
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.decision.agent.context.context_source import ContextRequest
+from krelcode.decision.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragment
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.decision.agent.prompt.prompt_plan import PromptPlanSnapshot
+from krelcode.decision.agent.turn.assemble.runtime_state_models import AgentRuntimeState
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.contracts.safety import (
     ToolExposureSnapshot,
     build_mode_permission_contract,
 )
-from krelcode.safety.contract import narrow_permission_mode
-from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
-from krelcode.safety.rules import RuleDecision
-from krelcode.safety.runtime import RuntimePermissionManager
-from krelcode.subagent.manager import SubagentManager
+from krelcode.execution.safety.contract import narrow_permission_mode
+from krelcode.execution.safety.policy import AllowAllPolicy, SandboxPolicy
+from krelcode.execution.safety.rules import RuleDecision
+from krelcode.execution.safety.runtime import RuntimePermissionManager
+from krelcode.scheduling.subagent.manager import SubagentManager
 from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolDescriptor, ToolResult, ToolSource
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class DummyMcpTool:

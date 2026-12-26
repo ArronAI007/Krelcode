@@ -10,19 +10,17 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, SubagentFinished, SubagentSpawned
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import ProviderCapabilities, StreamFinished, TextDelta
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.tools import (
-    ListAgentsTool, SendToAgentTool, SpawnAgentTool, WaitAgentTool,
-)
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished, TextDelta
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.tools import ListAgentsTool, SendToAgentTool, SpawnAgentTool, WaitAgentTool
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 CTX = ToolContext(workspace_root=Path("."))
 

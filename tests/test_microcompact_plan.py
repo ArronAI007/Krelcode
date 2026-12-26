@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import pytest
 
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.tool_microcompact import ToolMicrocompactor
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.tool_microcompact import ToolMicrocompactor
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 def _history(count: int = 12, size: int = 1_200) -> list[Message]:
@@ -88,7 +88,7 @@ def test_over_budget_compaction_plans_eviction_once(
     """一次 maybe_compress 只规划一次驱逐（预览与提交共用同一份计划）。"""
     calls = {"plan": 0, "apply": 0}
     original_plan = ToolMicrocompactor.plan
-    from krelcode.agent.context.tool_microcompact import EvictionPlan
+    from krelcode.decision.agent.context.tool_microcompact import EvictionPlan
 
     original_apply = EvictionPlan.apply
 
@@ -134,7 +134,7 @@ def test_estimate_passes_are_bounded_on_over_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """超预算时对历史的逐消息估算不得随"重复扫描"线性放大。"""
-    import krelcode.agent.context.tool_microcompact as microcompact
+    import krelcode.decision.agent.context.tool_microcompact as microcompact
 
     counted = {"n": 0}
     original = microcompact.estimate_message_tokens

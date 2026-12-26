@@ -12,20 +12,13 @@ from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import RuntimeStateCommit, TaskContinuation
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.durable_recovery import (
-    DurableTaskLocator,
-    DurableTaskTakeoverCoordinator,
-)
-from krelcode.runtime.execution.task_events import LocalTaskEventJournal
-from krelcode.storage.durable_execution_metrics_store import (
-    LocalDurableExecutionMetricsStore,
-)
-from krelcode.storage.execution_fence_store import LocalExecutionFenceStore
-from krelcode.storage.recovery_bundle_store import (
-    LocalTaskRecoveryBundleStore,
-)
-from krelcode.storage.state_pointer_store import LocalStatePointerStore
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.durable_recovery import DurableTaskLocator, DurableTaskTakeoverCoordinator
+from krelcode.scheduling.runtime.execution.task_events import LocalTaskEventJournal
+from krelcode.state.storage.durable_execution_metrics_store import LocalDurableExecutionMetricsStore
+from krelcode.state.storage.execution_fence_store import LocalExecutionFenceStore
+from krelcode.state.storage.recovery_bundle_store import LocalTaskRecoveryBundleStore
+from krelcode.state.storage.state_pointer_store import LocalStatePointerStore
 
 
 def _task(task_id: str) -> RuntimeTask:
@@ -161,7 +154,7 @@ def test_takeover_conflict_does_not_replace_active_owner(
         ttl_seconds=30,
     )
     from krelcode.contracts.execution_fence import ExecutionFenceAcquireMode
-    from krelcode.storage.execution_fence_store import FenceConflictError
+    from krelcode.state.storage.execution_fence_store import FenceConflictError
 
     try:
         store.acquire(

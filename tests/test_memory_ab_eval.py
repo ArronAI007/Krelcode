@@ -6,13 +6,8 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_ab_eval import (
-    MemoryABObservation,
-    MemoryABTaskCase,
-    coding_agent_memory_ab_suite,
-    evaluate_memory_ab,
-)
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_ab_eval import MemoryABObservation, MemoryABTaskCase, coding_agent_memory_ab_suite, evaluate_memory_ab
 
 
 def test_memory_ab_reports_task_uplift_not_just_hits(

@@ -6,15 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.lsp.client import LSPClient
-from krelcode.lsp.manager import LSPManager, LSPOptions, LSPServerConfig
-from krelcode.lsp.tools import (
-    LSPDefinitionTool,
-    LSPDiagnosticsTool,
-    LSPHoverTool,
-    LSPReferencesTool,
-)
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.lsp.client import LSPClient
+from krelcode.execution.lsp.manager import LSPManager, LSPOptions, LSPServerConfig
+from krelcode.execution.lsp.tools import LSPDefinitionTool, LSPDiagnosticsTool, LSPHoverTool, LSPReferencesTool
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 ROOT = Path(__file__).parent.parent

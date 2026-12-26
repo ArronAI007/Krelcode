@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-from krelcode.benchmarks.coding_eval import _scripted_provider
-from krelcode.benchmarks.tool_selection_eval import (
-    DEFAULT_PROFILES,
-    evaluate_profile,
-    evaluate_profiles,
-)
+from krelcode.scheduling.benchmarks.coding_eval import _scripted_provider
+from krelcode.scheduling.benchmarks.tool_selection_eval import DEFAULT_PROFILES, evaluate_profile, evaluate_profiles
 
 
 def test_standard_profile_beats_minimal_on_code_intelligence_tasks():

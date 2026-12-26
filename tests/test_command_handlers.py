@@ -2,21 +2,15 @@
 
 import asyncio
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands import (
-    CommandKind,
-    CommandRegistry,
-    CommandSource,
-    CommandSpec,
-    builtin_command_registry,
-)
-from krelcode.session.commands.handlers import BUILTIN_HANDLERS
-from krelcode.session.controller import SessionController
-from krelcode.session.memory import MemoryStore
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands import CommandKind, CommandRegistry, CommandSource, CommandSpec, builtin_command_registry
+from krelcode.state.session.commands.handlers import BUILTIN_HANDLERS
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.memory import MemoryStore
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_controller(tmp_path, registry=None):

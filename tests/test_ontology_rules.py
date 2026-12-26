@@ -6,12 +6,8 @@ from pathlib import Path
 
 from krelcode.contracts.ontology import OntologyRuleStatus
 from krelcode.contracts.state_objects import SemanticEntityType
-from krelcode.tools.code_graph import CodeGraphIndex, impacted_entities
-from krelcode.tools.ontology_rules import (
-    DEFAULT_ONTOLOGY_RULES,
-    build_ontology_evidence,
-    evaluate_ontology_rules,
-)
+from krelcode.execution.tools.code_graph import CodeGraphIndex, impacted_entities
+from krelcode.execution.tools.ontology_rules import DEFAULT_ONTOLOGY_RULES, build_ontology_evidence, evaluate_ontology_rules
 
 
 def _fixture(root: Path) -> None:

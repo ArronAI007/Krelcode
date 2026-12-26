@@ -6,8 +6,8 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.events import (
     EventBus,
     PlanUpdated,
@@ -17,24 +17,20 @@ from krelcode.core.events import (
     ToolCallStarted,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.runtime import PlanApprovalStatus
-from krelcode.session.checkpoint import CheckpointManager
-from krelcode.session.commands import builtin_command_registry
-from krelcode.session.controller import SessionController
-from krelcode.session.manager import inspect_session
-from krelcode.session.recorder import (
-    SessionRecorder,
-    load_branch_summaries,
-    load_history,
-)
-from krelcode.session.entry_tree import load_entry_records
-from krelcode.session.restore import restore_session
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.runtime import PlanApprovalStatus
+from krelcode.state.session.checkpoint import CheckpointManager
+from krelcode.state.session.commands import builtin_command_registry
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.manager import inspect_session
+from krelcode.state.session.recorder import SessionRecorder, load_branch_summaries, load_history
+from krelcode.state.session.entry_tree import load_entry_records
+from krelcode.state.session.restore import restore_session
 from krelcode.contracts.tool import PermissionMode
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def build_controller(tmp_path: Path, *, session: bool = False):

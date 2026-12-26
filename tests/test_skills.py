@@ -10,23 +10,23 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.bootstrap.composition import build_loop, build_parser
+from krelcode.decision.agent.context.attachments import ContextAttachmentKind, attachment_id
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
 from krelcode.contracts.environment_models import EnvironmentContract
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.messages import ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, skills_fragment
-from krelcode.session.restore import refresh_skill_system_prompt
-from krelcode.skills import SkillError, SkillManager, SkillStage, build_skill_tools
-from krelcode.skills.parser import parse_skill_document
-from krelcode.skills.tools import RunSkillScriptTool
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import _handle_command, run_repl
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy, SandboxPolicy
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, skills_fragment
+from krelcode.state.session.restore import refresh_skill_system_prompt
+from krelcode.execution.skills import SkillError, SkillManager, SkillStage, build_skill_tools
+from krelcode.execution.skills.parser import parse_skill_document
+from krelcode.execution.skills.tools import RunSkillScriptTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import _handle_command, run_repl
 
 
 def write_skill(root: Path, name: str, body: str, frontmatter: str = "") -> Path:

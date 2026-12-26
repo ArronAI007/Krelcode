@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.tool.action_plane import execution_fence_violation
+from krelcode.decision.agent.turn.tool.action_plane import execution_fence_violation
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
     ExternalObjectObservation,
@@ -28,18 +28,10 @@ from krelcode.contracts.tool_execution import (
     ActionRequest,
     ActionReversibility,
 )
-from krelcode.runtime.execution.recovery_control import (
-    reconcile_authoritative_side_effects,
-)
-from krelcode.runtime.execution.task_runtime import LocalTaskRuntime
-from krelcode.runtime.execution.task_state_store import (
-    commit_runtime_task_payload,
-    load_runtime_task_records,
-)
-from krelcode.storage.execution_fence_store import (
-    FenceConflictError,
-    LocalExecutionFenceStore,
-)
+from krelcode.scheduling.runtime.execution.recovery_control import reconcile_authoritative_side_effects
+from krelcode.scheduling.runtime.execution.task_runtime import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_state_store import commit_runtime_task_payload, load_runtime_task_records
+from krelcode.state.storage.execution_fence_store import FenceConflictError, LocalExecutionFenceStore
 
 
 def _task(task_id: str = "fence-task") -> RuntimeTask:
@@ -265,7 +257,7 @@ def test_storage_failure_enters_waiting_storage_without_execution(
 
     async def scenario() -> None:
         monkeypatch.setattr(
-            "krelcode.runtime.execution.task_runtime_persistence."
+            "krelcode.scheduling.runtime.execution.task_runtime_persistence."
             "commit_runtime_task_payload",
             lambda *_args, **_kwargs: "disk unavailable",
         )

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.assemble.planning import PlanControlPolicy
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.assemble.planning import PlanControlPolicy
 from krelcode.contracts.application import (
     ApplicationRequestFactory,
     RiskLevel,
@@ -22,17 +22,14 @@ from krelcode.contracts.plan_ops import plan_snapshot_views
 from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.core.events import PlanUpdated
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.runtime import (
-    PlanApprovalCoordinator,
-    RuntimePermissionManager,
-)
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.extension.update_plan import UpdatePlanTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl_surface import handle_plan_command
-from krelcode.session.state import SessionViewState
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.runtime import PlanApprovalCoordinator, RuntimePermissionManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.extension.update_plan import UpdatePlanTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl_surface import handle_plan_command
+from krelcode.state.session.state import SessionViewState
 
 
 def _role_plan() -> PlanControl:
@@ -437,7 +434,7 @@ def test_plan_edit_command_accepts_structured_json(tmp_path):
 
 
 def test_apply_default_task_shape_overrides_only_single_agent() -> None:
-    from krelcode.agent.turn.assemble.planning import apply_default_task_shape
+    from krelcode.decision.agent.turn.assemble.planning import apply_default_task_shape
 
     base = ApplicationRequestFactory.from_input_source(
         "repl", goal="long migration")
@@ -455,7 +452,7 @@ def test_apply_default_task_shape_overrides_only_single_agent() -> None:
 
 
 def test_parser_accepts_task_shape_flag() -> None:
-    from krelcode.bootstrap.parser import build_parser
+    from krelcode.scheduling.bootstrap.parser import build_parser
 
     args = build_parser().parse_args(["--task-shape", "long-horizon"])
     assert args.task_shape == "long-horizon"

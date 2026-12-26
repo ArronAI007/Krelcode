@@ -3,18 +3,18 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.events import LLMToolCallArgumentsDelta, LLMToolCallStartedDelta
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
 from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
 
 
 class InspectTool:
@@ -137,7 +137,7 @@ class BlockingProvider:
         self.tool = tool
 
     async def stream(self, messages, tools=None):
-        from krelcode.llm.base import ToolCallReady
+        from krelcode.decision.llm.base import ToolCallReady
 
         call = ToolCall("cancel-1", self.tool.name, {})
         yield ToolCallReady(0, call)

@@ -6,21 +6,11 @@ import asyncio
 import sys
 from pathlib import Path
 
-from krelcode.benchmarks.behavior_models import (
-    BehaviorCase,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorOutcome,
-)
-from krelcode.benchmarks.behavior_runner import BehaviorBenchmarkRunner
-from krelcode.benchmarks.experiment_comparison import ExperimentComparator
-from krelcode.benchmarks.protected_evaluation import (
-    LocalIndependentVerifier,
-    VerificationCommand,
-    protected_asset_digest,
-    verify_protected_bundle,
-)
-from krelcode.benchmarks.scorers import ScorerRegistry
+from krelcode.scheduling.benchmarks.behavior_models import BehaviorCase, BehaviorCheck, BehaviorMetric, BehaviorOutcome
+from krelcode.scheduling.benchmarks.behavior_runner import BehaviorBenchmarkRunner
+from krelcode.scheduling.benchmarks.experiment_comparison import ExperimentComparator
+from krelcode.scheduling.benchmarks.protected_evaluation import LocalIndependentVerifier, VerificationCommand, protected_asset_digest, verify_protected_bundle
+from krelcode.scheduling.benchmarks.scorers import ScorerRegistry
 from krelcode.contracts.evaluation_bundle import (
     EvaluationAssetKind,
     EvaluationValidityStatus,
@@ -30,7 +20,7 @@ from krelcode.contracts.evaluation_bundle import (
 from krelcode.contracts.evaluation_control import EvaluationLayer, ScorerDefinition
 from krelcode.contracts.evaluation_scores import ScoreRecord
 from krelcode.contracts.rollout import FailureAttribution, RolloutStatus
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 
 def _bundle(

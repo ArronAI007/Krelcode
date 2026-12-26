@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.ui.atfiles import expand_at_files
+from krelcode.interfaces.ui.atfiles import expand_at_files
 
 
 @pytest.fixture

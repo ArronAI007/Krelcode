@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.tool.action_interrupt import execute_with_action_interrupt
-from krelcode.agent.turn.tool.streaming_tools import StreamingToolExecutor
+from krelcode.decision.agent.turn.tool.action_interrupt import execute_with_action_interrupt
+from krelcode.decision.agent.turn.tool.streaming_tools import StreamingToolExecutor
 from krelcode.contracts.tool import TurnAbortSignal
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.core.action_context import (

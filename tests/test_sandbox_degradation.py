@@ -8,21 +8,14 @@ from pathlib import Path
 import pytest
 
 import krelcode.doctor as doctor
-import krelcode.safety.sandbox as sandbox_module
+import krelcode.execution.safety.sandbox as sandbox_module
 from types import SimpleNamespace
 
-from krelcode.bootstrap.composition.security import (
-    announce_sandbox_degradation,
-    build_execution_sandbox,
-)
+from krelcode.scheduling.bootstrap.composition.security import announce_sandbox_degradation, build_execution_sandbox
 from krelcode.core.process import ProcessPlatform
 from krelcode.core.events import EventBus, SandboxDegraded
-from krelcode.safety.sandbox import ExecutionSandbox, SandboxError
-from krelcode.safety.sandbox_degradation import (
-    degradation_notice,
-    degradation_reason,
-    is_degraded,
-)
+from krelcode.execution.safety.sandbox import ExecutionSandbox, SandboxError
+from krelcode.execution.safety.sandbox_degradation import degradation_notice, degradation_reason, is_degraded
 
 
 def _degraded_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ExecutionSandbox:

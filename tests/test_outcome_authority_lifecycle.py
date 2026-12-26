@@ -36,13 +36,7 @@ from krelcode.contracts.workflow_checkpoint import (
     bind_plan_node_checkpoint,
 )
 from krelcode.contracts.plan import PlanNode, PlanNodeStatus
-from krelcode.governance.authority_lifecycle import (
-    InMemoryEvidenceLifecycleStore,
-    InMemoryOutcomeAuthorityStore,
-    InMemoryTaskSessionBindingStore,
-    InMemoryWorkflowCheckpointBindingStore,
-    ingest_acceptance_evidence,
-)
+from krelcode.decision.governance.authority_lifecycle import InMemoryEvidenceLifecycleStore, InMemoryOutcomeAuthorityStore, InMemoryTaskSessionBindingStore, InMemoryWorkflowCheckpointBindingStore, ingest_acceptance_evidence
 from krelcode.observability.outcomes import OutcomeEvaluator, OutcomeStore
 
 

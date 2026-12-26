@@ -13,25 +13,19 @@ from types import SimpleNamespace
 import pytest
 
 from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
-from krelcode.bootstrap.composition.gateways import (
-    install_enterprise_mcp_gateway,
-)
+from krelcode.scheduling.bootstrap.composition.gateways import install_enterprise_mcp_gateway
 from krelcode.contracts.gateway_decision import GatewayDependencyMode
-from krelcode.enterprise.policy import EnterprisePolicy, PolicyViolation
-from krelcode.gateway.mcp_auth import (
-    MCPCallerAuthConfig,
-    MCPCallerAuthError,
-    MCPCallerTokenAuthenticator,
-)
-from krelcode.gateway.mcp_policy import MCPParameterPolicy
-from krelcode.mcp.http_connector import BytesHTTPResponse
-from krelcode.mcp.http_policy import MCPHTTPPolicy, MCPHTTPPolicyError
-from krelcode.mcp.secrets import MCPSecretConfigError
-from krelcode.mcp.sseparse import SSEEventParser, SSEParseLimitError
-from krelcode.mcp.streamable import StreamableHTTPTransport
-from krelcode.mcp.supervisor import config_from_spec
-from krelcode.mcp.transport import MCPError
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.enterprise.policy import EnterprisePolicy, PolicyViolation
+from krelcode.scheduling.gateway.mcp_auth import MCPCallerAuthConfig, MCPCallerAuthError, MCPCallerTokenAuthenticator
+from krelcode.scheduling.gateway.mcp_policy import MCPParameterPolicy
+from krelcode.execution.mcp.http_connector import BytesHTTPResponse
+from krelcode.execution.mcp.http_policy import MCPHTTPPolicy, MCPHTTPPolicyError
+from krelcode.execution.mcp.secrets import MCPSecretConfigError
+from krelcode.execution.mcp.sseparse import SSEEventParser, SSEParseLimitError
+from krelcode.execution.mcp.streamable import StreamableHTTPTransport
+from krelcode.execution.mcp.supervisor import config_from_spec
+from krelcode.execution.mcp.transport import MCPError
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_enterprise_mcp_secret_refs_resolve_without_plaintext(monkeypatch):

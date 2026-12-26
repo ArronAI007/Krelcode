@@ -15,12 +15,12 @@ import pytest
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.core.messages import Message
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.submission import build_subagent_task
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.submission import build_subagent_task
 
 
 class _DoneProvider:

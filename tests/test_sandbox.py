@@ -9,16 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.bootstrap.composition import build_execution_sandbox, build_loop, build_parser
-from krelcode.mcp.stdio_transport import build_stdio_environment
-from krelcode.safety import sandbox as sandbox_module
-from krelcode.safety.environment import scrub_environment
-from krelcode.safety.sandbox import (
-    ExecutionSandbox,
-    SandboxError,
-    SandboxPermissionProfile,
-    SandboxedCommand,
-)
+from krelcode.scheduling.bootstrap.composition import build_execution_sandbox, build_loop, build_parser
+from krelcode.execution.mcp.stdio_transport import build_stdio_environment
+from krelcode.execution.safety import sandbox as sandbox_module
+from krelcode.execution.safety.environment import scrub_environment
+from krelcode.execution.safety.sandbox import ExecutionSandbox, SandboxError, SandboxPermissionProfile, SandboxedCommand
 from krelcode.contracts.governance import (
     AuditCorrelation,
     GovernanceDecision,
@@ -26,16 +21,16 @@ from krelcode.contracts.governance import (
     SandboxProfile,
     SandboxResourceLimits,
 )
-from krelcode.skills import SkillManager
-from krelcode.skills.tools import RunSkillScriptTool
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.check_syntax import CheckSyntaxTool
-from krelcode.tools.builtin.find_refs import FindRefsTool
-from krelcode.tools.builtin.glob import GlobTool
-from krelcode.tools.builtin.grep import GrepTool
-from krelcode.tools.builtin.repo_map import RepoMapTool
-from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.paths import safe_file_in_workspace
+from krelcode.execution.skills import SkillManager
+from krelcode.execution.skills.tools import RunSkillScriptTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.check_syntax import CheckSyntaxTool
+from krelcode.execution.tools.builtin.find_refs import FindRefsTool
+from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.grep import GrepTool
+from krelcode.execution.tools.builtin.repo_map import RepoMapTool
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
+from krelcode.execution.tools.paths import safe_file_in_workspace
 
 
 def run(coro):
@@ -181,7 +176,7 @@ def test_sandbox_storage_quota_rejects_oversized_runtime_dir(tmp_path):
 
 def test_container_backend_argv_applies_resource_limits(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        "krelcode.safety.sandbox_runtime.shutil.which",
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
         lambda name: "/usr/bin/docker" if name == "docker" else None,
     )
     sandbox = ExecutionSandbox(
@@ -826,7 +821,7 @@ def test_bubblewrap_binds_symlinked_system_roots_literally(tmp_path, monkeypatch
 
 
 def test_build_execution_sandbox_secure_defaults(tmp_path):
-    from krelcode.bootstrap.composition import build_parser, build_execution_sandbox
+    from krelcode.scheduling.bootstrap.composition import build_parser, build_execution_sandbox
 
     args = build_parser().parse_args([
         "--mock", "--workspace", str(tmp_path), "--sandbox-backend", "static",
@@ -840,7 +835,7 @@ def test_build_execution_sandbox_secure_defaults(tmp_path):
 def test_storage_scan_is_cached_within_ttl_and_rescans_on_expiry(
     tmp_path, monkeypatch,
 ):
-    from krelcode.safety import sandbox_runtime as runtime_module
+    from krelcode.execution.safety import sandbox_runtime as runtime_module
 
     sandbox = ExecutionSandbox(
         tmp_path,
@@ -876,7 +871,7 @@ def test_storage_scan_is_cached_within_ttl_and_rescans_on_expiry(
 
 
 def test_bounded_directory_size_counts_files_skips_symlinks(tmp_path):
-    from krelcode.safety.sandbox_runtime import _bounded_directory_size
+    from krelcode.execution.safety.sandbox_runtime import _bounded_directory_size
 
     root = tmp_path / "root"
     nested = root / "a" / "b"
@@ -940,7 +935,7 @@ def test_max_file_mb_overrides_single_file_limit_but_not_storage_quota(
     tmp_path, monkeypatch,
 ):
     monkeypatch.setattr(
-        "krelcode.safety.sandbox_runtime.shutil.which",
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
         lambda name: "/usr/bin/docker" if name == "docker" else None,
     )
     limits = SandboxResourceLimits(
@@ -1002,10 +997,7 @@ def test_probe_uses_an_existing_true_binary(monkeypatch):
 
 
 def test_resource_limits_are_clamped_to_system_hard_limits(monkeypatch):
-    from krelcode.safety.sandbox_runtime import (
-        SandboxRuntimePolicy,
-        _clamp_to_hard,
-    )
+    from krelcode.execution.safety.sandbox_runtime import SandboxRuntimePolicy, _clamp_to_hard
 
     assert _clamp_to_hard(10, None) == (10, False)
     assert _clamp_to_hard(10, -1) == (10, False)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.query_executor import LoopTurnExecutor
+from krelcode.decision.agent.turn.entry.query_executor import LoopTurnExecutor
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.change_admission import (
     AdmissionDecision,
@@ -39,9 +39,9 @@ from krelcode.contracts.release_rollback import (
 )
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
-from krelcode.governance.release_control import ReleaseControlPlane
-from krelcode.governance.release_rollback import ReleaseRollbackOrchestrator
-from krelcode.storage.release_lifecycle import LocalReleaseControlStore
+from krelcode.decision.governance.release_control import ReleaseControlPlane
+from krelcode.decision.governance.release_rollback import ReleaseRollbackOrchestrator
+from krelcode.state.storage.release_lifecycle import LocalReleaseControlStore
 
 
 def _runtime_release(seed: str = "a") -> RuntimeReleaseManifest:

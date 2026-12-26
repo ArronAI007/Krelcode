@@ -5,16 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, RunFinished, RunStarted, ToolCallStarted
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.checkpoint import CheckpointManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.edit_file import EditFileTool
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.checkpoint import CheckpointManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.edit_file import EditFileTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 # -- 单元：快照与恢复 -------------------------------------------------------------------------

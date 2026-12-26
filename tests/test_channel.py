@@ -9,23 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.channel.adapters import (
-    repl_input_event,
-    stream_json_input_event,
-)
-from krelcode.channel.audit import MemoryChannelAudit
-from krelcode.channel.bindings import LocalChannelBindingStore
-from krelcode.channel.identity import (
-    ChannelIdentityRule,
-    StaticChannelIdentityResolver,
-)
-from krelcode.channel.input import (
-    ChannelInputNormalizer,
-    ChannelInputRejected,
-)
-from krelcode.channel.render import ChannelEventRenderer
-from krelcode.channel.runtime_adapter import AgentRuntimeChannelTaskPort
-from krelcode.channel.service import ChannelService
+from krelcode.interfaces.channel.adapters import repl_input_event, stream_json_input_event
+from krelcode.interfaces.channel.audit import MemoryChannelAudit
+from krelcode.interfaces.channel.bindings import LocalChannelBindingStore
+from krelcode.interfaces.channel.identity import ChannelIdentityRule, StaticChannelIdentityResolver
+from krelcode.interfaces.channel.input import ChannelInputNormalizer, ChannelInputRejected
+from krelcode.interfaces.channel.render import ChannelEventRenderer
+from krelcode.interfaces.channel.runtime_adapter import AgentRuntimeChannelTaskPort
+from krelcode.interfaces.channel.service import ChannelService
 from krelcode.contracts.channel import (
     ChannelBinding,
     ChannelCapabilities,
@@ -39,9 +30,9 @@ from krelcode.contracts.channel import (
     ChannelThreadRef,
 )
 from krelcode.contracts.identity import RuntimeIdentity
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.usage import UsageTracker
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.usage import UsageTracker
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.core.events import (
     ApprovalRequested,
@@ -54,22 +45,19 @@ from krelcode.core.events import (
 from krelcode.core.messages import ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.session_events import SessionEvent
-from krelcode.session.input import InputAction, InputKind
-from krelcode.session.controller import SessionController
-from krelcode.session.repl_session import ReplSessionRunner, SessionPrompt
-from krelcode.session.state import SessionViewState
-from krelcode.session.stream_json_runner import (
-    StreamChannelBridge,
-    run_stream_json_session,
-)
-from krelcode.session.stream_json_parse import StreamControlMessage
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.state.session.input import InputAction, InputKind
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.repl_session import ReplSessionRunner, SessionPrompt
+from krelcode.state.session.state import SessionViewState
+from krelcode.state.session.stream_json_runner import StreamChannelBridge, run_stream_json_session
+from krelcode.state.session.stream_json_parse import StreamControlMessage
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.observability import ObservabilitySink
 from krelcode.observability.models import RunManifest
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.webui.store import DashboardStore
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.webui.store import DashboardStore
 
 
 class FakeTaskPort:

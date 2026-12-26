@@ -7,10 +7,7 @@ import hashlib
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
 
-from krelcode.benchmarks.model_routing_replay import (
-    RoutingReplayCase,
-    replay_model_routing,
-)
+from krelcode.scheduling.benchmarks.model_routing_replay import RoutingReplayCase, replay_model_routing
 from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
 from krelcode.contracts.gateway_routing import ModelAlias, ModelRouteTarget
@@ -33,21 +30,10 @@ from krelcode.contracts.outcome import (
     OutcomeStatus,
     UserFeedback,
 )
-from krelcode.gateway.llm import LLMGateway
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.gateway.model_routing import (
-    decide_step_route,
-    evaluate_route_autonomy,
-)
-from krelcode.llm.base import (
-    EvidenceChannel,
-    LLMEvent,
-    PreparedLLMRequest,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolSpec,
-)
+from krelcode.scheduling.gateway.llm import LLMGateway
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.model_routing import decide_step_route, evaluate_route_autonomy
+from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, PreparedLLMRequest, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 from krelcode.core.messages import Message
 
 

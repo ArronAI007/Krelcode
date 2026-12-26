@@ -8,25 +8,25 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.prompt.fragments import LAYER_L3_PROJECT_RULES, LAYER_L6_CATALOG, STABILITY_SESSION, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragments
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_authoring import PROMPT_AUTHORING_FRAGMENT_ID, PromptAuthoringContract, PromptAuthoringItem, PromptAuthoringRequest, PromptAuthoringTool, PromptAuthoringValidationCase, PromptAuthoringValidator, prompt_authoring_fragment
-from krelcode.agent.prompts import prompt_authoring_enabled_from_config
-from krelcode.agent.prompt.prompt_conflicts import PromptConflictAnalyzer
-from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
-from krelcode.bootstrap.composition import build_loop, build_parser
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_source import ContextRequest
+from krelcode.decision.agent.prompt.fragments import LAYER_L3_PROJECT_RULES, LAYER_L6_CATALOG, STABILITY_SESSION, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragments
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_authoring import PROMPT_AUTHORING_FRAGMENT_ID, PromptAuthoringContract, PromptAuthoringItem, PromptAuthoringRequest, PromptAuthoringTool, PromptAuthoringValidationCase, PromptAuthoringValidator, prompt_authoring_fragment
+from krelcode.decision.agent.prompts import prompt_authoring_enabled_from_config
+from krelcode.decision.agent.prompt.prompt_conflicts import PromptConflictAnalyzer
+from krelcode.decision.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.decision.agent.prompt.prompt_plan import PromptPlanSnapshot
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
 from krelcode.core.messages import Message
 from krelcode.core.errors import ConfigError
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.scaffold import CONFIG_TEMPLATE
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.controller import SessionController
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.controller import SessionController
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _item(

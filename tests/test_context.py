@@ -6,19 +6,19 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.context.compression import EVICTION_MARKER, SUMMARY_PREFIX, ContextManager, MIN_EVICT_CHARS, MIN_MESSAGES_TO_COMPRESS, render_messages
-from krelcode.agent.prompt.prompt_assembler import _merge_compaction_user_messages
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.context.compression import EVICTION_MARKER, SUMMARY_PREFIX, ContextManager, MIN_EVICT_CHARS, MIN_MESSAGES_TO_COMPRESS, render_messages
+from krelcode.decision.agent.prompt.prompt_assembler import _merge_compaction_user_messages
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.tokens import estimate_history_tokens, estimate_message_tokens, estimate_text_tokens
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.errors import LLMError
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 # -- token 估算 ----------------------------------------------------------------------
@@ -277,7 +277,7 @@ def test_evicted_marker_mentions_reread():
 
 
 def test_split_turn_falls_back_to_assistant_boundary_when_forced():
-    from krelcode.agent.context.compression import _choose_compact_cut
+    from krelcode.decision.agent.context.compression import _choose_compact_cut
     from krelcode.core.messages import Message
 
     history = [

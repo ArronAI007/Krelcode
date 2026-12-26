@@ -9,8 +9,8 @@ from pathlib import Path
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
 
 
 def _task(turn_id: str) -> RuntimeTask:

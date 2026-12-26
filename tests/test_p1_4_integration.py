@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
-from krelcode.bootstrap.composition import default_tools
-from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
-from krelcode.entrypoints.main import build_parser
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.scheduling.bootstrap.composition import default_tools
+from krelcode.execution.browser.runtime import BrowserOptions, BrowserRuntime
+from krelcode.scheduling.entrypoints.main import build_parser
 from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot
-from krelcode.tools.builtin.database_migration import MigrationOptions
-from krelcode.tools.builtin.notebook import NotebookOptions
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.database_migration import MigrationOptions
+from krelcode.execution.tools.builtin.notebook import NotebookOptions
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_feature_tools_are_composed_only_when_runtime_or_options_are_passed(tmp_path: Path):

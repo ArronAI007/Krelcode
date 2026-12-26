@@ -7,21 +7,21 @@ import json
 
 import pytest
 
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.context.context_plan import ContextPlanSnapshot
-from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
-from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
-from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_inspection import ContextInspectionService
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.decision.agent.context.context_source import ContextRequest
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
+from krelcode.decision.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.decision.agent.prompt.prompt_plan import PromptPlanSnapshot
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.decision.agent.turn.assemble.runtime_state_models import AgentRuntimeState
 from krelcode.core.messages import Message
-from krelcode.llm.providers.anthropic import tool_specs_to_anthropic
-from krelcode.llm.providers.openai import tool_specs_to_openai
+from krelcode.decision.llm.providers.anthropic import tool_specs_to_anthropic
+from krelcode.decision.llm.providers.openai import tool_specs_to_openai
 from krelcode.contracts.tool import ToolResult
 from krelcode.core.tool_prompt import ToolPromptExample, ToolPromptSpec
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class PromptTool:

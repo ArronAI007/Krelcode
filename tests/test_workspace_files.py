@@ -22,15 +22,9 @@ from krelcode.core.secret_guard import (
     classify_secret_path,
     classify_secret_relative,
 )
-from krelcode.tools.repo_index import RepoMapIndex
-from krelcode.tools.workspace_files import (
-    iter_workspace_files,
-    resolve_in_workspace_file,
-)
-from krelcode.tools.workspace_search import (
-    RipgrepExecutionError,
-    filter_files_containing,
-)
+from krelcode.execution.tools.repo_index import RepoMapIndex
+from krelcode.execution.tools.workspace_files import iter_workspace_files, resolve_in_workspace_file
+from krelcode.execution.tools.workspace_search import RipgrepExecutionError, filter_files_containing
 
 
 class _Abort(TurnAbortSignal):
@@ -156,7 +150,7 @@ def test_prefilter_falls_back_to_full_list_without_ripgrep(
     second.write_text("y = 2\n", encoding="utf-8")
 
     monkeypatch.setattr(
-        "krelcode.tools.workspace_search.shutil.which", lambda _name: None)
+        "krelcode.execution.tools.workspace_search.shutil.which", lambda _name: None)
     result = filter_files_containing_sync(files=(first, second), needle="nope")
     # 无 ripgrep 时退回 Python 精确判定（这里仍是子集），不会因为缺少工具丢候选。
     assert result == ()
@@ -172,9 +166,9 @@ def test_prefilter_rg_failure_returns_all_candidates(
         raise RipgrepExecutionError("backend broke")
 
     monkeypatch.setattr(
-        "krelcode.tools.workspace_search._ripgrep_files_containing", boom)
+        "krelcode.execution.tools.workspace_search._ripgrep_files_containing", boom)
     monkeypatch.setattr(
-        "krelcode.tools.workspace_search.shutil.which", lambda _name: "/bin/rg")
+        "krelcode.execution.tools.workspace_search.shutil.which", lambda _name: "/bin/rg")
     assert filter_files_containing_sync(files=(path,), needle="x") == (path,)
 
 

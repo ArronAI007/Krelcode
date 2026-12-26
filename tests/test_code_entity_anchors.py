@@ -7,9 +7,9 @@ from pathlib import Path
 
 from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.core.evidence import evidence_record_from_memory
-from krelcode.knowledge import LocalKnowledgeBase
-from krelcode.session.memory import MemoryStore
-from krelcode.tools.code_graph import code_entity_id
+from krelcode.state.knowledge import LocalKnowledgeBase
+from krelcode.state.session.memory import MemoryStore
+from krelcode.execution.tools.code_graph import code_entity_id
 
 
 def test_knowledge_chunk_carries_declared_code_entity_anchors(

@@ -324,21 +324,21 @@ Turn、Call、Attempt、Trace 和请求标识只保留在事件、审计与 Trac
 
 Gateway 的 TTFT、Attempt 时长和流式空闲时间通过固定桶直方图聚合。缺失 usage 不计为零：
 只有 usage source 可确认且预算结算有效时才导出 Token 与已结算成本；其他请求进入
-`krelcode.gateway.usage_unknown`。`unknown_hold` 单独计数。
+`krelcode.scheduling.gateway.usage_unknown`。`unknown_hold` 单独计数。
 
 模型 Gateway 还导出以下分段直方图：
 
 ```text
-krelcode.gateway.stage.gateway_pre_upstream
-krelcode.gateway.stage.upstream_headers_wait
-krelcode.gateway.stage.headers_to_first_byte
-krelcode.gateway.stage.first_byte_to_generation
-krelcode.gateway.stage.generation
-krelcode.gateway.stage.post_generation
+krelcode.scheduling.gateway.stage.gateway_pre_upstream
+krelcode.scheduling.gateway.stage.upstream_headers_wait
+krelcode.scheduling.gateway.stage.headers_to_first_byte
+krelcode.scheduling.gateway.stage.first_byte_to_generation
+krelcode.scheduling.gateway.stage.generation
+krelcode.scheduling.gateway.stage.post_generation
 ```
 
 重试或 Fallback Attempt 不把前一次 Attempt 的耗时重复计入
-`gateway_pre_upstream`。失败请求进入 `krelcode.gateway.failures`，并且
+`gateway_pre_upstream`。失败请求进入 `krelcode.scheduling.gateway.failures`，并且
 `failure_origin` 区分 admission、authentication、policy、routing、upstream
 connect/HTTP/stream、client cancel、gateway adapter 和 unknown。
 
@@ -346,7 +346,7 @@ connect/HTTP/stream、client cancel、gateway adapter 和 unknown。
 `upstream_http_status`；这些 ID 只用于日志和 Trace 下钻，不作为指标标签。
 
 Gateway Auth、Policy、Quota、Dependency、Protocol 和 Route 决策进入
-`krelcode.gateway.decisions`。指标只使用 stage、result、action、reason code 和低基数
+`krelcode.scheduling.gateway.decisions`。指标只使用 stage、result、action、reason code 和低基数
 路由维度，Principal、Tenant、Task、Trace 和 Request ID 不进入标签。
 
 ### MCP 协议观测
@@ -361,7 +361,7 @@ notifications/*     -> notification
 initialize / list / 其他控制方法 -> control
 ```
 
-`krelcode.mcp.calls` 和 `krelcode.mcp.call.duration` 使用 server、method、
+`krelcode.execution.mcp.calls` 和 `krelcode.execution.mcp.call.duration` 使用 server、method、
 traffic_class、transport、protocol_version、direction、outcome 和 error_class 聚合。
 `tools/call` 的 Agent TOOL 语义仍由 Tool Span 表达；MCP 指标表达协议代理调用。
 

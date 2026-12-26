@@ -8,16 +8,16 @@ version = 1
 # The four package facades below lazy-load only their own reviewed public
 # exports so CLI startup does not import unrelated providers/runtimes.
 allowed_files = [
-  "bootstrap/composition/__init__.py",
-  "browser/runtime_control.py",
-  "entrypoints/cli.py",
-  "llm/__init__.py",
-  "plugins/loader.py",
-  "runtime/__init__.py",
-  "runtime/execution/__init__.py",
-  "session/commands/handlers/__init__.py",
-  "storage/posix_lock.py",
-  "tools/symbols.py",
+  "scheduling/bootstrap/composition/__init__.py",
+  "execution/browser/runtime_control.py",
+  "scheduling/entrypoints/cli.py",
+  "decision/llm/__init__.py",
+  "execution/plugins/loader.py",
+  "scheduling/runtime/__init__.py",
+  "scheduling/runtime/execution/__init__.py",
+  "state/session/commands/handlers/__init__.py",
+  "state/storage/posix_lock.py",
+  "execution/tools/symbols.py",
 ]
 
 [file_size]
@@ -34,29 +34,53 @@ max_unlisted_lines = 800
 # `[file_size.renames]`（"新路径" = "旧路径"），合并后即可删除——比较逻辑会在旧路径
 # 消失时回退到同名比较。不做内容相似度猜测，否则额度会被悄悄转移到别的文件上。
 
+[file_size.renames]
+"decision/agent/context/compact_summary.py" = "agent/context/compact_summary.py"
+"decision/agent/context/compression.py" = "agent/context/compression.py"
+"decision/agent/prompt/fragments.py" = "agent/prompt/fragments.py"
+"decision/agent/prompt/prompt_authoring.py" = "agent/prompt/prompt_authoring.py"
+"decision/agent/prompt/prompt_plan.py" = "agent/prompt/prompt_plan.py"
+"decision/agent/context/working_context.py" = "agent/context/working_context.py"
+"decision/enterprise/auth.py" = "enterprise/auth.py"
+"decision/llm/base.py" = "llm/base.py"
+"execution/safety/sandbox.py" = "safety/sandbox.py"
+"scheduling/runtime/environment/local.py" = "runtime/environment/local.py"
+"scheduling/runtime/environment/api.py" = "runtime/environment/api.py"
+"state/storage/project_workspace_store.py" = "storage/project_workspace_store.py"
+"state/session/memory_models.py" = "session/memory_models.py"
+"state/session/memory_storage.py" = "session/memory_storage.py"
+"state/knowledge/local.py" = "knowledge/local.py"
+"state/storage/artifact_store.py" = "storage/artifact_store.py"
+"execution/tools/code_graph.py" = "tools/code_graph.py"
+"execution/tools/builtin/database_migration.py" = "tools/builtin/database_migration.py"
+"interfaces/ui/diff_review.py" = "ui/diff_review.py"
+"scheduling/gateway/agent.py" = "gateway/agent.py"
+"scheduling/gateway/llm.py" = "gateway/llm.py"
+"scheduling/gateway/quota.py" = "gateway/quota.py"
+
 [file_size.limits]
-"agent/context/compact_summary.py" = 859
-"agent/context/compression.py" = 844
-"agent/prompt/fragments.py" = 880
-"agent/prompt/prompt_authoring.py" = 888
-"agent/prompt/prompt_plan.py" = 852
-"agent/context/working_context.py" = 863
-"enterprise/auth.py" = 814
-"llm/base.py" = 891
-"safety/sandbox.py" = 822
-"runtime/environment/local.py" = 1127
-"runtime/environment/api.py" = 944
-"storage/project_workspace_store.py" = 1209
-"session/memory_models.py" = 1002
-"session/memory_storage.py" = 1209
-"knowledge/local.py" = 857
-"storage/artifact_store.py" = 916
-"tools/code_graph.py" = 802
-"tools/builtin/database_migration.py" = 891
-"ui/diff_review.py" = 899
-"gateway/agent.py" = 1131
-"gateway/llm.py" = 1924
-"gateway/quota.py" = 902
+"decision/agent/context/compact_summary.py" = 859
+"decision/agent/context/compression.py" = 810
+"decision/agent/prompt/fragments.py" = 872
+"decision/agent/prompt/prompt_authoring.py" = 877
+"decision/agent/prompt/prompt_plan.py" = 852
+"decision/agent/context/working_context.py" = 863
+"decision/enterprise/auth.py" = 814
+"decision/llm/base.py" = 891
+"execution/safety/sandbox.py" = 818
+"scheduling/runtime/environment/local.py" = 1102
+"scheduling/runtime/environment/api.py" = 929
+"state/storage/project_workspace_store.py" = 1209
+"state/session/memory_models.py" = 996
+"state/session/memory_storage.py" = 1209
+"state/knowledge/local.py" = 857
+"state/storage/artifact_store.py" = 916
+"execution/tools/code_graph.py" = 802
+"execution/tools/builtin/database_migration.py" = 890
+"interfaces/ui/diff_review.py" = 899
+"scheduling/gateway/agent.py" = 1131
+"scheduling/gateway/llm.py" = 1924
+"scheduling/gateway/quota.py" = 902
 
 [loop_dynamic_access]
 limits = {}
@@ -65,8 +89,8 @@ limits = {}
 # 模块/包/契约数量的复杂度棘轮：只降不升（`check_architecture_ratchet.py` 守护）。
 # 新增能力先回答"是否必须新模块/新包/新 contracts 文件"；需要新增时先合并或删除
 # 旧模块腾出额度。计数口径与复核方法见 docs/architecture-maintenance.md §1。
-modules = 1122
-packages = 61
+modules = 1119
+packages = 55
 contract_modules = 188
 
 [pillar_edges]

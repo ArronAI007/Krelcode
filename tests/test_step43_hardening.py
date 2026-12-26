@@ -5,17 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.context.compression import DEFAULT_MAX_TOKENS
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.bootstrap.composition import build_loop, build_model_switcher, build_parser
-from krelcode.agent.usage import UsageTracker
+from krelcode.decision.agent.context.compression import DEFAULT_MAX_TOKENS
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.scheduling.bootstrap.composition import build_loop, build_model_switcher, build_parser
+from krelcode.decision.agent.usage import UsageTracker
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SubagentManager
-from krelcode.safety.tool_context import ToolContext
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 class EchoProvider:
@@ -99,7 +99,7 @@ def test_model_switch_updates_subagent_llm(tmp_path, monkeypatch):
     args = build_parser().parse_args(["--mock", "--workspace", str(tmp_path)])
     manager = make_manager(tmp_path)
     loop = AgentLoop(
-        llm=MockProvider(), registry=__import__("krelcode.tools.registry", fromlist=["ToolRegistry"]).ToolRegistry(),
+        llm=MockProvider(), registry=__import__("krelcode.execution.tools.registry", fromlist=["ToolRegistry"]).ToolRegistry(),
         tool_context=ToolContext(workspace_root=tmp_path),
         policy=AllowAllPolicy(), system_prompt="SYS")
     usage = UsageTracker(model="mock-model")

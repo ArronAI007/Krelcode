@@ -6,14 +6,8 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.notebook import (
-    NotebookCreateTool,
-    NotebookEditTool,
-    NotebookInspectTool,
-    NotebookOptions,
-    build_notebook_tools,
-)
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.notebook import NotebookCreateTool, NotebookEditTool, NotebookInspectTool, NotebookOptions, build_notebook_tools
 
 
 def _notebook() -> dict:

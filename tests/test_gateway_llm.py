@@ -12,17 +12,10 @@ from krelcode.contracts.gateway_decision import GatewayLayer, TenantQuota
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.gateway_routing import AdaptiveEndpointSelectionPolicy
 from krelcode.core.messages import Message
-from krelcode.gateway.llm import LLMGateway, LLMGatewayDenied
-from krelcode.gateway.llm_errors import LLMGatewayBudgetExhausted
-from krelcode.gateway.quota import InMemoryTenantQuota
-from krelcode.llm.base import (
-    EvidenceChannel,
-    LLMEvent,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolSpec,
-)
+from krelcode.scheduling.gateway.llm import LLMGateway, LLMGatewayDenied
+from krelcode.scheduling.gateway.llm_errors import LLMGatewayBudgetExhausted
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
 
 class FakeProvider:

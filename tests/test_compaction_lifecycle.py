@@ -5,22 +5,14 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from krelcode.agent.context.compact_summary import (
-    CompactSummary,
-    summary_from_history,
-)
-from krelcode.agent.context.compact_summary_audit import CompactionCoverage
-from krelcode.agent.context.compact_summary_values import CompactTestStatus
-from krelcode.agent.context.compaction_lifecycle import (
-    CompactionCommitSnapshot,
-    apply_compaction_coverage,
-    evaluate_compaction_quality,
-    merge_compaction_summaries,
-)
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.context.compact_summary import CompactSummary, summary_from_history
+from krelcode.decision.agent.context.compact_summary_audit import CompactionCoverage
+from krelcode.decision.agent.context.compact_summary_values import CompactTestStatus
+from krelcode.decision.agent.context.compaction_lifecycle import CompactionCommitSnapshot, apply_compaction_coverage, evaluate_compaction_quality, merge_compaction_summaries
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.context_events import CompactionValidated
 from krelcode.core.messages import Message
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
 
 
 def _commit(*, path: str) -> CompactionCommitSnapshot:

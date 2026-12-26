@@ -11,15 +11,10 @@ from pathlib import Path
 
 from krelcode.core.events import UserInputRequested, UserInputResolved
 from krelcode.core.redact import SecretRedactor
-from krelcode.mcp.client import MCPClient, MCPServerConfig, PROTOCOL_VERSION
-from krelcode.mcp.elicitation import (
-    ElicitationRequest,
-    ElicitationResult,
-    ElicitationValidationError,
-    parse_elicitation_request,
-)
-from krelcode.session.elicitation_bridge import MCPElicitationBridge
-from krelcode.session.interactions import UserInputBroker
+from krelcode.execution.mcp.client import MCPClient, MCPServerConfig, PROTOCOL_VERSION
+from krelcode.execution.mcp.elicitation import ElicitationRequest, ElicitationResult, ElicitationValidationError, parse_elicitation_request
+from krelcode.state.session.elicitation_bridge import MCPElicitationBridge
+from krelcode.state.session.interactions import UserInputBroker
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
 

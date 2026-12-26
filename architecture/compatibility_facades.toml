@@ -8,10 +8,10 @@ reviewed_at = "0.81.0"
 # lazy benchmark aggregate imports, which remain explicit boundary cases.
 
 [[facades]]
-path = "src/krelcode/agent/compression.py"
-legacy = "krelcode.agent.compression"
+path = "src/krelcode/decision/agent/compression.py"
+legacy = "krelcode.decision.agent.compression"
 new_imports = [
-  "krelcode.agent.context.compression",
+  "krelcode.decision.agent.context.compression",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -20,10 +20,10 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/agent/context_cache_ledger.py"
-legacy = "krelcode.agent.context_cache_ledger"
+path = "src/krelcode/decision/agent/context_cache_ledger.py"
+legacy = "krelcode.decision.agent.context_cache_ledger"
 new_imports = [
-  "krelcode.agent.context.context_cache_ledger",
+  "krelcode.decision.agent.context.context_cache_ledger",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -32,8 +32,8 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/agent/evidence.py"
-legacy = "krelcode.agent.evidence"
+path = "src/krelcode/decision/agent/evidence.py"
+legacy = "krelcode.decision.agent.evidence"
 new_imports = [
   "krelcode.core.evidence",
 ]
@@ -44,10 +44,10 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/agent/fragments.py"
-legacy = "krelcode.agent.fragments"
+path = "src/krelcode/decision/agent/fragments.py"
+legacy = "krelcode.decision.agent.fragments"
 new_imports = [
-  "krelcode.agent.prompt.fragments",
+  "krelcode.decision.agent.prompt.fragments",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -56,10 +56,10 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/agent/prompt_assembler.py"
-legacy = "krelcode.agent.prompt_assembler"
+path = "src/krelcode/decision/agent/prompt_assembler.py"
+legacy = "krelcode.decision.agent.prompt_assembler"
 new_imports = [
-  "krelcode.agent.prompt.prompt_assembler",
+  "krelcode.decision.agent.prompt.prompt_assembler",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -68,10 +68,10 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/agent/prompt_release.py"
-legacy = "krelcode.agent.prompt_release"
+path = "src/krelcode/decision/agent/prompt_release.py"
+legacy = "krelcode.decision.agent.prompt_release"
 new_imports = [
-  "krelcode.agent.prompt.prompt_release",
+  "krelcode.decision.agent.prompt.prompt_release",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -80,10 +80,10 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/agent/tool_pool.py"
-legacy = "krelcode.agent.tool_pool"
+path = "src/krelcode/decision/agent/tool_pool.py"
+legacy = "krelcode.decision.agent.tool_pool"
 new_imports = [
-  "krelcode.agent.turn.tool.tool_pool",
+  "krelcode.decision.agent.turn.tool.tool_pool",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -92,49 +92,49 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/benchmarks/behavior.py"
-legacy = "krelcode.benchmarks.behavior"
+path = "src/krelcode/scheduling/benchmarks/behavior.py"
+legacy = "krelcode.scheduling.benchmarks.behavior"
 new_imports = [
-  "krelcode.agent.prompts",
-  "krelcode.benchmarks.behavior_cases",
-  "krelcode.benchmarks.behavior_helpers",
-  "krelcode.benchmarks.behavior_models",
-  "krelcode.benchmarks.behavior_reporting",
-  "krelcode.benchmarks.behavior_runner",
-  "krelcode.benchmarks.behavior_session",
-  "krelcode.benchmarks.behavior_simulation_cases",
-  "krelcode.benchmarks.coding_simulation",
-  "krelcode.benchmarks.error_text",
-  "krelcode.benchmarks.live_cli",
-  "krelcode.benchmarks.report_store",
+  "krelcode.decision.agent.prompts",
+  "krelcode.scheduling.benchmarks.behavior_cases",
+  "krelcode.scheduling.benchmarks.behavior_helpers",
+  "krelcode.scheduling.benchmarks.behavior_models",
+  "krelcode.scheduling.benchmarks.behavior_reporting",
+  "krelcode.scheduling.benchmarks.behavior_runner",
+  "krelcode.scheduling.benchmarks.behavior_session",
+  "krelcode.scheduling.benchmarks.behavior_simulation_cases",
+  "krelcode.scheduling.benchmarks.coding_simulation",
+  "krelcode.scheduling.benchmarks.error_text",
+  "krelcode.scheduling.benchmarks.live_cli",
+  "krelcode.scheduling.benchmarks.report_store",
   "krelcode.config",
-  "krelcode.llm.registry",
+  "krelcode.decision.llm.registry",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
 internal_use = true
 internal_uses = [
-  "src/krelcode/benchmarks/__init__.py",
+  "src/krelcode/scheduling/benchmarks/__init__.py",
 ]
 
 [[facades]]
-path = "src/krelcode/benchmarks/parity.py"
-legacy = "krelcode.benchmarks.parity"
+path = "src/krelcode/scheduling/benchmarks/parity.py"
+legacy = "krelcode.scheduling.benchmarks.parity"
 new_imports = [
-  "krelcode.agent.prompt.prompt_parity",
+  "krelcode.decision.agent.prompt.prompt_parity",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
 internal_use = true
 internal_uses = [
-  "src/krelcode/benchmarks/__init__.py",
+  "src/krelcode/scheduling/benchmarks/__init__.py",
 ]
 
 [[facades]]
-path = "src/krelcode/session/context_checkpoint.py"
-legacy = "krelcode.session.context_checkpoint"
+path = "src/krelcode/state/session/context_checkpoint.py"
+legacy = "krelcode.state.session.context_checkpoint"
 new_imports = [
-  "krelcode.agent.context.context_checkpoint",
+  "krelcode.decision.agent.context.context_checkpoint",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -143,13 +143,13 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/session/memory_candidates.py"
-legacy = "krelcode.session.memory_candidates"
+path = "src/krelcode/state/session/memory_candidates.py"
+legacy = "krelcode.state.session.memory_candidates"
 new_imports = [
-  "krelcode.session.memory_candidate_coordinator",
-  "krelcode.session.memory_candidate_extractor",
-  "krelcode.session.memory_candidate_models",
-  "krelcode.session.memory_candidate_queue",
+  "krelcode.state.session.memory_candidate_coordinator",
+  "krelcode.state.session.memory_candidate_extractor",
+  "krelcode.state.session.memory_candidate_models",
+  "krelcode.state.session.memory_candidate_queue",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -158,10 +158,10 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/session/state_checkpoint.py"
-legacy = "krelcode.session.state_checkpoint"
+path = "src/krelcode/state/session/state_checkpoint.py"
+legacy = "krelcode.state.session.state_checkpoint"
 new_imports = [
-  "krelcode.storage.state_store",
+  "krelcode.state.storage.state_store",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -170,11 +170,11 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/tools/base.py"
-legacy = "krelcode.tools.base"
+path = "src/krelcode/execution/tools/base.py"
+legacy = "krelcode.execution.tools.base"
 new_imports = [
   "krelcode.contracts.tool",
-  "krelcode.safety.tool_context",
+  "krelcode.execution.safety.tool_context",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
@@ -183,8 +183,8 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/tools/secret_guard.py"
-legacy = "krelcode.tools.secret_guard"
+path = "src/krelcode/execution/tools/secret_guard.py"
+legacy = "krelcode.execution.tools.secret_guard"
 new_imports = [
   "krelcode.core.secret_guard",
 ]
@@ -198,13 +198,13 @@ internal_uses = [
 path = "src/krelcode/app.py"
 legacy = "krelcode.app"
 new_imports = [
-  "krelcode.bootstrap.composition",
-  "krelcode.bootstrap.main",
-  "krelcode.entrypoints.main",
+  "krelcode.scheduling.bootstrap.composition",
+  "krelcode.scheduling.bootstrap.main",
+  "krelcode.scheduling.entrypoints.main",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"
 internal_use = true
 internal_uses = [
-  "src/krelcode/daemon/__main__.py",
+  "src/krelcode/scheduling/daemon/__main__.py",
 ]

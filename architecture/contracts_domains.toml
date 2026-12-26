@@ -338,3 +338,15 @@ workspace = [
   "workspace_runtime",
   "workspace_storage",
 ]
+
+[derivation_exceptions]
+# Phase 2 三支柱迁移把以下审批/契约纯函数从 safety 层下沉到既有 contracts 模块；
+# 复杂度棘轮冻结了 contract_modules 数量（不新增 *_derivation.py），因此显式登记。
+functions = [
+  "approvals.deny",
+  "approvals.with_rule_ids",
+  "approvals.validate_approval_grant",
+  "approvals.verify_action_effect",
+  "safety.build_mode_permission_contract",
+  "tool_definition_trust.tool_definition_identity",
+]

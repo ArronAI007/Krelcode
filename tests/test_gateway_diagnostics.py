@@ -16,15 +16,11 @@ from krelcode.contracts.gateway_diagnostics import (
     GatewayInfrastructureObservation,
     MCPTrafficClass,
 )
-from krelcode.gateway.attempt_diagnostics import (
-    attempt_failure_origin,
-    attempt_stage_durations,
-    gateway_decision_observation,
-)
-from krelcode.gateway.mcp import MCPGateway
-from krelcode.gateway.metric_export import attempt_labels
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.mcp.client import MCPClient, MCPServerConfig
+from krelcode.scheduling.gateway.attempt_diagnostics import attempt_failure_origin, attempt_stage_durations, gateway_decision_observation
+from krelcode.scheduling.gateway.mcp import MCPGateway
+from krelcode.scheduling.gateway.metric_export import attempt_labels
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.execution.mcp.client import MCPClient, MCPServerConfig
 from krelcode.observability.metric_export import InMemoryMetricExporter
 
 
@@ -89,13 +85,13 @@ def test_attempt_stage_and_failure_origin_metrics() -> None:
     assert attempt_failure_origin(connect_failure) is (
         GatewayFailureOrigin.UPSTREAM_CONNECT)
     assert round(exporter.histogram_values(
-        "krelcode.gateway.stage.gateway_pre_upstream")[0]) == 100
+        "krelcode.scheduling.gateway.stage.gateway_pre_upstream")[0]) == 100
     failure_labels = {
         **attempt_labels(attempt),
         "failure_origin": "upstream_http",
     }
     assert exporter.counter_value(
-        "krelcode.gateway.failures", failure_labels) == 1
+        "krelcode.scheduling.gateway.failures", failure_labels) == 1
 
 
 def test_gateway_decision_metric_mapping() -> None:
@@ -193,7 +189,7 @@ def test_mcp_observer_separates_tool_and_control_plane() -> None:
         for item in metrics.mcp_calls
     )
     assert any(
-        item.name == "krelcode.mcp.calls"
+        item.name == "krelcode.execution.mcp.calls"
         and item.labels.get("method") == "tools/call"
         and item.labels.get("traffic_class") == "tool"
         for item in exporter.observations
@@ -233,7 +229,7 @@ def test_mcp_gateway_records_policy_decision() -> None:
     assert decision.stage is GatewayDecisionStage.POLICY
     assert decision.result == "deny"
     assert any(
-        item.name == "krelcode.gateway.decisions"
+        item.name == "krelcode.scheduling.gateway.decisions"
         and item.labels.get("stage") == "policy"
         and item.labels.get("result") == "deny"
         for item in exporter.observations

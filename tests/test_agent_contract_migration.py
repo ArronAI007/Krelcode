@@ -24,18 +24,9 @@ from krelcode.contracts.agent_contract_migration import migrate_agent_contract
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.runtime.execution.partitioned_task_store import (
-    PARTITIONED_TASK_STATE_VERSION,
-)
-from krelcode.runtime.execution.task_state_codec import (
-    state_to_mapping,
-    task_to_mapping,
-    task_from_mapping,
-)
-from krelcode.runtime.execution.task_state_maintenance import (
-    inspect_task_state,
-    migrate_task_state,
-)
+from krelcode.scheduling.runtime.execution.partitioned_task_store import PARTITIONED_TASK_STATE_VERSION
+from krelcode.scheduling.runtime.execution.task_state_codec import state_to_mapping, task_to_mapping, task_from_mapping
+from krelcode.scheduling.runtime.execution.task_state_maintenance import inspect_task_state, migrate_task_state
 
 
 LEGACY_TASK_ID = "task-legacy"
@@ -223,7 +214,7 @@ def test_migrate_task_state_persists_and_is_idempotent(tmp_path):
 
 def test_doctor_reports_migratable_state_and_migrates_on_flag(tmp_path, capsys):
     from krelcode.doctor import STATUS_OK, STATUS_WARN, check_task_state
-    from krelcode.entrypoints.main import main
+    from krelcode.scheduling.entrypoints.main import main
 
     _write_record(tmp_path, _stale_mapping())
 

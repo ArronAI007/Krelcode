@@ -31,7 +31,7 @@ def _run_mcp(tmp_path: Path, requests: list[dict], *extra: str) -> list[dict]:
 
 
 def test_mcp_exposes_read_only_memory_tools_and_resources(tmp_path: Path) -> None:
-    from krelcode.session.memory import MemoryStore
+    from krelcode.state.session.memory import MemoryStore
 
     store = MemoryStore(tmp_path, user_path=tmp_path / "user-memory.jsonl")
     entry = store.add(
@@ -73,7 +73,7 @@ def test_mcp_exposes_read_only_memory_tools_and_resources(tmp_path: Path) -> Non
 
 
 def test_mcp_propose_enqueues_candidate_without_writing_memory(tmp_path: Path) -> None:
-    from krelcode.session.memory import MemoryStore
+    from krelcode.state.session.memory import MemoryStore
 
     store = MemoryStore(tmp_path, user_path=tmp_path / "user-memory.jsonl")
     responses = _run_mcp(tmp_path, [
@@ -117,9 +117,9 @@ def test_mcp_read_only_rejects_proposals(tmp_path: Path) -> None:
 def test_repo_mcp_client_can_use_memory_server(tmp_path: Path) -> None:
     import asyncio
 
-    from krelcode.mcp.client import MCPClient
-    from krelcode.mcp.server_config import MCPServerConfig
-    from krelcode.session.memory import MemoryStore
+    from krelcode.execution.mcp.client import MCPClient
+    from krelcode.execution.mcp.server_config import MCPServerConfig
+    from krelcode.state.session.memory import MemoryStore
 
     store = MemoryStore(tmp_path, user_path=tmp_path / "user-memory.jsonl")
     store.add(

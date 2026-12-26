@@ -25,7 +25,7 @@ DYNAMIC_IMPORT_CALLS = frozenset({
 })
 
 
-TURN_ROOT = ROOT / "agent" / "turn"
+TURN_ROOT = ROOT / "decision" / "agent" / "turn"
 _TURN_PHASE_DIRS = ("assemble", "model", "tool", "replay", "entry")
 
 
@@ -196,16 +196,16 @@ def test_core_has_no_upward_dependencies():
 
 def test_agent_does_not_import_outer_or_concrete_adapter_layers():
     forbidden = (
-        "krelcode.ui",
-        "krelcode.session",
-        "krelcode.mcp",
+        "krelcode.interfaces.ui",
+        "krelcode.state.session",
+        "krelcode.execution.mcp",
         "krelcode.app",
-        "krelcode.entrypoints",
-        "krelcode.llm.providers",
-        "krelcode.tools.builtin",
+        "krelcode.scheduling.entrypoints",
+        "krelcode.decision.llm.providers",
+        "krelcode.execution.tools.builtin",
     )
     violations = {}
-    for path in modules_under("agent"):
+    for path in modules_under("decision/agent"):
         imports = imported_modules(path)
         bad = [name for name in imports
                if any(depends_on({name}, prefix) for prefix in forbidden)]
@@ -216,22 +216,22 @@ def test_agent_does_not_import_outer_or_concrete_adapter_layers():
 
 def test_session_modules_do_not_import_ui_or_composition_root():
     violations = {}
-    for path in modules_under("session"):
+    for path in modules_under("state/session"):
         imports = imported_modules(path)
         bad = [name for name in imports
-               if depends_on({name}, "krelcode.ui")
+               if depends_on({name}, "krelcode.interfaces.ui")
                or depends_on({name}, "krelcode.app")
-               or depends_on({name}, "krelcode.entrypoints")]
+               or depends_on({name}, "krelcode.scheduling.entrypoints")]
         if bad:
             violations[str(path.relative_to(ROOT))] = sorted(bad)
     assert not violations
 
 
 def test_input_pipeline_is_independent_of_agent_and_concrete_adapters():
-    allowed_prefixes = ("krelcode.core", "krelcode.session")
+    allowed_prefixes = ("krelcode.core", "krelcode.state.session")
     violations = {}
     for filename in ("input.py", "attachments.py"):
-        path = ROOT / "session" / filename
+        path = ROOT / "state" / "session" / filename
         imports = imported_modules(path)
         bad = [name for name in imports
                if name.startswith("krelcode.")
@@ -244,21 +244,21 @@ def test_input_pipeline_is_independent_of_agent_and_concrete_adapters():
 
 def test_ui_does_not_import_composition_root_or_entrypoints():
     violations = {}
-    for path in modules_under("ui"):
+    for path in modules_under("interfaces/ui"):
         imports = imported_modules(path)
         bad = [name for name in imports
                if depends_on({name}, "krelcode.app")
-               or depends_on({name}, "krelcode.entrypoints")]
+               or depends_on({name}, "krelcode.scheduling.entrypoints")]
         if bad:
             violations[str(path.relative_to(ROOT))] = sorted(bad)
     assert not violations
 
 
 def test_relative_import_resolver_handles_parent_packages():
-    imports = imported_modules(ROOT / "session" / "restore.py")
-    assert "krelcode.agent.context.context_checkpoint_ports" in imports
-    assert "krelcode.agent.prompt.prompt_snapshot_ports" in imports
-    assert "krelcode.session.recorder" in imports
+    imports = imported_modules(ROOT / "state" / "session" / "restore.py")
+    assert "krelcode.decision.agent.context.context_checkpoint_ports" in imports
+    assert "krelcode.decision.agent.prompt.prompt_snapshot_ports" in imports
+    assert "krelcode.state.session.recorder" in imports
 
 
 def test_module_cycles_match_the_frozen_baseline():
@@ -295,11 +295,11 @@ def test_dynamic_module_loading_is_confined_to_reviewed_boundaries():
 
 def test_resolvable_dynamic_imports_are_part_of_the_module_graph():
     graph = imported_module_dependencies()
-    assert "krelcode.entrypoints.main" in graph["krelcode.entrypoints.cli"]
+    assert "krelcode.scheduling.entrypoints.main" in graph["krelcode.scheduling.entrypoints.cli"]
     # The live CLI consumes focused benchmark modules directly.  The
     # compatibility facade may point at live_cli, but the executable domain
     # must not point back at the facade (which would create a package cycle).
-    assert "krelcode.benchmarks.behavior" not in graph["krelcode.benchmarks.live_cli"]
+    assert "krelcode.scheduling.benchmarks.behavior" not in graph["krelcode.scheduling.benchmarks.live_cli"]
 
 
 def test_oversized_files_match_the_frozen_baseline():
@@ -404,7 +404,7 @@ def test_loop_dynamic_access_is_forbidden():
 
 
 def test_runtime_state_groups_do_not_expose_any_typed_fields():
-    path = ROOT / "agent" / "turn" / "assemble" / "runtime_state_models.py"
+    path = ROOT / "decision" / "agent" / "turn" / "assemble" / "runtime_state_models.py"
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     state_classes = {
         "TurnRuntimeState",
@@ -441,7 +441,7 @@ def test_runtime_state_groups_do_not_expose_any_typed_fields():
 def test_runtime_state_has_no_reflective_fallback_api():
     """Typed properties are the only compatibility surface for loop state."""
     violations: dict[str, list[str]] = {}
-    for path in sorted((ROOT / "agent" / "turn" / "assemble").glob("runtime_state*.py")):
+    for path in sorted((ROOT / "decision" / "agent" / "turn" / "assemble").glob("runtime_state*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         bad: list[str] = []
         for node in ast.walk(tree):
@@ -463,73 +463,23 @@ def test_runtime_state_has_no_reflective_fallback_api():
 # import. New edges must be reviewed here, which makes dependency drift visible
 # instead of silently growing another cycle.
 PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
+    # 基础设施与接口契约
     "core": frozenset(),
-    "channel": frozenset({
-        "agent", "contracts", "core", "session",
-    }),
-    "bootstrap": frozenset({
-        "agent", "application", "browser", "capabilities", "config",
-        "channel", "contracts", "core", "daemon",
-        "enterprise", "extensions", "hooks", "jobs", "llm", "lsp", "mcp",
-        "gateway", "governance", "observability", "output_styles", "plugins", "review",
-        "knowledge", "runtime", "safety", "security_review", "session", "skills",
-        "storage", "subagent", "telemetry", "tools", "ui", "web", "webui",
-    }),
-    "application": frozenset({"contracts"}),
-    "capabilities": frozenset({"contracts", "tools"}),
     "contracts": frozenset({"core"}),
-    "gateway": frozenset({"contracts", "core", "llm", "mcp"}),
-    "llm": frozenset({"core"}),
-    "safety": frozenset({"core", "contracts"}),
-    "tools": frozenset({"core", "contracts", "safety"}),
-    "jobs": frozenset({"core", "safety"}),
-    "web": frozenset({"contracts", "core", "tools"}),
-    "browser": frozenset({"contracts", "core", "tools", "web"}),
-    "lsp": frozenset({"contracts", "core", "tools"}),
-    "mcp": frozenset({"contracts", "core", "safety", "tools"}),
-    "skills": frozenset({"contracts", "core", "safety", "tools"}),
-    "knowledge": frozenset({"contracts", "core", "tools"}),
-    "plugins": frozenset({"contracts", "core", "skills"}),
-    "enterprise": frozenset({"contracts", "core"}),
-    "agent": frozenset({"contracts", "core", "llm"}),
-    "runtime": frozenset({
-        "contracts", "core", "daemon", "jobs", "mcp", "safety", "tools",
+    # 五层 + 交互适配层：只允许自上而下依赖
+    "decision": frozenset({
+        "config", "contracts", "core", "execution",
     }),
-    "governance": frozenset({"contracts", "core", "enterprise", "safety"}),
-    "security_review": frozenset(
-        {"agent", "config", "contracts", "core", "llm", "safety", "tools"}),
-    "subagent": frozenset(
-        {"agent", "contracts", "core", "llm", "safety", "skills", "tools"}),
-    "storage": frozenset({"contracts", "core"}),
-    "session": frozenset({
-        "agent", "contracts", "core", "governance", "mcp", "safety",
-        "security_review", "skills", "storage", "tools",
+    "scheduling": frozenset({
+        "app", "config", "contracts", "core", "decision", "execution",
+        "extensions", "hooks", "interfaces", "observability", "output_styles",
+        "review", "scaffold", "sdk", "state",
     }),
-    "ui": frozenset({
-        "agent", "channel", "contracts", "core", "safety", "session",
-    }),
-    "daemon": frozenset({
-        "app", "channel", "config", "contracts", "core", "jobs", "safety",
-        "subagent",
-    }),
-    "telemetry": frozenset({"core"}),
+    "execution": frozenset({"contracts", "core"}),
+    "state": frozenset({"contracts", "core", "decision", "execution"}),
     "observability": frozenset({"contracts", "core"}),
-    "webui": frozenset({"contracts", "core", "observability"}),
-    "benchmarks": frozenset({
-        # Evaluation harnesses import the concrete capability packages they
-        # measure; they are not part of the production runtime graph.
-        "agent", "app", "bootstrap", "browser", "config", "contracts",
-        "core", "extensions", "llm", "safety", "sdk", "session", "skills",
-        "subagent", "tools", "web",
-    }),
-    "entrypoints": frozenset({
-        # The CLI process boundary maps parsed arguments to contract DTOs
-        # (for example ``AuditEntityQuery``).  ``contracts`` is the bottom
-        # layer and only depends on ``core``, so this edge cannot create a
-        # cycle and keeps the command surface free of adapter code.
-        "agent", "app", "benchmarks", "bootstrap", "config", "contracts",
-        "core", "daemon", "doctor", "enterprise", "jobs", "review",
-        "scaffold", "security_review", "telemetry",
+    "interfaces": frozenset({
+        "contracts", "core", "decision", "execution", "observability", "state",
     }),
 }
 
@@ -537,27 +487,19 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
 # prevents configuration, hooks, SDK facades or new top-level modules from
 # bypassing the dependency contract simply by living outside a package.
 ROOT_MODULE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
-    "__main__": frozenset({"entrypoints"}),
-    "app": frozenset({"bootstrap", "core", "enterprise", "entrypoints", "llm"}),
+    "__main__": frozenset({"scheduling"}),
+    "app": frozenset({"scheduling", "core", "decision", "state"}),
     "config": frozenset({"core"}),
     "doctor": frozenset({
-        # Doctor diagnoses the *installed* runtime state, so it decodes the
-        # persisted task records with the same codec the runtime loads them
-        # with (read-only; it never drives agent execution).
-        "agent", "config", "core", "contracts", "enterprise", "llm", "runtime",
-        "safety", "telemetry",
-        # contracts 是最底层（只依赖 core），doctor 需要它读取运行时快照 DTO。
-        # doctor 需要只读检查会话历史协议（tool call 与 tool 结果配对），
-        # 修复时必须复用 session 层的编码器；session 不 import doctor，
-        # 该边单向、不构成环。
-        "session",
+        "config", "contracts", "core", "decision", "execution",
+        "observability", "scheduling", "state",
     }),
     "extensions": frozenset(),
     "environment_sdk": frozenset({"contracts"}),
-    "hooks": frozenset({"agent", "contracts", "core", "safety"}),
-    "output_styles": frozenset({"agent", "core"}),
+    "hooks": frozenset({"contracts", "core", "decision", "execution"}),
+    "output_styles": frozenset({"core", "decision"}),
     "review": frozenset({
-        "agent", "config", "contracts", "core", "llm", "safety", "tools",
+        "config", "contracts", "core", "decision", "execution",
     }),
     "scaffold": frozenset(),
     "sdk": frozenset({"contracts", "core"}),
@@ -568,7 +510,7 @@ COMPONENT_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     **ROOT_MODULE_ALLOWED_DEPENDENCIES,
 }
 
-BENCHMARK_IMPORT_BOUNDARY = frozenset({"benchmarks", "entrypoints"})
+BENCHMARK_IMPORT_BOUNDARY = ("scheduling/benchmarks/", "scheduling/entrypoints/")
 
 
 @lru_cache(maxsize=1)
@@ -717,11 +659,11 @@ def test_package_dependencies_are_whitelisted():
 
 def test_mcp_does_not_depend_on_agent_prompt_surface():
     violations: dict[str, list[str]] = {}
-    for path in modules_under("mcp"):
+    for path in modules_under("execution/mcp"):
         dependencies = {
             module for module in imported_modules(path)
-            if module == "krelcode.agent"
-            or module.startswith("krelcode.agent.")
+            if module == "krelcode.decision.agent"
+            or module.startswith("krelcode.decision.agent.")
         }
         if dependencies:
             violations[str(path.relative_to(ROOT))] = sorted(dependencies)
@@ -730,9 +672,9 @@ def test_mcp_does_not_depend_on_agent_prompt_surface():
 
 def test_mcp_package_imports_without_loading_agent_modules():
     code = (
-        "import sys; import krelcode.mcp.client; "
+        "import sys; import krelcode.execution.mcp.client; "
         "loaded = sorted(name for name in sys.modules "
-        "if name == 'krelcode.agent' or name.startswith('krelcode.agent.')); "
+        "if name == 'krelcode.decision.agent' or name.startswith('krelcode.decision.agent.')); "
         "assert not loaded, loaded"
     )
     env = dict(os.environ)
@@ -790,12 +732,12 @@ def test_only_the_entrypoint_boundary_may_import_benchmarks():
     violations: dict[str, list[str]] = {}
     for path in ROOT.rglob("*.py"):
         relative = path.relative_to(ROOT)
-        source_package = relative.parts[0]
+        relative_text = relative.as_posix()
         if len(relative.parts) < 2:
             continue
-        if "__pycache__" in relative.parts or source_package in BENCHMARK_IMPORT_BOUNDARY:
+        if "__pycache__" in relative.parts or relative_text.startswith(BENCHMARK_IMPORT_BOUNDARY):
             continue
-        benchmark_imports = depends_on(imported_modules(path), "krelcode.benchmarks")
+        benchmark_imports = depends_on(imported_modules(path), "krelcode.scheduling.benchmarks")
         if benchmark_imports:
             violations[str(relative)] = benchmark_imports
     assert not violations
@@ -803,21 +745,21 @@ def test_only_the_entrypoint_boundary_may_import_benchmarks():
 
 def test_agent_never_imports_benchmarks():
     violations = {}
-    for path in modules_under("agent"):
+    for path in modules_under("decision/agent"):
         imports = imported_modules(path)
-        if depends_on(imports, "krelcode.benchmarks"):
+        if depends_on(imports, "krelcode.scheduling.benchmarks"):
             violations[str(path.relative_to(ROOT))] = sorted(imports)
     assert not violations
 
 
 def test_tools_never_import_agent_or_session():
     violations = {}
-    for path in modules_under("tools"):
+    for path in modules_under("execution/tools"):
         imports = imported_modules(path)
         bad = sorted(
             name for name in imports
-            if depends_on({name}, "krelcode.agent")
-            or depends_on({name}, "krelcode.session")
+            if depends_on({name}, "krelcode.decision.agent")
+            or depends_on({name}, "krelcode.state.session")
         )
         if bad:
             violations[str(path.relative_to(ROOT))] = bad
@@ -826,9 +768,9 @@ def test_tools_never_import_agent_or_session():
 
 def test_safety_never_imports_tools():
     violations = {}
-    for path in modules_under("safety"):
+    for path in modules_under("execution/safety"):
         imports = imported_modules(path)
-        if depends_on(imports, "krelcode.tools"):
+        if depends_on(imports, "krelcode.execution.tools"):
             violations[str(path.relative_to(ROOT))] = sorted(imports)
     assert not violations
 
@@ -861,7 +803,7 @@ def test_cross_layer_code_imports_tool_dtos_from_contracts():
         ):
             continue
         imports = imported_modules(path)
-        legacy = depends_on(imports, "krelcode.tools.base")
+        legacy = depends_on(imports, "krelcode.execution.tools.base")
         if legacy:
             violations[str(relative)] = legacy
     assert not violations
@@ -902,10 +844,10 @@ def test_agent_turn_runtime_has_explicit_executor_boundaries():
 
 
 def test_tool_batch_executor_delegates_to_execution_runtime():
-    path = ROOT / "agent" / "turn" / "tool" / "tool_turn.py"
+    path = ROOT / "decision" / "agent" / "turn" / "tool" / "tool_turn.py"
     source = path.read_text(encoding="utf-8")
     run_source = (
-        ROOT / "agent" / "turn" / "tool" / "tool_execution_run.py"
+        ROOT / "decision" / "agent" / "turn" / "tool" / "tool_execution_run.py"
     ).read_text(encoding="utf-8")
 
     assert "ToolRegistry" not in source
@@ -914,10 +856,10 @@ def test_tool_batch_executor_delegates_to_execution_runtime():
 
 
 def test_benchmark_port_boundary_has_no_agent_internals():
-    path = ROOT / "benchmarks" / "ports.py"
+    path = ROOT / "scheduling" / "benchmarks" / "ports.py"
     source = path.read_text(encoding="utf-8")
 
-    assert "krelcode.agent" not in source
+    assert "krelcode.decision.agent" not in source
     assert "from ..agent" not in source
     assert "EvaluationHarnessPort" in source
     assert "TraceReplayPort" in source
@@ -926,11 +868,11 @@ def test_benchmark_port_boundary_has_no_agent_internals():
 
 def test_agent_package_does_not_import_production_runtime_package():
     violations: dict[str, list[str]] = {}
-    for path in modules_under("agent"):
+    for path in modules_under("decision/agent"):
         dependencies = {
             module for module in imported_modules(path)
-            if module == "krelcode.runtime"
-            or module.startswith("krelcode.runtime.")
+            if module == "krelcode.scheduling.runtime"
+            or module.startswith("krelcode.scheduling.runtime.")
         }
         if dependencies:
             violations[str(path.relative_to(ROOT))] = sorted(dependencies)
@@ -938,7 +880,7 @@ def test_agent_package_does_not_import_production_runtime_package():
 
 
 def test_harness_runtime_facade_uses_task_and_turn_ports():
-    path = ROOT / "agent" / "turn" / "entry" / "runtime.py"
+    path = ROOT / "decision" / "agent" / "turn" / "entry" / "runtime.py"
     source = path.read_text(encoding="utf-8")
 
     assert "HarnessTurnControlPort" in source
@@ -956,11 +898,11 @@ def test_harness_runtime_facade_uses_task_and_turn_ports():
 
 
 def test_query_engine_submits_runtime_tasks_instead_of_scheduling_loop():
-    path = ROOT / "agent" / "turn" / "entry" / "query.py"
+    path = ROOT / "decision" / "agent" / "turn" / "entry" / "query.py"
     source = path.read_text(encoding="utf-8")
     # The in-process fallback runtime (which implements the executor port) was
     # split into its own module, so the port boundary spans both files.
-    inline = (ROOT / "agent" / "turn" / "entry" / "inline_runtime.py").read_text(
+    inline = (ROOT / "decision" / "agent" / "turn" / "entry" / "inline_runtime.py").read_text(
         encoding="utf-8")
 
     assert "RuntimeTaskRuntimePort" in source
@@ -970,26 +912,26 @@ def test_query_engine_submits_runtime_tasks_instead_of_scheduling_loop():
 
 
 def test_local_task_runtime_has_no_agent_or_session_dependency():
-    path = ROOT / "runtime" / "execution" / "task_runtime.py"
+    path = ROOT / "scheduling" / "runtime" / "execution" / "task_runtime.py"
     imports = imported_modules(path)
 
-    assert not depends_on(imports, "krelcode.agent")
-    assert not depends_on(imports, "krelcode.session")
+    assert not depends_on(imports, "krelcode.decision.agent")
+    assert not depends_on(imports, "krelcode.state.session")
 
 
 def test_production_composition_injects_runtime_and_harness_ports():
     execution = (
-        ROOT / "bootstrap" / "application_stages" / "core_execution.py"
+        ROOT / "scheduling" / "bootstrap" / "application_stages" / "core_execution.py"
     ).read_text(encoding="utf-8")
-    app = (ROOT / "bootstrap" / "application.py").read_text(encoding="utf-8")
-    ui_host = (ROOT / "ui" / "conversation_host.py").read_text(
+    app = (ROOT / "scheduling" / "bootstrap" / "application.py").read_text(encoding="utf-8")
+    ui_host = (ROOT / "interfaces" / "ui" / "conversation_host.py").read_text(
         encoding="utf-8")
 
     # The runtime is opened through a guard so stale persisted state produces an
     # actionable error instead of a traceback; the guard itself must still build
     # the local runtime from the composed state path.
     guard = (
-        ROOT / "bootstrap" / "application_stages" / "task_state_guard.py"
+        ROOT / "scheduling" / "bootstrap" / "application_stages" / "task_state_guard.py"
     ).read_text(encoding="utf-8")
     # 任务运行时经 guard 打开（可执行提示而非 traceback），单独成变量以便
     # composition 把 active_task_ids 喂给编排上限。
@@ -1015,9 +957,9 @@ def test_production_source_has_no_runtime_loop_penetration():
 
 
 def test_daemon_runtime_uses_task_and_resource_ports():
-    source = (ROOT / "daemon" / "server_runtime.py").read_text(
+    source = (ROOT / "scheduling" / "daemon" / "server_runtime.py").read_text(
         encoding="utf-8")
-    service = (ROOT / "daemon" / "server_agents.py").read_text(
+    service = (ROOT / "scheduling" / "daemon" / "server_agents.py").read_text(
         encoding="utf-8")
 
     assert "task_runtime: RuntimeTaskRuntimePort" in source
@@ -1027,9 +969,9 @@ def test_daemon_runtime_uses_task_and_resource_ports():
 
 
 def test_restore_rewind_use_continuation_adapter():
-    lifecycle = (ROOT / "session" / "lifecycle.py").read_text(encoding="utf-8")
-    rewind = (ROOT / "session" / "rewind.py").read_text(encoding="utf-8")
-    bootstrap = (ROOT / "session" / "bootstrap.py").read_text(
+    lifecycle = (ROOT / "state" / "session" / "lifecycle.py").read_text(encoding="utf-8")
+    rewind = (ROOT / "state" / "session" / "rewind.py").read_text(encoding="utf-8")
+    bootstrap = (ROOT / "state" / "session" / "bootstrap.py").read_text(
         encoding="utf-8")
 
     assert "SessionContinuationAdapter" in lifecycle
@@ -1038,7 +980,7 @@ def test_restore_rewind_use_continuation_adapter():
 
 
 def test_agent_loop_is_a_thin_turn_orchestration_facade():
-    path = ROOT / "agent" / "turn" / "entry" / "loop.py"
+    path = ROOT / "decision" / "agent" / "turn" / "entry" / "loop.py"
     source = path.read_text(encoding="utf-8")
     assert len(source.splitlines()) < 1_000
     # Concrete context/model/tool mechanics must not drift back into the loop.
@@ -1065,7 +1007,7 @@ def test_agent_loop_is_a_thin_turn_orchestration_facade():
 
 
 def test_runtime_executors_do_not_import_outer_layers():
-    forbidden = ("krelcode.ui", "krelcode.session", "krelcode.entrypoints")
+    forbidden = ("krelcode.interfaces.ui", "krelcode.state.session", "krelcode.scheduling.entrypoints")
     violations = {}
     for filename in ("dependencies.py", "context_turn.py", "tool_turn.py", "model_turn.py"):
         path = _turn_module_path(filename)
@@ -1080,12 +1022,12 @@ def test_runtime_executors_do_not_import_outer_layers():
 
 
 def test_agent_domain_compatibility_facades_reexport_public_classes():
-    from krelcode.agent.context import ContextOptions
-    from krelcode.agent.context.workspace import ContextOptions as ContextOptionsImpl
-    from krelcode.agent.prompt.fragments import PromptFragmentRegistry
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.prompt.fragments import PromptFragmentRegistry as RegistryImpl
-    from krelcode.agent.turn.entry.loop import AgentLoop as AgentLoopImpl
+    from krelcode.decision.agent.context import ContextOptions
+    from krelcode.decision.agent.context.workspace import ContextOptions as ContextOptionsImpl
+    from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry as RegistryImpl
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop as AgentLoopImpl
 
     assert ContextOptions is ContextOptionsImpl
     assert PromptFragmentRegistry is RegistryImpl
@@ -1138,7 +1080,7 @@ def test_production_complexity_stays_within_baseline() -> None:
 # ---------------------------------------------------------------------------
 
 def _pillar_import_counts() -> dict[str, int]:
-    root = ROOT / "agent"
+    root = ROOT / "decision" / "agent"
     counts = {"agent_tools_imports": 0, "agent_safety_imports": 0}
     for path in root.rglob("*.py"):
         if "__pycache__" in path.parts:
@@ -1162,9 +1104,9 @@ def _pillar_import_counts() -> dict[str, int]:
             elif isinstance(node, ast.Import):
                 targets.extend(alias.name for alias in node.names)
             for target in targets:
-                if target.startswith("krelcode.tools"):
+                if target.startswith("krelcode.execution.tools"):
                     counts["agent_tools_imports"] += 1
-                elif target.startswith("krelcode.safety"):
+                elif target.startswith("krelcode.execution.safety"):
                     counts["agent_safety_imports"] += 1
     return counts
 

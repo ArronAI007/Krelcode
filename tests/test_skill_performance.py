@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
-import krelcode.skills.package as package_module
-import krelcode.skills.package_cache as package_cache_module
+import krelcode.execution.skills.package as package_module
+import krelcode.execution.skills.package_cache as package_cache_module
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
-from krelcode.safety.tool_context import ToolContext
-from krelcode.skills import SkillError, SkillManager
-from krelcode.skills.selection import SkillSelectionRequest, SkillStage
-from krelcode.skills.tools import LoadSkillTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.skills import SkillError, SkillManager
+from krelcode.execution.skills.selection import SkillSelectionRequest, SkillStage
+from krelcode.execution.skills.tools import LoadSkillTool
 
 
 def write_skill(root: Path, name: str) -> None:
@@ -79,7 +79,7 @@ def test_prompt_index_reuses_runtime_revision(
 
 
 def test_shortlist_ranks_task_specific_names_and_injects_candidates(tmp_path: Path) -> None:
-    from krelcode.agent.context.attachments import skill_catalog_attachment
+    from krelcode.decision.agent.context.attachments import skill_catalog_attachment
 
     root = tmp_path / "skills"
     write_skill(root, "prompt-authoring")

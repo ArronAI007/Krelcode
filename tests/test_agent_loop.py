@@ -10,20 +10,20 @@ from typing import List
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop, max_steps_reached_text
-from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
+from krelcode.decision.agent.turn.entry.loop import AgentLoop, max_steps_reached_text
+from krelcode.decision.agent.turn.replay.loop_state import AgentLoopTerminated
 from krelcode.core.events import (
     ActionStateChanged, AgentEvent, LLMResponseReceived, PermissionDenied, RunFinished,
     RunFailed, RunStarted, StepStarted, TaskStateChanged,
     ToolCallCompleted, ToolCallStarted,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.contracts.approvals import Decision, deny
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 CTX = ToolContext(workspace_root=Path("."))
 
@@ -251,10 +251,10 @@ def test_policy_and_tool_share_per_call_descriptor_snapshot():
 
 
 def test_turn_runtime_is_composed_from_explicit_dependencies_and_executors():
-    from krelcode.agent.turn.assemble.context_turn import ContextTurnCoordinator
-    from krelcode.agent.turn.assemble.dependencies import AgentDependencies
-    from krelcode.agent.turn.model.model_turn import ModelTurnExecutor
-    from krelcode.agent.turn.tool.tool_turn import ToolBatchExecutor
+    from krelcode.decision.agent.turn.assemble.context_turn import ContextTurnCoordinator
+    from krelcode.decision.agent.turn.assemble.dependencies import AgentDependencies
+    from krelcode.decision.agent.turn.model.model_turn import ModelTurnExecutor
+    from krelcode.decision.agent.turn.tool.tool_turn import ToolBatchExecutor
 
     loop, _, _ = make_loop(["ok"])
     assert isinstance(loop.dependencies, AgentDependencies)

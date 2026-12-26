@@ -5,12 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from krelcode.core.settings import Settings
-from krelcode.tools.catalog_profiles import (
-    PROFILE_PACKS,
-    TOOL_PACKS,
-    ToolProfileSelection,
-    configured_tool_names,
-)
+from krelcode.execution.tools.catalog_profiles import PROFILE_PACKS, TOOL_PACKS, ToolProfileSelection, configured_tool_names
 
 
 def _selection(**values):

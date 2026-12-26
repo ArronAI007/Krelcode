@@ -29,7 +29,7 @@ from krelcode.observability.journal import ObservabilitySink
 from krelcode.observability.models import RunManifest
 from krelcode.observability.projection import EventProjector
 from krelcode.observability.settings import ObservabilityOptions
-from krelcode.webui.store import DashboardStore, safe_run_id
+from krelcode.interfaces.webui.store import DashboardStore, safe_run_id
 
 
 def _manifest(run_id: str = "run-test") -> RunManifest:
@@ -200,7 +200,7 @@ def test_web_auth_origin_and_profile_write_contract(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
     from krelcode.observability.experiments import load_profile, save_profile
-    from krelcode.webui.server import DashboardHandler
+    from krelcode.interfaces.webui.server import DashboardHandler
 
     token = "test-token"
     handler = object.__new__(DashboardHandler)
@@ -234,7 +234,7 @@ def test_web_auth_origin_and_profile_write_contract(tmp_path: Path) -> None:
 def test_web_server_connection_errors_never_corrupt_cli_terminal(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
 
     server = object.__new__(DashboardHTTPServer)
     server.handle_error(object(), ("127.0.0.1", 51079))
@@ -259,7 +259,7 @@ def test_observability_options_are_bounded() -> None:
 
 
 def test_webui_options_follow_interactive_cli_auto_mode() -> None:
-    from krelcode.webui.service import WebUIOptions
+    from krelcode.interfaces.webui.service import WebUIOptions
 
     auto = {"webui": {"enabled": "auto"}}
     disabled = WebUIOptions.from_args_and_config(
@@ -283,7 +283,7 @@ def test_webui_service_is_background_and_closes_with_cli(
 ) -> None:
     import threading
 
-    from krelcode.webui import service as service_module
+    from krelcode.interfaces.webui import service as service_module
 
     stopped = threading.Event()
 
@@ -317,13 +317,9 @@ def test_webui_service_is_background_and_closes_with_cli(
 def test_bootstrapped_application_owns_webui_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from krelcode.bootstrap import application as application_module
-    from krelcode.bootstrap.application import BootstrappedApplication
-    from krelcode.bootstrap.composition import (
-        CoreRuntime,
-        ExtensionRuntime,
-        RuntimeGraph,
-    )
+    from krelcode.scheduling.bootstrap import application as application_module
+    from krelcode.scheduling.bootstrap.application import BootstrappedApplication
+    from krelcode.scheduling.bootstrap.composition import CoreRuntime, ExtensionRuntime, RuntimeGraph
 
     events: list[str] = []
 
@@ -408,7 +404,7 @@ def test_web_console_header_has_workspace_provider_and_model(tmp_path: Path) -> 
         assert summary[key] == run[key]
 
     # 静态资产的接线 smoke check：头部确实读取这些字段并可优雅退化
-    static = Path(__file__).parent.parent / "src" / "krelcode" / "webui" / "static"
+    static = Path(__file__).parent.parent / "src" / "krelcode" / "interfaces" / "webui" / "static"
     app_js = (static / "app.js").read_text(encoding="utf-8")
     assert 'providerModelLabel(manifest.provider, manifest.model)' in app_js
     assert "formatCwd(manifest.workspace_root)" in app_js

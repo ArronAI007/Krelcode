@@ -5,17 +5,17 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import ContextManifestCreated
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_each_model_call_has_a_distinct_context_manifest(tmp_path: Path) -> None:

@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.agent.turn.replay.verification import VERIFICATION_AGENT_ALLOWED_TOOLS, VERIFICATION_AGENT_PROMPT_VERSION, VERIFICATION_AGENT_SYSTEM_PROMPT, VERIFICATION_CHANGE_PROFILES, VERIFICATION_OUTPUT_FORMAT, VERIFICATION_RATIONALIZATIONS, build_verification_agent_prompt
-from krelcode.bootstrap.composition import default_tools
+from krelcode.decision.agent.turn.replay.verification import VERIFICATION_AGENT_ALLOWED_TOOLS, VERIFICATION_AGENT_PROMPT_VERSION, VERIFICATION_AGENT_SYSTEM_PROMPT, VERIFICATION_CHANGE_PROFILES, VERIFICATION_OUTPUT_FORMAT, VERIFICATION_RATIONALIZATIONS, build_verification_agent_prompt
+from krelcode.scheduling.bootstrap.composition import default_tools
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.definition import AgentDefinitionManager
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.sidechain import read_sidechain
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.sidechain import read_sidechain
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 class CaptureProvider:

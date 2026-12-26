@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.prompts import build_system_prompt
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompts import build_system_prompt
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.trace import TraceContext
 from krelcode.core.events import (
     EventBus,
@@ -21,13 +21,13 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.trace_ids import is_span_id, is_trace_id
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.observability.models import EventEnvelope
 from krelcode.observability.semantic_trace import build_semantic_trace
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _run_events(

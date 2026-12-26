@@ -7,20 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.benchmarks.coding_eval import (
-    CodingEvalReport,
-    CodingTask,
-    TaskAction,
-    TaskFile,
-    TaskResult,
-    _scripted_provider,
-    compare_with_baseline,
-    load_tasks,
-    main,
-    resolve_live_settings,
-    run_suite,
-    run_task,
-)
+from krelcode.scheduling.benchmarks.coding_eval import CodingEvalReport, CodingTask, TaskAction, TaskFile, TaskResult, _scripted_provider, compare_with_baseline, load_tasks, main, resolve_live_settings, run_suite, run_task
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS = ROOT / "benchmarks" / "coding_tasks.toml"

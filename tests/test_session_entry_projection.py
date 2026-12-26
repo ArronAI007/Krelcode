@@ -16,7 +16,7 @@ from krelcode.core.session_entries import (
     SessionEntry,
     project_entries,
 )
-from krelcode.session.entry_store import append_entry, iter_entries
+from krelcode.state.session.entry_store import append_entry, iter_entries
 
 
 def _message_entry(entry_id: str, parent: str, text: str) -> SessionEntry:

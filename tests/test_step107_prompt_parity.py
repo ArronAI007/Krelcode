@@ -7,29 +7,11 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.benchmarks import (
-    BEHAVIOR_CASES,
-    BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
-    FROZEN_PROMPT_PARITY_CONTRACT_HASH,
-    FROZEN_PROMPT_PARITY_SUITE_HASH,
-    PROMPT_PARITY_CONTRACT,
-    PROMPT_PARITY_MINIMUM_TRIALS,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorReport,
-    BehaviorTrialResult,
-    ParityDimension,
-    PromptParityBaseline,
-    PromptParityStatus,
-    contract_summary,
-    evaluate_prompt_parity,
-    load_prompt_baseline,
-    save_prompt_baseline,
-)
-from krelcode.agent.prompts import resolve_prompt_profile
-from krelcode.benchmarks import behavior as benchmark_behavior
-from krelcode.benchmarks import prompt as benchmark_prompt
-from krelcode.llm.registry import ProviderSettings
+from krelcode.scheduling.benchmarks import BEHAVIOR_CASES, BEHAVIOR_BENCHMARK_SCHEMA_VERSION, FROZEN_PROMPT_PARITY_CONTRACT_HASH, FROZEN_PROMPT_PARITY_SUITE_HASH, PROMPT_PARITY_CONTRACT, PROMPT_PARITY_MINIMUM_TRIALS, BehaviorCheck, BehaviorMetric, BehaviorReport, BehaviorTrialResult, ParityDimension, PromptParityBaseline, PromptParityStatus, contract_summary, evaluate_prompt_parity, load_prompt_baseline, save_prompt_baseline
+from krelcode.decision.agent.prompts import resolve_prompt_profile
+from krelcode.scheduling.benchmarks import behavior as benchmark_behavior
+from krelcode.scheduling.benchmarks import prompt as benchmark_prompt
+from krelcode.decision.llm.registry import ProviderSettings
 
 
 def _full_report(

@@ -6,17 +6,17 @@ import json
 import pytest
 
 from fakes import FakeTransport, sse
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.errors import ConfigError, LLMHTTPError
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm import collect
-from krelcode.llm.base import FINISH_LENGTH, FINISH_STOP, FINISH_TOOLS, StreamFinished, TextDelta
-from krelcode.llm.providers.gemini import GeminiProvider, to_gemini_contents
-from krelcode.llm.registry import PROVIDERS, create_provider, resolve_settings
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm import collect
+from krelcode.decision.llm.base import FINISH_LENGTH, FINISH_STOP, FINISH_TOOLS, StreamFinished, TextDelta
+from krelcode.decision.llm.providers.gemini import GeminiProvider, to_gemini_contents
+from krelcode.decision.llm.registry import PROVIDERS, create_provider, resolve_settings
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 TOOLS = [{"name": "read_file", "description": "查时间", "parameters": {"type": "object"}}]
 

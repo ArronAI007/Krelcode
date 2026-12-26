@@ -6,9 +6,9 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.events import (
     LLMStreamDelta,
     PlanUpdated,
@@ -23,21 +23,21 @@ from krelcode.core.events import (
     UserInputRequested,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.base import ProviderCapabilities
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.session.repl_session import ReplSessionRunner, SessionPrompt
-from krelcode.session.state import SessionEventReducer, SessionPhase, SessionViewState
+from krelcode.decision.llm.base import ProviderCapabilities
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.repl_session import ReplSessionRunner, SessionPrompt
+from krelcode.state.session.state import SessionEventReducer, SessionPhase, SessionViewState
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.approval import ApprovalBroker
-from krelcode.ui.presenter_status import StatusPresenterMixin
-from krelcode.ui.render import StreamRenderer
-from krelcode.ui.repl import IDLE_PROMPT, PromptWriter
-from krelcode.ui.terminal_presenter import TerminalPresenter
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.approval import ApprovalBroker
+from krelcode.interfaces.ui.presenter_status import StatusPresenterMixin
+from krelcode.interfaces.ui.render import StreamRenderer
+from krelcode.interfaces.ui.repl import IDLE_PROMPT, PromptWriter
+from krelcode.interfaces.ui.terminal_presenter import TerminalPresenter
 
 
 def envelope(event, sequence: int = 0, turn_id: str = "turn-1") -> QueryEvent:
@@ -276,7 +276,7 @@ def test_restore_prompt_retargets_stale_running_draft_to_idle():
         ("resume", "❯ "))
 
 def test_prompt_writer_status_and_suspend_preserve_draft(monkeypatch):
-    import krelcode.ui.repl as repl
+    import krelcode.interfaces.ui.repl as repl
 
     monkeypatch.setattr(
         repl.shutil, "get_terminal_size",

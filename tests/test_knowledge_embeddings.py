@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Sequence
 
 from krelcode.contracts.knowledge_query import KnowledgeQuery
-from krelcode.knowledge.embeddings import OpenAICompatibleEmbeddingModel
-from krelcode.knowledge.local import LocalKnowledgeBase
+from krelcode.state.knowledge.embeddings import OpenAICompatibleEmbeddingModel
+from krelcode.state.knowledge.local import LocalKnowledgeBase
 
 
 class _ConceptEmbeddingModel:

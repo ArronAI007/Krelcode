@@ -8,13 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 ROOT = Path(__file__).parent.parent
 
@@ -78,9 +78,9 @@ def test_controller_import_does_not_pull_terminal_ui():
     result = subprocess.run(
         [sys.executable, "-c",
          "import sys\n"
-         "import krelcode.session.controller\n"
-         "assert 'krelcode.ui' not in sys.modules\n"
-         "assert 'krelcode.ui.repl' not in sys.modules\n"],
+         "import krelcode.state.session.controller\n"
+         "assert 'krelcode.interfaces.ui' not in sys.modules\n"
+         "assert 'krelcode.interfaces.ui.repl' not in sys.modules\n"],
         cwd=ROOT,
         env=env,
         capture_output=True,

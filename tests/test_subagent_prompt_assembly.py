@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L1_BASE_AGENT, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, LAYER_L4_AGENT_STYLE, LAYER_L5_MODE_CONTRACT, LAYER_L6_CATALOG, LAYER_L7_EVIDENCE, skills_fragment
+from krelcode.decision.agent.context.context_inspection import ContextInspectionService
+from krelcode.decision.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L1_BASE_AGENT, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, LAYER_L4_AGENT_STYLE, LAYER_L5_MODE_CONTRACT, LAYER_L6_CATALOG, LAYER_L7_EVIDENCE, skills_fragment
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.memory import MemoryKind, MemoryStore
-from krelcode.subagent.definition import AgentDefinition
-from krelcode.subagent.instructions import build_subagent_instructions
-from krelcode.subagent.manager import SubagentManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.memory import MemoryKind, MemoryStore
+from krelcode.scheduling.subagent.definition import AgentDefinition
+from krelcode.scheduling.subagent.instructions import build_subagent_instructions
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
 
 
 class EchoProvider:

@@ -3,21 +3,17 @@
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.agent.turn.entry.query import QueryEvent
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
-from krelcode.bootstrap.composition import default_tools
+from krelcode.decision.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.scheduling.bootstrap.composition import default_tools
 from krelcode.core.events import PlanUpdated
-from krelcode.safety.runtime import (
-    PlanApprovalCoordinator,
-    PlanApprovalStatus,
-    RuntimePermissionManager,
-)
-from krelcode.session.repl_session import ReplSessionRunner
-from krelcode.session.state import SessionViewState
+from krelcode.execution.safety.runtime import PlanApprovalCoordinator, PlanApprovalStatus, RuntimePermissionManager
+from krelcode.state.session.repl_session import ReplSessionRunner
+from krelcode.state.session.state import SessionViewState
 from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import format_plan_lines, handle_plan_command
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import format_plan_lines, handle_plan_command
 
 
 def fake_loop(tmp_path, mode=PermissionMode.DEFAULT):

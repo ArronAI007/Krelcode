@@ -6,19 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.bootstrap.composition.model_routing import (
-    build_model_aliases,
-    build_model_routing_plans,
-    model_routing_mode,
-)
-from krelcode.bootstrap.composition.providers import build_llm
-from krelcode.bootstrap.parser import build_parser
+from krelcode.scheduling.bootstrap.composition.model_routing import build_model_aliases, build_model_routing_plans, model_routing_mode
+from krelcode.scheduling.bootstrap.composition.providers import build_llm
+from krelcode.scheduling.bootstrap.parser import build_parser
 from krelcode.contracts.gateway_routing_policy import (
     ModelRoutingMode,
 )
 from krelcode.core.errors import ConfigError
-from krelcode.gateway.llm import LLMGateway
-from krelcode.llm.registry import ProviderSettings
+from krelcode.scheduling.gateway.llm import LLMGateway
+from krelcode.decision.llm.registry import ProviderSettings
 
 
 def _config(*, mode: str | None = "shadow") -> dict[str, object]:

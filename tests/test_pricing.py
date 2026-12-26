@@ -4,11 +4,8 @@ import asyncio
 
 import pytest
 
-from krelcode.agent.pricing import (
-    CACHE_CREATION_FACTOR, CACHE_READ_FACTOR, PRICING, estimate_cost,
-    match_pricing,
-)
-from krelcode.agent.usage import UsageTracker
+from krelcode.decision.agent.pricing import CACHE_CREATION_FACTOR, CACHE_READ_FACTOR, PRICING, estimate_cost, match_pricing
+from krelcode.decision.agent.usage import UsageTracker
 from krelcode.core.events import EventBus, LLMResponseReceived, RunStarted
 from krelcode.core.messages import Message
 
@@ -105,7 +102,7 @@ def test_tracker_cache_tokens_in_text():
 # -- 上下文窗口与自适应预算（Step 31）--------------------------------------------------------------
 
 def test_match_context_window():
-    from krelcode.agent.pricing import CONTEXT_WINDOWS, match_context_window
+    from krelcode.decision.agent.pricing import CONTEXT_WINDOWS, match_context_window
     assert match_context_window("gpt-4o") == CONTEXT_WINDOWS["gpt-4o"]
     assert match_context_window("claude-sonnet-4-5-20250929") == 200_000  # 最长前缀
     assert match_context_window("unknown-x") is None
@@ -113,7 +110,7 @@ def test_match_context_window():
 
 
 def test_default_budget_ratio():
-    from krelcode.agent.pricing import BUDGET_RATIO, default_budget_for
+    from krelcode.decision.agent.pricing import BUDGET_RATIO, default_budget_for
     assert default_budget_for("gpt-4o") == int(128_000 * BUDGET_RATIO)   # 96_000
     assert default_budget_for("gpt-4o-mini-2024-07-18") == 96_000       # 前缀命中 mini
     assert default_budget_for("unknown-x") is None
@@ -122,8 +119,8 @@ def test_default_budget_ratio():
 def test_app_budget_resolution(tmp_path):
     """预算优先级：显式 --context-tokens > 模型目录 > 兜底默认。"""
     import asyncio as _asyncio
-    from krelcode.bootstrap.composition import build_loop, build_parser
-    from krelcode.agent.context.compression import DEFAULT_MAX_TOKENS
+    from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
+    from krelcode.decision.agent.context.compression import DEFAULT_MAX_TOKENS
 
     parser = build_parser()
     base = ["--workspace", str(tmp_path), "--no-context", "--no-session"]

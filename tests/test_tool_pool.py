@@ -6,24 +6,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.turn.tool.tool_pool import TurnToolPool
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.command_ops import handle_tools
-from krelcode.session.commands.registry import CommandRegistry
-from krelcode.session.commands.types import CommandRequest
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.command_ops import handle_tools
+from krelcode.state.session.commands.registry import CommandRegistry
+from krelcode.state.session.commands.types import CommandRequest
 from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolDescriptor, ToolResult, ToolSource, ToolTier
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.repo_map import RepoMapTool
-from krelcode.tools.builtin.glob import GlobTool
-from krelcode.tools.builtin.tool_search import ToolSearchTool
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.repo_map import RepoMapTool
+from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.tool_search import ToolSearchTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class DummyMcpTool:
@@ -501,8 +501,8 @@ def test_intent_bundle_preloads_only_the_named_family():
 
 
 def test_subagent_and_skill_families_are_discoverable():
-    from krelcode.skills.tools import build_skill_tools
-    from krelcode.subagent.tools import build_subagent_tools
+    from krelcode.execution.skills.tools import build_skill_tools
+    from krelcode.scheduling.subagent.tools import build_subagent_tools
 
     assert all(
         getattr(tool, "tool_tier", None) is ToolTier.DISCOVERABLE
@@ -515,7 +515,7 @@ def test_subagent_and_skill_families_are_discoverable():
 
 
 def test_default_builtin_core_surface_stays_focused():
-    from krelcode.bootstrap.composition.tools import default_tools
+    from krelcode.scheduling.bootstrap.composition.tools import default_tools
 
     core = {
         tool.name for tool in default_tools()

@@ -9,13 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.query import QueryEngine
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.context.context_plan import (
-    ContextPlanSnapshot,
-    ContextSourceSnapshot,
-)
+from krelcode.decision.agent.turn.entry.query import QueryEngine
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot, ContextSourceSnapshot
 from krelcode.contracts.application import ApplicationRequestFactory, TaskBudget
 from krelcode.contracts.runtime_state import (
     RuntimeCheckpointRef,
@@ -31,19 +28,16 @@ from krelcode.contracts.task_lifecycle import TaskContinuation, TaskErrorClass, 
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from krelcode.core.messages import Message
 from krelcode.core.messages import ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_runtime import (
-    RuntimeTaskConflict,
-    RuntimeTaskRecoveryBlocked,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.state_checkpoint import LocalStateCheckpointStore
-from krelcode.session.continuation import SessionContinuationAdapter
-from krelcode.session.task_recovery import SessionTaskRecoveryVerifier
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.builtin.write_file import WriteFileTool
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_runtime import RuntimeTaskConflict, RuntimeTaskRecoveryBlocked
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.state_checkpoint import LocalStateCheckpointStore
+from krelcode.state.session.continuation import SessionContinuationAdapter
+from krelcode.state.session.task_recovery import SessionTaskRecoveryVerifier
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
 
 
 def _task(
@@ -238,7 +232,7 @@ def test_recovery_preflight_blocks_stale_continuation() -> None:
         blocked._handles[handle.task_id] = blocked._handles.get(
             handle.task_id,
             __import__(
-                "krelcode.runtime.execution.task_runtime",
+                "krelcode.scheduling.runtime.execution.task_runtime",
                 fromlist=["LocalRuntimeTaskHandle"],
             ).LocalRuntimeTaskHandle(
                 blocked, handle.task_id, task.turn_id),

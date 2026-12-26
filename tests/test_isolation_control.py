@@ -26,29 +26,20 @@ from krelcode.contracts.isolation import (
     RemoteMicroVMInstance,
     TaskCapabilityGrant,
 )
-from krelcode.runtime.environment.conformance import (
-    EnvironmentContractConformance,
-)
-from krelcode.runtime.environment.isolation import (
-    isolation_manifest_for_capabilities,
-    validate_capability_grant,
-)
-from krelcode.runtime.environment.isolation_conformance import (
-    IsolationConformanceSuite,
-)
-from krelcode.runtime.environment.microvm import (
-    RemoteMicroVMEnvironmentProvisioner,
-)
-from krelcode.safety.credentials import LocalCredentialBroker
-from krelcode.safety.egress import LocalEgressProxyBroker
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.browser.tools import BrowserOpenTool
+from krelcode.scheduling.runtime.environment.conformance import EnvironmentContractConformance
+from krelcode.scheduling.runtime.environment.isolation import isolation_manifest_for_capabilities, validate_capability_grant
+from krelcode.scheduling.runtime.environment.isolation_conformance import IsolationConformanceSuite
+from krelcode.scheduling.runtime.environment.microvm import RemoteMicroVMEnvironmentProvisioner
+from krelcode.execution.safety.credentials import LocalCredentialBroker
+from krelcode.execution.safety.egress import LocalEgressProxyBroker
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.execution.browser.tools import BrowserOpenTool
 from krelcode.contracts.tool import RuntimeSnapshot, ToolContext
 from krelcode.contracts.identity import RuntimeSandboxBinding
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
 
 
 def _caps(*, isolated: bool) -> EnvironmentCapabilities:

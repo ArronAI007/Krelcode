@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from krelcode.core.session_entries import SessionEntry
-from krelcode.session.entry_store import append_entry, iter_entries
+from krelcode.state.session.entry_store import append_entry, iter_entries
 
 
 def _write_many(path: Path, count: int) -> None:

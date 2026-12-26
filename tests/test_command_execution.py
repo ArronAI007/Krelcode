@@ -10,17 +10,9 @@ import pytest
 
 from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.core.events import EventBus
-from krelcode.jobs.shell import ShellJobError, ShellJobManager
-from krelcode.safety.command_execution import (
-    SandboxCommandDenied,
-    audit_shell_command,
-    prepare_checked_shell,
-)
-from krelcode.safety.sandbox import (
-    ExecutionSandbox,
-    SandboxError,
-    SandboxedCommand,
-)
+from krelcode.scheduling.jobs.shell import ShellJobError, ShellJobManager
+from krelcode.execution.safety.command_execution import SandboxCommandDenied, audit_shell_command, prepare_checked_shell
+from krelcode.execution.safety.sandbox import ExecutionSandbox, SandboxError, SandboxedCommand
 
 
 def _static_sandbox(root: Path, **kwargs) -> ExecutionSandbox:

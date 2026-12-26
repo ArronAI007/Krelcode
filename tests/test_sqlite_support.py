@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from krelcode.storage.sqlite_support import connect_sqlite
+from krelcode.state.storage.sqlite_support import connect_sqlite
 
 
 def _database(tmp_path: Path) -> Path:

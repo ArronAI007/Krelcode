@@ -565,7 +565,7 @@ AGPL-3.0（OpenViking、Honcho、Basic Memory）对闭源商业集成有传染�
 
 ### 13.1 Krelcode 当前能力定位
 
-Krelcode（当前代码库 `src/krelcode/session/memory*.py` 等）的 Memory 设计具有以下特点：
+Krelcode（当前代码库 `src/krelcode/state/session/memory*.py` 等）的 Memory 设计具有以下特点：
 
 - **三作用域**：user（`~/.krelcode/memory/entries.jsonl`）、project（`.krelcode/memory/entries.jsonl`）、session（`sessions/<id>.jsonl`）；
 - **权威与视图分离**：JSONL 是权威数据源，`MEMORY.md` 与 `topics/*.md` 是可重建视图；索引严格限长（≤200 主题、每行 150 字符、总 24k 字符），正文按需通过只读 `memory_search` 展开；

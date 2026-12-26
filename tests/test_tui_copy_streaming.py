@@ -13,13 +13,9 @@ import time
 
 import pytest
 
-from krelcode.ui.alt_screen import AltScreenSurface, strip_ansi
-from krelcode.ui.tui.components import LineCache, Transcript
-from krelcode.ui.tui.mouse import (
-    MOUSE_DISABLE,
-    MOUSE_ENABLE,
-    MouseEvent,
-)
+from krelcode.interfaces.ui.alt_screen import AltScreenSurface, strip_ansi
+from krelcode.interfaces.ui.tui.components import LineCache, Transcript
+from krelcode.interfaces.ui.tui.mouse import MOUSE_DISABLE, MOUSE_ENABLE, MouseEvent
 
 
 def _surface(*, size=(20, 6), clipboard=None, write=None):
@@ -154,7 +150,7 @@ def test_selection_auto_scroll_moves_focus_without_clearing_selection(
             self.cancelled = True
 
     monkeypatch.setattr(
-        "krelcode.ui.tui.selection_autoscroll.threading.Timer", FakeTimer)
+        "krelcode.interfaces.ui.tui.selection_autoscroll.threading.Timer", FakeTimer)
     surface = _surface()
     surface.start()
     try:
@@ -411,7 +407,7 @@ def test_typing_or_scrolling_clears_selection() -> None:
 
 def test_highlight_survives_inline_colors() -> None:
     """选区内每个 SGR 之后都要重新进入反显（pi applySelectionHighlight）。"""
-    from krelcode.ui.tui.text import apply_selection_highlight
+    from krelcode.interfaces.ui.tui.text import apply_selection_highlight
 
     painted = "\x1b[31m红\x1b[0m字"
     rendered = apply_selection_highlight(painted)
@@ -422,7 +418,7 @@ def test_highlight_survives_inline_colors() -> None:
 
 
 def test_selection_keeps_colors_and_snaps_wide_chars() -> None:
-    from krelcode.ui.tui.text import split_ansi_columns, strip_ansi
+    from krelcode.interfaces.ui.tui.text import split_ansi_columns, strip_ansi
 
     line = "\x1b[1m粗体\x1b[22m 普通\x1b[31m红\x1b[0m尾"
     before, selected, after = split_ansi_columns(line, 8, 12)
@@ -437,7 +433,7 @@ def test_selection_keeps_colors_and_snaps_wide_chars() -> None:
 
 
 def test_selection_line_keeps_colors_outside_selection() -> None:
-    from krelcode.ui.tui.text import strip_ansi
+    from krelcode.interfaces.ui.tui.text import strip_ansi
 
     surface = _surface()
     surface.start()
@@ -532,7 +528,7 @@ def test_force_repaints_whole_screen() -> None:
 
 def test_scrolling_reuses_rendered_content(monkeypatch) -> None:
     """滚轮/翻页只改视口：内容渲染命中缓存，不随历史长度变慢。"""
-    import krelcode.ui.tui.components as components
+    import krelcode.interfaces.ui.tui.components as components
 
     calls = {"render": 0}
     original = components.Transcript.render
@@ -577,7 +573,7 @@ def test_display_width_matches_east_asian_semantics() -> None:
     """宽度计算改成缓存后，口径不能漂移（CJK/emoji 仍是 2 列）。"""
     import unicodedata
 
-    from krelcode.ui.prompt_writer import _display_width
+    from krelcode.interfaces.ui.prompt_writer import _display_width
 
     for ch in "a中あ한，😀ＡＺ":
         expected = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
@@ -587,8 +583,8 @@ def test_display_width_matches_east_asian_semantics() -> None:
 
 def test_input_box_is_always_the_bottom_block() -> None:
     """输入框固定在 dock 主体；补全与状态像 pi 一样在其下方展开。"""
-    from krelcode.ui.input_view import build_bottom_lines
-    from krelcode.ui.tui.text import strip_ansi
+    from krelcode.interfaces.ui.input_view import build_bottom_lines
+    from krelcode.interfaces.ui.tui.text import strip_ansi
 
     lines, window = build_bottom_lines(
         text="typed text", cursor_row=0, cursor_column=10,
@@ -611,7 +607,7 @@ def test_input_box_is_always_the_bottom_block() -> None:
 
 
 def test_slash_menu_is_capped_like_pi() -> None:
-    from krelcode.ui.input_view import build_bottom_lines
+    from krelcode.interfaces.ui.input_view import build_bottom_lines
 
     lines, _window = build_bottom_lines(
         text="❯ /", cursor_row=0, panels=(), status="",
@@ -623,8 +619,8 @@ def test_slash_menu_is_capped_like_pi() -> None:
 
 
 def test_wrapped_input_continuations_hang_under_prompt() -> None:
-    from krelcode.ui.input_view import build_bottom_lines
-    from krelcode.ui.tui.text import strip_ansi
+    from krelcode.interfaces.ui.input_view import build_bottom_lines
+    from krelcode.interfaces.ui.tui.text import strip_ansi
 
     lines, window = build_bottom_lines(
         text="❯ hello world again",
@@ -648,7 +644,7 @@ def test_wrapped_input_continuations_hang_under_prompt() -> None:
 
 
 def test_ansi_prompt_keeps_cursor_after_first_character() -> None:
-    from krelcode.ui.input_view import build_input_window
+    from krelcode.interfaces.ui.input_view import build_input_window
 
     window = build_input_window(
         "\x1b[36m❯ \x1b[0m你",

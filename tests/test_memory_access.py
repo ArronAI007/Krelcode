@@ -11,8 +11,8 @@ from krelcode.contracts.memory_governance import (
     MemoryAccessGrant,
     narrow_memory_access_grant,
 )
-from krelcode.session.memory import MemoryStore
-from krelcode.subagent.definition import AgentDefinitionManager
+from krelcode.state.session.memory import MemoryStore
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
 
 
 def test_memory_access_grant_can_only_narrow_parent_scope() -> None:

@@ -12,22 +12,16 @@ from krelcode.core.events import (
     LLMStreamDelta, LLMThinkingDelta, RunFinished, RunStarted,
 )
 from krelcode.core.messages import ImageRef
-from krelcode.ui import repl_primitives
-from krelcode.ui import repl
-from krelcode.session.input import InputAction, InputKind
-from krelcode.ui.editor import EditBuffer, HistorySearch
-from krelcode.ui.queue import PromptQueue
-from krelcode.ui.repl import (
-    IDLE_PROMPT, RUNNING_PROMPT, InputHistory, PromptWriter, ReplControl,
-    TerminalLineEditor, TerminalSubmission, manage_prompt_queue, print_banner,
-)
-from krelcode.ui.repl import match_slash_commands
-from krelcode.ui.render import (
-    ASSISTANT_MARK, RESULT_MARK, THINKING_COLLAPSED, THINKING_MARK,
-    StreamRenderer,
-)
-from krelcode.ui.tui.controller import PanelController
-from krelcode.ui.tui.text import strip_ansi
+from krelcode.interfaces.ui import repl_primitives
+from krelcode.interfaces.ui import repl
+from krelcode.state.session.input import InputAction, InputKind
+from krelcode.interfaces.ui.editor import EditBuffer, HistorySearch
+from krelcode.interfaces.ui.queue import PromptQueue
+from krelcode.interfaces.ui.repl import IDLE_PROMPT, RUNNING_PROMPT, InputHistory, PromptWriter, ReplControl, TerminalLineEditor, TerminalSubmission, manage_prompt_queue, print_banner
+from krelcode.interfaces.ui.repl import match_slash_commands
+from krelcode.interfaces.ui.render import ASSISTANT_MARK, RESULT_MARK, THINKING_COLLAPSED, THINKING_MARK, StreamRenderer
+from krelcode.interfaces.ui.tui.controller import PanelController
+from krelcode.interfaces.ui.tui.text import strip_ansi
 
 
 class Buf:
@@ -109,7 +103,7 @@ def test_prompt_writer_disabled_is_silent():
 
 
 def test_input_rule_spans_terminal_without_auto_wrap(monkeypatch):
-    import krelcode.ui.repl as repl
+    import krelcode.interfaces.ui.repl as repl
 
     monkeypatch.setattr(
         repl.shutil, "get_terminal_size",
@@ -612,7 +606,7 @@ def test_banner_contains_key_info(tmp_path):
 
 
 def test_banner_uses_compact_title_on_narrow_terminal(tmp_path, monkeypatch):
-    from krelcode.ui import repl_surface
+    from krelcode.interfaces.ui import repl_surface
 
     monkeypatch.setattr(
         repl_surface.shutil,
@@ -640,7 +634,7 @@ def test_banner_uses_hermes_logo_gradient_for_wordmark_only(
     tmp_path,
     monkeypatch,
 ):
-    from krelcode.ui import repl_surface
+    from krelcode.interfaces.ui import repl_surface
 
     monkeypatch.setenv("COLORTERM", "truecolor")
     monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
@@ -668,7 +662,7 @@ def test_banner_uses_ansi256_gradient_on_limited_color_terminals(
     tmp_path,
     monkeypatch,
 ):
-    from krelcode.ui import repl_surface
+    from krelcode.interfaces.ui import repl_surface
 
     monkeypatch.setenv("COLORTERM", "truecolor")
     monkeypatch.setenv("TERM_PROGRAM", "Apple_Terminal")
@@ -874,7 +868,7 @@ def test_line_editor_kill_and_yank_keys(monkeypatch):
 
 
 def test_slash_menu_selection_uses_bold_without_background():
-    from krelcode.ui.tui.suggestion_menu import SuggestionMenu
+    from krelcode.interfaces.ui.tui.suggestion_menu import SuggestionMenu
 
     menu = SuggestionMenu()
     matches = [("/extensions", "查看统一扩展目录与来源"),
@@ -908,8 +902,8 @@ def test_slash_menu_selection_uses_bold_without_background():
 
 
 def test_input_box_has_no_background_but_submitted_line_does():
-    from krelcode.ui.input_view import build_bottom_lines
-    from krelcode.ui.role_style import ROLE_STYLES, ROLE_USER
+    from krelcode.interfaces.ui.input_view import build_bottom_lines
+    from krelcode.interfaces.ui.role_style import ROLE_STYLES, ROLE_USER
 
     backgrounds = [style[0] for style in ROLE_STYLES.values()]
     lines, _ = build_bottom_lines(

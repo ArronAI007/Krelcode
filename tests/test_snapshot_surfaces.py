@@ -15,7 +15,7 @@ import pytest
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.capacity import CapacityClass
-from krelcode.runtime.execution.fair_scheduler import ClassLimits
+from krelcode.scheduling.runtime.execution.fair_scheduler import ClassLimits
 from krelcode.contracts.runtime_snapshot import (
     REQUIRED_SECTIONS,
     RuntimeSnapshot,
@@ -24,20 +24,17 @@ from krelcode.contracts.runtime_snapshot import (
     ensure_compatible,
 )
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.daemon.server import DaemonServer
+from krelcode.scheduling.daemon.server import DaemonServer
 from krelcode.doctor import check_runtime
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.runtime_snapshot import (
-    TaskRuntimeSnapshot,
-    persisted_snapshot,
-)
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_status
-from krelcode.session.commands.builtin import builtin_command_specs
-from krelcode.session.commands.registry import CommandRegistry
-from krelcode.session.commands.types import CommandKind
-from krelcode.session.controller import SessionController
-from krelcode.session.commands.types import CommandRequest
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot, persisted_snapshot
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.runtime_ops import handle_status
+from krelcode.state.session.commands.builtin import builtin_command_specs
+from krelcode.state.session.commands.registry import CommandRegistry
+from krelcode.state.session.commands.types import CommandKind
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.commands.types import CommandRequest
 
 
 class _IdleExecutor(RuntimeTaskExecutorPort):
@@ -126,12 +123,12 @@ def test_status_text_renders_all_sections(tmp_path: Path) -> None:
 
 def test_status_is_dispatched_by_controller_not_swallowed(tmp_path: Path) -> None:
     """/status 必须是业务命令：UI 命令会被 controller 直接返回 unhandled（静默无输出）。"""
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.session.controller import SessionController
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.state.session.controller import SessionController
+    from krelcode.execution.tools.registry import ToolRegistry
 
     spec = CommandRegistry(builtin_command_specs()).resolve("status")
     assert spec is not None
@@ -161,7 +158,7 @@ def test_status_surfaces_recoverable_tasks() -> None:
         source=SnapshotSource.LIVE,
         tasks=TaskSection(by_status={"interrupted": 2, "completed": 5}),
     )
-    from krelcode.session.commands.handlers.runtime_ops import render_runtime_snapshot
+    from krelcode.state.session.commands.handlers.runtime_ops import render_runtime_snapshot
 
     text = "\n".join(render_runtime_snapshot(snapshot))
     assert "待恢复: 2 个" in text
@@ -224,9 +221,7 @@ def test_status_shows_effective_ceiling_when_total_disabled() -> None:
         LimitSource,
         OrchestrationLimitView,
     )
-    from krelcode.session.commands.handlers.runtime_ops import (
-        render_runtime_snapshot,
-    )
+    from krelcode.state.session.commands.handlers.runtime_ops import render_runtime_snapshot
 
     class _Snapshot:
         def as_dict(self) -> dict[str, object]:
@@ -255,7 +250,7 @@ def test_status_shows_effective_ceiling_when_total_disabled() -> None:
                 effective_total=10,
             )
 
-    from krelcode.session.commands.handlers.runtime_ops import _ACTIVE_PORT
+    from krelcode.state.session.commands.handlers.runtime_ops import _ACTIVE_PORT
     token = _ACTIVE_PORT.set(_Port())
     try:
         text = "\n".join(render_runtime_snapshot(_Snapshot()))  # type: ignore[arg-type]

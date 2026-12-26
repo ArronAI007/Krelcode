@@ -27,12 +27,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
-from .agent.pricing import match_context_window
+from krelcode.decision.agent.pricing import match_context_window
 from .config import DEFAULT_PATHS, ConfigBundle
-from .llm.registry import API_KEY_ENV, PROVIDERS, resolve_settings
-from .safety.sandbox import ExecutionSandbox, SandboxError
-from .safety.sandbox_degradation import (
-    degradation_reason, is_degraded, removed_backend_reason)
+from krelcode.decision.llm.registry import API_KEY_ENV, PROVIDERS, resolve_settings
+from krelcode.execution.safety.sandbox import ExecutionSandbox, SandboxError
+from krelcode.execution.safety.sandbox_degradation import degradation_reason, is_degraded, removed_backend_reason
 from .core.process import process_isolation_kwargs
 
 STATUS_OK = "ok"
@@ -186,7 +185,7 @@ def check_enterprise_policy(
     config_bundle: Optional[ConfigBundle] = None,
 ) -> CheckResult:
     """Validate managed policy without trusting project/user overrides."""
-    from .enterprise.policy import load_enterprise_policy
+    from krelcode.decision.enterprise.policy import load_enterprise_policy
 
     try:
         policy = load_enterprise_policy(config, config_bundle=config_bundle)
@@ -222,14 +221,8 @@ def check_telemetry(
     config_bundle: Optional[ConfigBundle] = None,
 ) -> CheckResult:
     """Check consent, queue bounds and managed policy without network access."""
-    from .enterprise.policy import load_enterprise_policy
-    from .telemetry import (
-        TelemetryConfig,
-        TelemetryConfigError,
-        TelemetryPreferenceStore,
-        TelemetryRuntime,
-        TelemetryStoreError,
-    )
+    from krelcode.decision.enterprise.policy import load_enterprise_policy
+    from krelcode.observability.telemetry import TelemetryConfig, TelemetryConfigError, TelemetryPreferenceStore, TelemetryRuntime, TelemetryStoreError
 
     section = config.get("telemetry") or {}
     if not isinstance(section, Mapping):
@@ -295,8 +288,8 @@ def check_audit(
     workspace: Path,
     config_bundle: Optional[ConfigBundle] = None,
 ) -> CheckResult:
-    from .enterprise.audit import AuditConfig, AuditError, verify_audit_file
-    from .enterprise.policy import load_enterprise_policy
+    from krelcode.decision.enterprise.audit import AuditConfig, AuditError, verify_audit_file
+    from krelcode.decision.enterprise.policy import load_enterprise_policy
 
     try:
         policy = load_enterprise_policy(config, config_bundle=config_bundle)
@@ -339,8 +332,8 @@ def check_sso(
     config: Dict[str, Any],
     config_bundle: Optional[ConfigBundle] = None,
 ) -> CheckResult:
-    from .enterprise.auth import AuthError, OIDCClient, load_sso_config
-    from .enterprise.policy import load_enterprise_policy
+    from krelcode.decision.enterprise.auth import AuthError, OIDCClient, load_sso_config
+    from krelcode.decision.enterprise.policy import load_enterprise_policy
 
     try:
         policy = load_enterprise_policy(config, config_bundle=config_bundle)
@@ -397,7 +390,7 @@ def check_workspace_writable(workspace: Path) -> CheckResult:
 
 def check_task_state(workspace: Path) -> CheckResult:
     """Report whether persisted task state can be resumed by this build."""
-    from .runtime.execution.task_state_maintenance import inspect_task_state
+    from krelcode.scheduling.runtime.execution.task_state_maintenance import inspect_task_state
 
     directory = WorkspaceLayout.for_workspace(workspace).runtime_task_state_dir
     inspection = inspect_task_state(directory)
@@ -422,7 +415,7 @@ def check_task_state(workspace: Path) -> CheckResult:
 
 def migrate_task_state(workspace: Path) -> tuple[str, ...]:
     """Persist identity-only migrations for records written by older builds."""
-    from .runtime.execution.task_state_maintenance import migrate_task_state as _run
+    from krelcode.scheduling.runtime.execution.task_state_maintenance import migrate_task_state as _run
 
     directory = WorkspaceLayout.for_workspace(workspace).runtime_task_state_dir
     return _run(directory)
@@ -430,9 +423,7 @@ def migrate_task_state(workspace: Path) -> tuple[str, ...]:
 
 def quarantine_stale_task_state(workspace: Path) -> tuple[str, ...]:
     """Move task records this build cannot read into a timestamped backup."""
-    from .runtime.execution.task_state_maintenance import (
-        quarantine_task_state,
-    )
+    from krelcode.scheduling.runtime.execution.task_state_maintenance import quarantine_task_state
 
     directory = WorkspaceLayout.for_workspace(workspace).runtime_task_state_dir
     return quarantine_task_state(directory)
@@ -597,7 +588,7 @@ def check_session_history(path: Path) -> CheckResult:
     用户需要知道"能不能直接 resume"，而不是在首个请求里收到 provider 的 400。
     """
     from .core.messages import repair_history, unpaired_tool_calls
-    from .session.session_files import load_history_report
+    from krelcode.state.session.session_files import load_history_report
 
     target = Path(path).expanduser()
     if not target.is_file():
@@ -628,7 +619,7 @@ def repair_session_file(path: Path, *, apply: bool) -> tuple[str, ...]:
 
     from .core.codec import history_to_dicts
     from .core.messages import repair_history
-    from .session.session_files import load_history_report
+    from krelcode.state.session.session_files import load_history_report
 
     target = Path(path).expanduser()
     if not target.is_file():
@@ -722,7 +713,7 @@ def check_runtime(workspace: Path) -> CheckResult:
     """
     from .core.layout import WorkspaceLayout as _Layout
     from .contracts.runtime_snapshot import SnapshotSource
-    from .runtime.execution.runtime_snapshot import persisted_snapshot
+    from krelcode.scheduling.runtime.execution.runtime_snapshot import persisted_snapshot
 
     directory = _Layout.for_workspace(workspace).runtime_task_state_dir
     snapshot = persisted_snapshot(directory)

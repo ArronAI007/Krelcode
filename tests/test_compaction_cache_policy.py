@@ -5,11 +5,8 @@ from __future__ import annotations
 import json
 
 from krelcode.core.messages import Message
-from krelcode.llm.cache_policy import (
-    is_prompt_cache_suppressed,
-    suppress_prompt_cache,
-)
-from krelcode.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.cache_policy import is_prompt_cache_suppressed, suppress_prompt_cache
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
 
 
 def _body_has_cache_control(provider: AnthropicProvider) -> bool:

@@ -4,22 +4,17 @@ import asyncio
 import sys
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.mcp.supervisor import MCPSupervisor
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands import (
-    CommandKind,
-    CommandSource,
-    builtin_command_registry,
-    mcp_prompt_command_specs,
-)
-from krelcode.session.commands.handlers.extension_ops import _parse_prompt_arguments
-from krelcode.session.controller import SessionController
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import match_slash_commands, run_repl
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.mcp.supervisor import MCPSupervisor
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands import CommandKind, CommandSource, builtin_command_registry, mcp_prompt_command_specs
+from krelcode.state.session.commands.handlers.extension_ops import _parse_prompt_arguments
+from krelcode.state.session.controller import SessionController
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import match_slash_commands, run_repl
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
 STUB_SPEC = {"command": sys.executable, "args": [str(STUB)]}

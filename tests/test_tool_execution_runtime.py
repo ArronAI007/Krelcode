@@ -8,8 +8,8 @@ from typing import Mapping, Optional
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.tool.tool_turn import _governance_request
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.tool.tool_turn import _governance_request
 from krelcode.contracts.tool import (
     ToolContext,
     ToolDescriptor,
@@ -23,17 +23,11 @@ from krelcode.contracts.tool_execution import (
 )
 from krelcode.contracts.gateway_request import MCPGatewayRequest, MCPGatewayResult
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.runtime import (
-    ExecutionRuntimeRouter,
-    LocalToolRuntime,
-    MCPRuntime,
-    RemoteRuntime,
-    SandboxRuntime,
-)
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
+from krelcode.execution.tools.runtime import ExecutionRuntimeRouter, LocalToolRuntime, MCPRuntime, RemoteRuntime, SandboxRuntime
 
 
 class EchoTool:

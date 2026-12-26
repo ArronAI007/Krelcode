@@ -10,23 +10,19 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.usage import UsageTracker
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.usage import UsageTracker
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.errors import LLMError
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
-from krelcode.session.checkpoint import CheckpointManager
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy, SandboxPolicy
+from krelcode.state.session.checkpoint import CheckpointManager
 from krelcode.core.codec import history_to_dicts
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.approval import ApprovalBroker
-from krelcode.ui.repl import (
-    ReplControl,
-    TerminalSubmission,
-    run_repl,
-)
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.approval import ApprovalBroker
+from krelcode.interfaces.ui.repl import ReplControl, TerminalSubmission, run_repl
 
 
 class ScriptedInput:
@@ -95,7 +91,7 @@ def test_queue_command_shows_empty_queue_when_idle(tmp_path, capsys):
 
 
 def test_repl_persists_redacted_input_history(tmp_path):
-    from krelcode.ui.editor import InputHistory
+    from krelcode.interfaces.ui.editor import InputHistory
 
     class Redactor:
         def redact(self, text):
@@ -279,7 +275,7 @@ def test_undo_command_restores_file(tmp_path, capsys):
 
 def test_context_stats_and_refresh(tmp_path, capsys):
     from types import SimpleNamespace
-    from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
+    from krelcode.decision.agent.context.attachments import ContextAttachmentKind, attachment_id
 
     (tmp_path / "proj.py").write_text("x = 1", encoding="utf-8")
     loop = make_loop(tmp_path, scripted=["r1"])
@@ -326,7 +322,7 @@ class SlowToolProvider:
         self.calls = 0
 
     async def stream(self, messages, tools=None):
-        from krelcode.llm.base import StreamFinished
+        from krelcode.decision.llm.base import StreamFinished
         self.calls += 1
         n_assistant = sum(1 for m in messages if m.role == "assistant")
         if n_assistant == 0:
@@ -395,9 +391,7 @@ def test_thinking_can_expand_while_run_in_progress(tmp_path, capsys):
         model = "m"
 
         async def stream(self, messages, tools=None):
-            from krelcode.llm.base import (
-                StreamFinished, TextDelta, ThinkingDelta,
-            )
+            from krelcode.decision.llm.base import StreamFinished, TextDelta, ThinkingDelta
             yield ThinkingDelta("# 分析\n\n- 先检查缓存")
             await asyncio.sleep(0.2)
             yield TextDelta("最终回答")
@@ -429,7 +423,7 @@ def test_tool_output_can_expand_while_run_in_progress(tmp_path, capsys):
             self.calls = 0
 
         async def stream(self, messages, tools=None):
-            from krelcode.llm.base import StreamFinished
+            from krelcode.decision.llm.base import StreamFinished
             self.calls += 1
             if self.calls == 1:
                 msg = Message.assistant(tool_calls=[ToolCall("c1", "echo", {"m": "x"})])
@@ -516,7 +510,7 @@ def test_alt_enter_queues_next_prompt_and_runs_after_current_turn(tmp_path, caps
             self.calls = 0
 
         async def stream(self, messages, tools=None):
-            from krelcode.llm.base import StreamFinished
+            from krelcode.decision.llm.base import StreamFinished
             self.calls += 1
             if self.calls == 1:
                 await asyncio.sleep(0.12)
@@ -655,7 +649,7 @@ def test_repl_handles_background_approval_while_idle(tmp_path, capsys):
 def test_prompt_history_is_scoped_to_current_session(tmp_path) -> None:
     """↑/↓ 只翻阅当前对话：不同会话不得共享输入历史。"""
     from krelcode.core.layout import UserLayout
-    from krelcode.ui.history_paths import prompt_history_path
+    from krelcode.interfaces.ui.history_paths import prompt_history_path
 
     layout = UserLayout(tmp_path / ".krelcode")
     first = prompt_history_path("sessions/20261209-aaa.jsonl", layout=layout)
@@ -664,7 +658,7 @@ def test_prompt_history_is_scoped_to_current_session(tmp_path) -> None:
     assert first.name == "20261209-aaa.jsonl"
     assert first.parent == layout.root / "history"
 
-    from krelcode.ui.editor import InputHistory
+    from krelcode.interfaces.ui.editor import InputHistory
 
     a = InputHistory(path=first)
     a.add("只在 A 会话里的提示")
@@ -679,7 +673,7 @@ def test_prompt_history_env_override_still_shares_one_file(
     tmp_path, monkeypatch
 ) -> None:
     from krelcode.core.layout import UserLayout
-    from krelcode.ui.history_paths import prompt_history_path
+    from krelcode.interfaces.ui.history_paths import prompt_history_path
 
     shared = tmp_path / "shared-history.jsonl"
     monkeypatch.setenv("KRELCODE_HISTORY_FILE", str(shared))
@@ -690,7 +684,7 @@ def test_prompt_history_env_override_still_shares_one_file(
 
 def test_prompt_history_path_sanitizes_session_key(tmp_path) -> None:
     from krelcode.core.layout import UserLayout
-    from krelcode.ui.history_paths import prompt_history_path
+    from krelcode.interfaces.ui.history_paths import prompt_history_path
 
     layout = UserLayout(tmp_path / ".krelcode")
     path = prompt_history_path("../../etc/passwd", layout=layout)

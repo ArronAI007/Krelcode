@@ -28,13 +28,13 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.enterprise.audit import AuditConfig, ComplianceAuditor
+from krelcode.decision.enterprise.audit import AuditConfig, ComplianceAuditor
 from krelcode.observability.projection import EventProjector
 from krelcode.observability.settings import ObservabilityOptions
 from krelcode.observability.models import EventEnvelope
-from krelcode.agent.turn.model.model_turn import ModelTurnExecutor
-from krelcode.agent.turn.tool.tool_support import build_tool_execution_facts
-from krelcode.session.continuation import SessionContinuationAdapter
+from krelcode.decision.agent.turn.model.model_turn import ModelTurnExecutor
+from krelcode.decision.agent.turn.tool.tool_support import build_tool_execution_facts
+from krelcode.state.session.continuation import SessionContinuationAdapter
 from krelcode.contracts.task_lifecycle import TaskContinuation
 
 

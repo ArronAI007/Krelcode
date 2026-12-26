@@ -8,28 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context.context_source import ContextRequest, MemoryContextSource
-from krelcode.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_STATIC, TRUST_MANAGED
-from krelcode.agent.prompt.memory_contract import MEMORY_CONTRACT_ID, MEMORY_CONTRACT_PROMPT, memory_contract_fragment
-from krelcode.session.memory import (
-    MAX_INDEX_ENTRIES,
-    MAX_INDEX_LINE_CHARS,
-    MemoryScope,
-    MemoryStore,
-    MemoryType,
-    memory_topic_slug,
-    validate_memory_structure,
-)
-from krelcode.session.memory_candidates import (
-    AutoMemoryCoordinator,
-    MemoryCandidateDraft,
-    MemoryCandidateExtractor,
-    MemoryCandidateQueue,
-    MemoryCandidateTrigger,
-    MemoryTurnSnapshot,
-)
-from krelcode.safety.tool_context import ToolContext
-from krelcode.session.memory_tool import MemorySearchTool
+from krelcode.decision.agent.context.context_source import ContextRequest, MemoryContextSource
+from krelcode.decision.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_STATIC, TRUST_MANAGED
+from krelcode.decision.agent.prompt.memory_contract import MEMORY_CONTRACT_ID, MEMORY_CONTRACT_PROMPT, memory_contract_fragment
+from krelcode.state.session.memory import MAX_INDEX_ENTRIES, MAX_INDEX_LINE_CHARS, MemoryScope, MemoryStore, MemoryType, memory_topic_slug, validate_memory_structure
+from krelcode.state.session.memory_candidates import AutoMemoryCoordinator, MemoryCandidateDraft, MemoryCandidateExtractor, MemoryCandidateQueue, MemoryCandidateTrigger, MemoryTurnSnapshot
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.state.session.memory_tool import MemorySearchTool
 
 
 def make_store(tmp_path: Path) -> MemoryStore:

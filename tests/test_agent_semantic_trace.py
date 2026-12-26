@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from krelcode.agent.context.compaction_attempt import (
-    compaction_attempt_keys,
-    compaction_summary_attempt,
-)
+from krelcode.decision.agent.context.compaction_attempt import compaction_attempt_keys, compaction_summary_attempt
 from krelcode.core.events import RunFinished, RunStarted
 from krelcode.core.redact import SecretRedactor
 from krelcode.observability.models import EventEnvelope

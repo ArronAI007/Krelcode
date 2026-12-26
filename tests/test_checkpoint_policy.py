@@ -22,23 +22,19 @@ from krelcode.contracts.task_lifecycle import TaskEventCursor
 from krelcode.contracts.side_effects import SideEffectStatus
 from krelcode.contracts.state_pointers import ObjectReference
 from krelcode.contracts.waiting import WaitRecord
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.storage.checkpoint_metrics_store import (
-    LocalCheckpointMetricsStore,
-)
-from krelcode.storage.recovery_bundle_store import (
-    LocalTaskRecoveryBundleStore,
-)
-from krelcode.storage.object_references import LocalObjectReferenceRegistry
-from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.storage.checkpoint_metrics_store import LocalCheckpointMetricsStore
+from krelcode.state.storage.recovery_bundle_store import LocalTaskRecoveryBundleStore
+from krelcode.state.storage.object_references import LocalObjectReferenceRegistry
+from krelcode.state.storage.wait_store import LocalWaitRecordStore
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _task(task_id: str, *, parent_task_id: str = "") -> RuntimeTask:

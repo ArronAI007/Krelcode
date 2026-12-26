@@ -10,17 +10,8 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.state_objects import StateObjectStatus
-from krelcode.session.memory import (
-    MemoryLifecyclePolicy,
-    MemoryLifecycleReaper,
-    MemoryStore,
-    MemoryTombstoneBlocked,
-)
-from krelcode.session.memory_dream import (
-    DreamKind,
-    MemoryDreamCoordinator,
-    MemoryDreamStore,
-)
+from krelcode.state.session.memory import MemoryLifecyclePolicy, MemoryLifecycleReaper, MemoryStore, MemoryTombstoneBlocked
+from krelcode.state.session.memory_dream import DreamKind, MemoryDreamCoordinator, MemoryDreamStore
 
 
 def _store(root: Path) -> MemoryStore:

@@ -6,13 +6,13 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_contracts import ContextLayer
-from krelcode.agent.context.context_plan import ContextPlanSnapshot
-from krelcode.agent.context.context_policy import ContextBudgetPolicy
-from krelcode.agent.context.context_request import ContextRequest
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEngine
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_contracts import ContextLayer
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.decision.agent.context.context_policy import ContextBudgetPolicy
+from krelcode.decision.agent.context.context_request import ContextRequest
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEngine
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.asset import (
     AssetDeletionMode,
@@ -20,14 +20,14 @@ from krelcode.contracts.asset import (
     AssetScope,
 )
 from krelcode.contracts.knowledge_query import KnowledgeQuery
-from krelcode.governance.asset_registry import AssetDependencyGraph
-from krelcode.knowledge import LocalKnowledgeBase
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.memory import MemoryStore
-from krelcode.skills import SkillManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.governance.asset_registry import AssetDependencyGraph
+from krelcode.state.knowledge import LocalKnowledgeBase
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.memory import MemoryStore
+from krelcode.execution.skills import SkillManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class _StaticSource:

@@ -7,19 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.bootstrap.composition import build_loop, build_parser
-from krelcode.plugins import (
-    PluginManager,
-    PluginManifestError,
-    parse_manifest,
-)
-from krelcode.session.commands import builtin_command_registry
-from krelcode.session.controller import SessionController
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
+from krelcode.execution.plugins import PluginManager, PluginManifestError, parse_manifest
+from krelcode.state.session.commands import builtin_command_registry
+from krelcode.state.session.controller import SessionController
 from krelcode.contracts.tool import ToolSource
 
 
 PLUGIN_SOURCE = '''
-from krelcode.tools.base import ToolResult
+from krelcode.execution.tools.base import ToolResult
 
 class EchoTool:
     name = "echo"

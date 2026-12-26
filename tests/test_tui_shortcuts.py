@@ -6,15 +6,15 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import ToolCallCompleted
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
-from krelcode.session.input import InputEnvelope, InputKind, InputProcessor
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import run_repl
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy, SandboxPolicy
+from krelcode.state.session.input import InputEnvelope, InputKind, InputProcessor
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import run_repl
 
 
 def make_loop(tmp_path, *, policy=None) -> AgentLoop:
@@ -191,7 +191,7 @@ def test_empty_memory_shortcut_uses_one_line_hint(tmp_path, capsys):
 
 
 def test_exit_during_shell_approval_cancels_direct_task(tmp_path):
-    from krelcode.ui.approval import ApprovalBroker
+    from krelcode.interfaces.ui.approval import ApprovalBroker
 
     broker = ApprovalBroker()
     loop = make_loop(

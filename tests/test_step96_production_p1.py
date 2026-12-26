@@ -14,31 +14,22 @@ import krelcode.hooks as hooks_module
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.hooks import HookRunner, parse_hooks
-from krelcode.llm.base import (
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-)
-from krelcode.mcp.client import MCPClient, MCPError, MCPServerConfig
-from krelcode.mcp.oauth import OAuthTokenManager
-from krelcode.mcp.supervisor import MCPSupervisor
-from krelcode.mcp.tools import MCPListResourceTemplatesTool, discover_tools
-from krelcode.mcp.transport import MCPAuthRequired
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands import (
-    CommandRequest,
-    CommandSource,
-    builtin_command_registry,
-    sync_custom_commands,
-)
-from krelcode.session.commands.custom import CustomCommandManager
-from krelcode.session.commands.handlers.command_ops import handle_mcp
-from krelcode.session.commands.handlers.extension_ops import handle_custom_command
-from krelcode.subagent.definition import AgentDefinitionManager
-from krelcode.subagent.manager import SubagentManager
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished, TextDelta
+from krelcode.execution.mcp.client import MCPClient, MCPError, MCPServerConfig
+from krelcode.execution.mcp.oauth import OAuthTokenManager
+from krelcode.execution.mcp.supervisor import MCPSupervisor
+from krelcode.execution.mcp.tools import MCPListResourceTemplatesTool, discover_tools
+from krelcode.execution.mcp.transport import MCPAuthRequired
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands import CommandRequest, CommandSource, builtin_command_registry, sync_custom_commands
+from krelcode.state.session.commands.custom import CustomCommandManager
+from krelcode.state.session.commands.handlers.command_ops import handle_mcp
+from krelcode.state.session.commands.handlers.extension_ops import handle_custom_command
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
+from krelcode.scheduling.subagent.manager import SubagentManager
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class PagedClient(MCPClient):
@@ -430,7 +421,7 @@ def test_http_hook_parser_rejects_non_http_transport(tmp_path):
 
 
 def test_mcp_config_expands_environment_secrets(monkeypatch):
-    from krelcode.mcp.supervisor import config_from_spec
+    from krelcode.execution.mcp.supervisor import config_from_spec
 
     monkeypatch.setenv("MCP_TEST_TOKEN", "header-secret")
     monkeypatch.setenv("MCP_TEST_CLIENT_SECRET", "oauth-secret")
@@ -575,7 +566,7 @@ def test_subagent_definition_rejects_unknown_mcp_server(tmp_path):
 
 def test_subagent_model_resolver_reads_latest_parent_provider(monkeypatch):
     import krelcode.app as app_module
-    import krelcode.bootstrap.composition.subagents as resolver_module
+    import krelcode.scheduling.bootstrap.composition.subagents as resolver_module
 
     parent_state = SimpleNamespace(llm=CaptureProvider("first", "parent-1"))
     child = CaptureProvider("child", "model-x")

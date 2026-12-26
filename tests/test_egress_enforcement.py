@@ -8,11 +8,7 @@ from krelcode.contracts.egress import (
     EgressEnforcementEvidence,
     EgressEnforcementStatus,
 )
-from krelcode.safety.egress import (
-    EgressEnforcementError,
-    LocalEgressProxyBroker,
-    egress_enforcement_from_mapping,
-)
+from krelcode.execution.safety.egress import EgressEnforcementError, LocalEgressProxyBroker, egress_enforcement_from_mapping
 
 
 def _evidence() -> EgressEnforcementEvidence:

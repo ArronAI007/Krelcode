@@ -5,23 +5,23 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.bootstrap.composition import build_subagent_llm_resolver
+from krelcode.scheduling.bootstrap.composition import build_subagent_llm_resolver
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers import BUILTIN_HANDLERS
-from krelcode.session.commands.types import CommandRequest
-from krelcode.subagent.definition import AgentDefinitionManager
-from krelcode.subagent.instructions import build_subagent_instructions
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.model_aliases import resolve_agent_model_spec
-from krelcode.subagent.sidechain import read_sidechain
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers import BUILTIN_HANDLERS
+from krelcode.state.session.commands.types import CommandRequest
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
+from krelcode.scheduling.subagent.instructions import build_subagent_instructions
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.model_aliases import resolve_agent_model_spec
+from krelcode.scheduling.subagent.sidechain import read_sidechain
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 CLAUDE_AGENT_NAMES = {

@@ -10,15 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.tools import workspace_search
+from krelcode.execution.tools import workspace_search
 from krelcode.contracts.tool import TurnAbortSignal
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.grep import GrepTool
-from krelcode.tools.workspace_search import (
-    RipgrepExecutionError,
-    WorkspaceSearcher,
-    _ripgrep_pattern_compatible,
-)
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.grep import GrepTool
+from krelcode.execution.tools.workspace_search import RipgrepExecutionError, WorkspaceSearcher, _ripgrep_pattern_compatible
 
 
 RG_AVAILABLE = shutil.which("rg") is not None

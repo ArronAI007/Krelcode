@@ -11,10 +11,7 @@ from typing import List, Tuple
 
 import pytest
 
-from krelcode.runtime.execution.task_event_commit import (
-    JournalWriteError,
-    TaskEventCommitter,
-)
+from krelcode.scheduling.runtime.execution.task_event_commit import JournalWriteError, TaskEventCommitter
 
 
 def test_journal_sequence_monotonic_under_concurrency() -> None:

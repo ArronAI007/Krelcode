@@ -1,6 +1,6 @@
 """ui/approval 测试：输入解析（纯函数）。"""
 
-from krelcode.ui.approval import ALWAYS, NO, YES, parse_approval_input
+from krelcode.interfaces.ui.approval import ALWAYS, NO, YES, parse_approval_input
 
 
 def test_parse_yes_variants():

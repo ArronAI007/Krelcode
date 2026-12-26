@@ -9,13 +9,13 @@ from typing import Optional
 
 import pytest
 
-from krelcode.agent.turn.assemble.acceptance import acceptance_evidence_from_history
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.assemble.plan_verification import apply_plan_completion
-from krelcode.agent.turn.replay.progress import ProgressMonitor
-from krelcode.agent.turn.entry.query import QueryEvent
-from krelcode.agent.turn.replay.verification_chain import apply_verification_policy
-from krelcode.application.acceptance import DefaultAcceptanceEvaluator
+from krelcode.decision.agent.turn.assemble.acceptance import acceptance_evidence_from_history
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.assemble.plan_verification import apply_plan_completion
+from krelcode.decision.agent.turn.replay.progress import ProgressMonitor
+from krelcode.decision.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.replay.verification_chain import apply_verification_policy
+from krelcode.decision.application.acceptance import DefaultAcceptanceEvaluator
 from krelcode.contracts.acceptance import (
     AcceptanceResult,
     AcceptanceStatus,
@@ -54,15 +54,15 @@ from krelcode.contracts.verification import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.events import RecoveryDecided
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
 from krelcode.contracts.task_errors import (
     RuntimeSideEffectRecoveryRequired,
 )
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_side_effect_replay_fails_closed_for_unknown_effect() -> None:
@@ -468,10 +468,7 @@ def test_task_retry_reconciles_unknown_side_effect_before_retrying() -> None:
 
 
 def test_progress_monitor_from_config_and_fact_signal() -> None:
-    from krelcode.agent.turn.replay.progress import (
-        _observation_digest,
-        progress_monitor_from_config,
-    )
+    from krelcode.decision.agent.turn.replay.progress import _observation_digest, progress_monitor_from_config
     from krelcode.contracts.loop import Observation, ObservationSource, ObservationStatus
 
     monitor = progress_monitor_from_config(

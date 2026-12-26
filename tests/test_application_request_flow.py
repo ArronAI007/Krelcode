@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.turn.assemble.runtime_ports import effective_turn_limits
-from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.turn.entry.query import QueryEngine
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.assemble.runtime_ports import effective_turn_limits
+from krelcode.decision.agent.context.context_source import ContextRequest
+from krelcode.decision.agent.turn.entry.query import QueryEngine
 from krelcode.contracts.application import (
     ApplicationRequestFactory,
     TaskBudget,
@@ -21,14 +21,14 @@ from krelcode.contracts.application import (
 )
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.core.events import RunStarted
-from krelcode.daemon.server_agents import _daemon_application_request
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.repl_session import SessionPrompt
-from krelcode.session.stream_json_parse import parse_input_line
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.scheduling.daemon.server_agents import _daemon_application_request
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.repl_session import SessionPrompt
+from krelcode.state.session.stream_json_parse import parse_input_line
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 class CaptureContextSource:

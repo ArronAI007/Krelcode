@@ -7,29 +7,29 @@ import json
 import subprocess
 from pathlib import Path
 
-from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
-from krelcode.agent.context.compact_summary import CompactSummary
-from krelcode.agent.context import ContextOptions
-from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
-from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.rules import RuleLoader
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.context.working_context import WorkingContextStore
+from krelcode.decision.agent.context.attachments import ContextAttachmentKind, attachment_id
+from krelcode.decision.agent.context.compact_summary import CompactSummary
+from krelcode.decision.agent.context import ContextOptions
+from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot, history_digest
+from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.rules import RuleLoader
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.context.working_context import WorkingContextStore
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
-from krelcode.agent.context.context_checkpoint import ContextCheckpointCoordinator, ContextCheckpointStore, hash_tracked_files, restore_context_checkpoint, workspace_fingerprint
-from krelcode.session.controller import SessionController
-from krelcode.session.lifecycle import SessionLifecycle
-from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
-from krelcode.session.recorder import SessionRecorder
-from krelcode.session.restore import restore_session
-from krelcode.subagent.instructions import build_subagent_instructions
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.decision.agent.context.context_checkpoint_store import ContextCheckpointStore
+from krelcode.decision.agent.context.context_checkpoint import ContextCheckpointCoordinator, ContextCheckpointStore, hash_tracked_files, restore_context_checkpoint, workspace_fingerprint
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.lifecycle import SessionLifecycle
+from krelcode.state.session.memory import MemoryKind, MemoryScope, MemoryStore
+from krelcode.state.session.recorder import SessionRecorder
+from krelcode.state.session.restore import restore_session
+from krelcode.scheduling.subagent.instructions import build_subagent_instructions
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_loop(tmp_path: Path) -> AgentLoop:

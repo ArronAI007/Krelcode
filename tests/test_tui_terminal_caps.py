@@ -4,19 +4,10 @@ from __future__ import annotations
 
 import base64
 
-from krelcode.ui.terminal_markdown import render_inline
-from krelcode.ui.tui.graphemes import display_width, strip_ansi
-from krelcode.ui.tui.terminal_caps import (
-    TerminalCapabilities,
-    detect_capabilities,
-    format_hyperlink,
-    set_capabilities,
-)
-from krelcode.ui.tui.terminal_image import (
-    encode_kitty,
-    image_dimensions,
-    render_image,
-)
+from krelcode.interfaces.ui.terminal_markdown import render_inline
+from krelcode.interfaces.ui.tui.graphemes import display_width, strip_ansi
+from krelcode.interfaces.ui.tui.terminal_caps import TerminalCapabilities, detect_capabilities, format_hyperlink, set_capabilities
+from krelcode.interfaces.ui.tui.terminal_image import encode_kitty, image_dimensions, render_image
 
 
 def test_capability_detection_covers_known_and_unknown_terminals() -> None:

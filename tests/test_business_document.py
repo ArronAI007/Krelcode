@@ -12,11 +12,7 @@ from krelcode.contracts.business_document import (
     BusinessDocumentPatch,
     BusinessDocumentSchema,
 )
-from krelcode.storage.business_document_store import (
-    BusinessDocumentConflict,
-    BusinessDocumentPermissionError,
-    LocalBusinessDocumentStore,
-)
+from krelcode.state.storage.business_document_store import BusinessDocumentConflict, BusinessDocumentPermissionError, LocalBusinessDocumentStore
 
 
 def test_business_document_patch_is_durable_and_checkpoint_referenceable(

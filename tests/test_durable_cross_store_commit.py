@@ -8,10 +8,8 @@ import pytest
 
 from krelcode.contracts.durable_commit import DurableCommitStatus
 from krelcode.contracts.state_objects import CrossStoreCommitPlan
-from krelcode.runtime.state_consistency import (
-    DurableCrossStoreCommitCoordinator,
-)
-from krelcode.storage.durable_commit_store import LocalDurableCommitStore
+from krelcode.scheduling.runtime.state_consistency import DurableCrossStoreCommitCoordinator
+from krelcode.state.storage.durable_commit_store import LocalDurableCommitStore
 
 
 class SimulatedCrash(BaseException):

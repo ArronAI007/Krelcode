@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.mcp.client import MCPClient, MCPServerConfig
-from krelcode.mcp.sse_transport import SSETransport
-from krelcode.mcp.transport import MCPError
+from krelcode.execution.mcp.client import MCPClient, MCPServerConfig
+from krelcode.execution.mcp.sse_transport import SSETransport
+from krelcode.execution.mcp.transport import MCPError
 
 
 # -- Fake SSE 服务器（内存 connector）----------------------------------------------------

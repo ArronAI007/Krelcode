@@ -8,13 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.benchmarks.behavior_models import (
-    BehaviorCase,
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorOutcome,
-)
-from krelcode.benchmarks.behavior_runner import BehaviorBenchmarkRunner
+from krelcode.scheduling.benchmarks.behavior_models import BehaviorCase, BehaviorCheck, BehaviorMetric, BehaviorOutcome
+from krelcode.scheduling.benchmarks.behavior_runner import BehaviorBenchmarkRunner
 from krelcode.contracts.environment_models import (
     CleanupMode,
     CleanupPolicy,
@@ -38,16 +33,13 @@ from krelcode.contracts.environment_template import (
     EnvironmentTemplateStatus,
 )
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
-from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
-from krelcode.runtime.environment.pool import EnvironmentPool
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.storage.environment_template_store import (
-    EnvironmentTemplateRegistryError,
-    LocalEnvironmentTemplateRegistry,
-)
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.environment.pool import EnvironmentPool
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.state.storage.artifact_store import LocalArtifactStore
+from krelcode.state.storage.environment_template_store import EnvironmentTemplateRegistryError, LocalEnvironmentTemplateRegistry
 
 
 def _contract(*, metadata=None) -> EnvironmentContract:

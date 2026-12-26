@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.subagent.definition import AgentDefinitionManager
-from krelcode.subagent.limits import SubagentNestingRejected
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
+from krelcode.scheduling.subagent.limits import SubagentNestingRejected
 
 
 def _write_definition(path: Path, *, tools: str, name: str) -> None:
@@ -93,8 +93,8 @@ def test_message_explains_alternative(tmp_path: Path) -> None:
 
 def test_builtin_definitions_pass_same_validation() -> None:
     """T024：内置定义走同一校验（内置由代码维护，命中即缺陷）。"""
-    from krelcode.subagent.definition import builtin_agent_definitions
-    from krelcode.subagent.limits import assert_no_nesting
+    from krelcode.scheduling.subagent.definition import builtin_agent_definitions
+    from krelcode.scheduling.subagent.limits import assert_no_nesting
 
     definitions = builtin_agent_definitions()
     assert definitions
@@ -104,7 +104,7 @@ def test_builtin_definitions_pass_same_validation() -> None:
 
 def test_spawn_still_rejects_at_runtime() -> None:
     """派生期兜底不受装配期校验影响（手工注入仍被拒）。"""
-    from krelcode.subagent.limits import assert_no_nesting
+    from krelcode.scheduling.subagent.limits import assert_no_nesting
 
     with pytest.raises(SubagentNestingRejected):
         assert_no_nesting("nested", ("spawn_agent",))

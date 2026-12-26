@@ -11,12 +11,7 @@ import pytest
 from krelcode.core.codec import history_to_dicts
 from krelcode.core.messages import Message
 from krelcode.core.session_entries import EntryKind, SessionEntry
-from krelcode.session.entry_store import (
-    append_entry,
-    iter_entries,
-    load_history_projection,
-    migrate_history_to_entries,
-)
+from krelcode.state.session.entry_store import append_entry, iter_entries, load_history_projection, migrate_history_to_entries
 
 
 def _entry(entry_id: str, parent: str, text: str) -> SessionEntry:
@@ -116,7 +111,7 @@ def test_projected_history_is_repaired_before_provider(tmp_path: Path) -> None:
 
 def test_load_time_repair_is_recorded_in_branch(tmp_path: Path) -> None:
     """T034/FR-003：载入期修复要在**新分支**文件里留 repair 条目（源文件只读）。"""
-    from krelcode.session.recorder import SessionRecorder
+    from krelcode.state.session.recorder import SessionRecorder
 
     source = tmp_path / "source.jsonl"
     _write_snapshot(source, [Message.user("一")])

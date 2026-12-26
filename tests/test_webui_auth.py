@@ -14,8 +14,8 @@ import urllib.request
 
 import pytest
 
-from krelcode.webui.server import DashboardHTTPServer
-from krelcode.webui.store import DashboardStore
+from krelcode.interfaces.webui.server import DashboardHTTPServer
+from krelcode.interfaces.webui.store import DashboardStore
 
 TOKEN = "TEST-TOKEN-123"
 
@@ -98,7 +98,7 @@ def test_runs_without_events_are_not_reported_as_running(tmp_path) -> None:
     import json
     import time as time_module
 
-    from krelcode.webui.store import IDLE_GRACE_SECONDS, DashboardStore
+    from krelcode.interfaces.webui.store import IDLE_GRACE_SECONDS, DashboardStore
 
     runs_root = tmp_path / ".krelcode" / "observability" / "runs"
     run_dir = runs_root / "1700000000-aaaaaaaaaaaa"
@@ -138,7 +138,7 @@ def test_run_with_events_reports_running_and_counts(tmp_path) -> None:
     import json
     import time as time_module
 
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.store import DashboardStore
 
     run_dir = tmp_path / ".krelcode" / "observability" / "runs" / "1700000001-bbbbbbbbbbbb"
     run_dir.mkdir(parents=True)
@@ -195,8 +195,8 @@ def test_api_merges_live_cli_state(tmp_path) -> None:
     import time as time_module
     from http.cookiejar import CookieJar
 
-    from krelcode.webui.server import DashboardHTTPServer
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     run_dir = _run_dir(tmp_path, "1700000002-cccccccccccc", started=started)
@@ -233,7 +233,7 @@ def test_api_merges_live_cli_state(tmp_path) -> None:
 def test_api_without_live_provider_stays_disk_based(tmp_path) -> None:
     import time as time_module
 
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     _run_dir(tmp_path, "1700000003-dddddddddddd", started=started)
@@ -248,8 +248,8 @@ def test_events_can_be_filtered_by_trace_and_key_events(tmp_path) -> None:
     import time as time_module
     from http.cookiejar import CookieJar
 
-    from krelcode.webui.server import DashboardHTTPServer
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     run_id = "1700000004-eeeeeeeeeeee"
@@ -311,8 +311,8 @@ def test_trace_tree_groups_run_trace_turn_step_span(tmp_path) -> None:
     import time as time_module
     from http.cookiejar import CookieJar
 
-    from krelcode.webui.server import DashboardHTTPServer
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     run_id = "1700000005-ffffffffffff"
@@ -367,8 +367,8 @@ def test_trace_tree_can_filter_one_trace(tmp_path) -> None:
     import time as time_module
     from http.cookiejar import CookieJar
 
-    from krelcode.webui.server import DashboardHTTPServer
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     run_id = "1700000006-gggggggggggg"
@@ -405,8 +405,8 @@ def test_trace_tree_nests_spans_by_parent(tmp_path) -> None:
     import time as time_module
     from http.cookiejar import CookieJar
 
-    from krelcode.webui.server import DashboardHTTPServer
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     run_id = "1700000007-hhhhhhhhhhhh"
@@ -448,7 +448,7 @@ def test_trace_tree_nests_spans_by_parent(tmp_path) -> None:
 
 def test_trace_tree_breaks_cycles_and_cross_step_parents(tmp_path) -> None:
     """父链成环或父 span 不在同一 step 时，降级为根（不进入死循环）。"""
-    from krelcode.webui.event_filters import trace_tree
+    from krelcode.interfaces.webui.event_filters import trace_tree
 
     events = [
         {"run_id": "r", "sequence": 1, "timestamp": 1.0, "kind": "model",
@@ -482,8 +482,8 @@ def test_trace_export_is_a_downloadable_attachment(tmp_path) -> None:
     import time as time_module
     from http.cookiejar import CookieJar
 
-    from krelcode.webui.server import DashboardHTTPServer
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     run_id = "1700000008-iiiiiiiiiiii"
@@ -525,7 +525,7 @@ def test_trace_export_is_a_downloadable_attachment(tmp_path) -> None:
 
 
 def test_export_filename_is_sanitized(tmp_path) -> None:
-    from krelcode.webui.server import _export_name
+    from krelcode.interfaces.webui.server import _export_name
 
     name = _export_name("../../etc/passwd", "trace/../x", "trace")
     assert "/" not in name and ".." not in name
@@ -540,7 +540,7 @@ def test_trace_tree_links_to_timeline_highlight() -> None:
     """
     import pathlib
 
-    root = pathlib.Path(__file__).parent.parent / "src" / "krelcode" / "webui"
+    root = pathlib.Path(__file__).parent.parent / "src" / "krelcode" / "interfaces" / "webui"
     app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
     css = (root / "static" / "style.css").read_text(encoding="utf-8")
 
@@ -562,7 +562,7 @@ def test_timeline_row_links_back_to_trace_tree() -> None:
     """反向联动：时间线行点击要在 Trace 树里定位同一个 span（冒烟断言）。"""
     import pathlib
 
-    root = pathlib.Path(__file__).parent.parent / "src" / "krelcode" / "webui"
+    root = pathlib.Path(__file__).parent.parent / "src" / "krelcode" / "interfaces" / "webui"
     app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
     css = (root / "static" / "style.css").read_text(encoding="utf-8")
 
@@ -604,7 +604,7 @@ def _bundle_events(run_id: str) -> list[dict]:
 
 def test_failure_bundle_keeps_only_failing_traces() -> None:
     """最小复现包：只含 errors>0 的链路，带 payload，并说明截断情况。"""
-    from krelcode.webui.failure_bundle import build_failure_bundle
+    from krelcode.interfaces.webui.failure_bundle import build_failure_bundle
 
     run_id = "1700000009-jjjjjjjjjjjj"
     bundle = build_failure_bundle(
@@ -627,7 +627,7 @@ def test_failure_bundle_keeps_only_failing_traces() -> None:
 
 
 def test_failure_bundle_truncates_and_flags_it() -> None:
-    from krelcode.webui.failure_bundle import build_failure_bundle
+    from krelcode.interfaces.webui.failure_bundle import build_failure_bundle
 
     run_id = "1700000010-kkkkkkkkkkkk"
     events = _bundle_events(run_id) + [
@@ -650,8 +650,8 @@ def test_failure_bundle_downloads_as_attachment(tmp_path) -> None:
     import time as time_module
     from http.cookiejar import CookieJar
 
-    from krelcode.webui.server import DashboardHTTPServer
-    from krelcode.webui.store import DashboardStore
+    from krelcode.interfaces.webui.server import DashboardHTTPServer
+    from krelcode.interfaces.webui.store import DashboardStore
 
     started = time_module.time()
     run_id = "1700000011-llllllllllll"
@@ -715,7 +715,7 @@ def test_webui_hash_keeps_location_shareable() -> None:
 
     app = (
         pathlib.Path(__file__).parent.parent
-        / "src" / "krelcode" / "webui" / "static" / "app.js"
+        / "src" / "krelcode" / "interfaces" / "webui" / "static" / "app.js"
     ).read_text(encoding="utf-8")
 
     # 读：四个键都从 hash 解析
@@ -739,7 +739,7 @@ def test_webui_hash_keeps_location_shareable() -> None:
 
 def test_failure_bundle_payload_whitelist() -> None:
     """字段级白名单：诊断元信息带出，凭据与整段正文一律不带。"""
-    from krelcode.webui.failure_bundle import build_failure_bundle
+    from krelcode.interfaces.webui.failure_bundle import build_failure_bundle
 
     run_id = "1700000012-mmmmmmmmmmmm"
     events = [{
@@ -791,7 +791,7 @@ def payload_unforced(bundle: dict) -> dict:
 
 def test_failure_bundle_extra_keys_from_config() -> None:
     """``[webui].failure_bundle_keys`` 追加放行字段，凭据仍被拒。"""
-    from krelcode.webui.service import WebUIOptions
+    from krelcode.interfaces.webui.service import WebUIOptions
 
     options = WebUIOptions.from_args_and_config(
         argparse.Namespace(webui=True),

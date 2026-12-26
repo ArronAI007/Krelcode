@@ -20,20 +20,12 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .agent.prompt.cyber_risk import prepend_cyber_risk_prompt
-from .agent.turn.entry.loop import AgentLoop
-from .agent.prompt.prompt_surface import (
-    PromptSurfaceDescriptor,
-    PromptSurfaceKind,
-    prompt_content_hash,
-)
-from .agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
-from .agent.prompt.prompt_surface_contract import (
-    REVIEW_SURFACE_CONTRACT,
-    PromptSurfaceExecutor,
-    observe_surface_result,
-)
-from .agent.usage import UsageTracker
+from krelcode.decision.agent.prompt.cyber_risk import prepend_cyber_risk_prompt
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, prompt_content_hash
+from krelcode.decision.agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
+from krelcode.decision.agent.prompt.prompt_surface_contract import REVIEW_SURFACE_CONTRACT, PromptSurfaceExecutor, observe_surface_result
+from krelcode.decision.agent.usage import UsageTracker
 from .core.evidence import InstructionSource, SourceRole
 from .core.tokens import estimate_text_tokens
 from .contracts.prompt_surface import PromptSurfaceResult
@@ -41,20 +33,20 @@ from .core.events import EventBus, PermissionDenied, ToolCallCompleted
 from krelcode.core.events import AgentEvent
 from .core.redact import SecretRedactor
 from .core.textutil import truncate_middle
-from .llm.base import LLMProvider
-from .llm.providers.mock import MockProvider
-from .llm.registry import create_provider, resolve_settings
-from .llm.retry import RetryPolicy, RetryingProvider
-from .safety.policy import SandboxPolicy
+from krelcode.decision.llm.base import LLMProvider
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.decision.llm.registry import create_provider, resolve_settings
+from krelcode.decision.llm.retry import RetryPolicy, RetryingProvider
+from krelcode.execution.safety.policy import SandboxPolicy
 from .contracts.tool import ToolContext
 from .contracts.tool import PermissionMode, RunMode, RuntimeSnapshot
-from .tools.builtin.find_refs import FindRefsTool
-from .tools.builtin.glob import GlobTool
-from .tools.builtin.grep import GrepTool
-from .tools.builtin.read_file import ReadFileTool
-from .tools.builtin.repo_map import RepoMapTool
-from .tools.builtin.tool_search import ToolSearchTool
-from .tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.find_refs import FindRefsTool
+from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.grep import GrepTool
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.repo_map import RepoMapTool
+from krelcode.execution.tools.builtin.tool_search import ToolSearchTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 MAX_DIFF_CHARS = 100_000
 
@@ -108,7 +100,7 @@ def readonly_tools() -> List[Any]:
 
 async def _git_diff(root: Path, staged: bool) -> Tuple[str, str]:
     """返回 (diff 文本, 未跟踪文件列表文本)；非仓库时 diff 为空。"""
-    from .agent.context import _git   # 复用失败安全的 git runner
+    from krelcode.decision.agent.context import _git   # 复用失败安全的 git runner
     args = ["diff", "--cached"] if staged else ["diff", "HEAD"]
     diff = await _git(root, *args) or ""
     status = await _git(root, "status", "--porcelain") or ""

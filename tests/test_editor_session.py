@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from krelcode.ui.tui.editor_session import EditSession
+from krelcode.interfaces.ui.tui.editor_session import EditSession
 
 
 def test_undo_redo_round_trips_text_and_cursor() -> None:
@@ -78,8 +78,8 @@ def test_visual_up_down_moves_within_wrapped_input() -> None:
 
 
 def test_click_input_cursor_uses_prompt_hit_test() -> None:
-    from krelcode.ui.tui.editor_session import click_input_cursor
-    from krelcode.ui.tui.mouse import MouseEvent
+    from krelcode.interfaces.ui.tui.editor_session import click_input_cursor
+    from krelcode.interfaces.ui.tui.mouse import MouseEvent
 
     class Prompt:
         def input_click(self, event):

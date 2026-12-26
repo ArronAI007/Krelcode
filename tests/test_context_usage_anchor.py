@@ -7,25 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.context.context_usage import build_context_usage_snapshot
-from krelcode.agent.prompts import build_system_prompt
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
+from krelcode.decision.agent.context.context_usage import build_context_usage_snapshot
+from krelcode.decision.agent.prompts import build_system_prompt
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.replay.loop_state import AgentLoopTerminated
 from krelcode.contracts.loop import LoopTerminationReason
 from krelcode.contracts.tool import ToolResult
 from krelcode.core.events import EventBus
 from krelcode.core.errors import LLMHTTPError
 from krelcode.core.messages import Message
-from krelcode.llm.base import (
-    FINISH_STOP,
-    LLMProvider,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-)
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.base import FINISH_STOP, LLMProvider, ProviderCapabilities, StreamFinished, TextDelta
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_usage_ratio_scales_heuristic_estimate() -> None:

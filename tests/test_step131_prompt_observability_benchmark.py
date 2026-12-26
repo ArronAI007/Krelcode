@@ -6,27 +6,18 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, PromptSurfaceRegistry, prompt_content_hash
-from krelcode.agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
-from krelcode.benchmarks import (
-    BEHAVIOR_CASES,
-    BehaviorBenchmarkRunner,
-    BehaviorReport,
-    BehaviorTrialResult,
-    ToolObservation,
-)
-from krelcode.benchmarks import prompt as benchmark_prompt
-from krelcode.benchmarks.report_store import (
-    load_behavior_report_summary,
-    save_behavior_report,
-)
-from krelcode.entrypoints.main import main as full_cli_main
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, PromptSurfaceRegistry, prompt_content_hash
+from krelcode.decision.agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
+from krelcode.scheduling.benchmarks import BEHAVIOR_CASES, BehaviorBenchmarkRunner, BehaviorReport, BehaviorTrialResult, ToolObservation
+from krelcode.scheduling.benchmarks import prompt as benchmark_prompt
+from krelcode.scheduling.benchmarks.report_store import load_behavior_report_summary, save_behavior_report
+from krelcode.scheduling.entrypoints.main import main as full_cli_main
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _loop(tmp_path: Path) -> AgentLoop:

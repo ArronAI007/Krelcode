@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.turn.entry.runtime_adapter import as_turn_control
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.runtime_adapter import as_turn_control
 from krelcode.contracts.credentials import CredentialUseRequest
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
@@ -31,15 +31,15 @@ from krelcode.contracts.identity import RuntimeSandboxBinding
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.tool import ToolContext, ToolServices
-from krelcode.runtime.environment import LocalEnvironmentProvisioner
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.credentials import LocalCredentialBroker
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.builtin.write_file import WriteFileTool
+from krelcode.scheduling.runtime.environment import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.credentials import LocalCredentialBroker
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
 
 
 def _contract(kind: EnvironmentKind = EnvironmentKind.ISOLATED_WORKSPACE):

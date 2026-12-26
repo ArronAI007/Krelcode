@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 from krelcode.core.messages import Message, ToolCall
-from krelcode.session.branch_summary import (
-    BRANCH_SUMMARY_PREFIX,
-    abandoned_suffix,
-    summarize_branch,
-)
+from krelcode.state.session.branch_summary import BRANCH_SUMMARY_PREFIX, abandoned_suffix, summarize_branch
 
 
 def test_summarize_branch_extracts_goal_progress_and_files() -> None:

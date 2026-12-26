@@ -10,14 +10,8 @@ import asyncio
 
 import pytest
 
-from krelcode.bootstrap.application_stages.context import BuildStageError
-from krelcode.bootstrap.composition.event_delivery import (
-    CRITICAL_SUBSCRIBERS,
-    SubscriberPolicies,
-    bind_subscriber,
-    policies_for,
-    require_ready,
-)
+from krelcode.scheduling.bootstrap.application_stages.context import BuildStageError
+from krelcode.scheduling.bootstrap.composition.event_delivery import CRITICAL_SUBSCRIBERS, SubscriberPolicies, bind_subscriber, policies_for, require_ready
 from krelcode.core.event_dispatch import (
     EventDeliveryError,
     SubscriberPolicy,

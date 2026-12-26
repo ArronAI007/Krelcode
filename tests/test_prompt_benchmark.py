@@ -7,15 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.benchmarks import (
-    BENCHMARK_CASES,
-    PROMPT_BENCHMARK_SCHEMA_VERSION,
-    PromptBenchmarkMetric,
-    PromptBenchmarkMode,
-    PromptBenchmarkRunner,
-    main,
-)
-from krelcode.benchmarks import prompt as benchmark_prompt
+from krelcode.scheduling.benchmarks import BENCHMARK_CASES, PROMPT_BENCHMARK_SCHEMA_VERSION, PromptBenchmarkMetric, PromptBenchmarkMode, PromptBenchmarkRunner, main
+from krelcode.scheduling.benchmarks import prompt as benchmark_prompt
 
 
 @pytest.fixture(scope="module")

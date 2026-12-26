@@ -6,25 +6,15 @@ import json
 
 import pytest
 
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import AcceptanceEvaluated, AgentEvent, ApprovalRequested, ErrorOccurred, HookTriggered, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunCancelled, RunFinished, RunStarted, SecurityDecisionRecorded, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
 from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextCompressed, ContextDropped, ContextMicrocompacted, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message, ToolCall
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.session.stream_json_parse import StreamJsonProtocolError
-from krelcode.session.stream_json_parse import parse_input_line
-from krelcode.session.stream_json_schema import (
-    INPUT_EVENT_SCHEMAS,
-    OUTPUT_EVENT_SCHEMAS,
-    STREAM_JSON_PROTOCOL_NAME,
-    STREAM_JSON_PROTOCOL_VERSION,
-    STREAM_JSON_SCHEMA_VERSION,
-    StreamJsonSchemaError,
-    stream_json_schema_document,
-    validate_input_message,
-    validate_stream_event,
-)
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.state.session.stream_json_parse import StreamJsonProtocolError
+from krelcode.state.session.stream_json_parse import parse_input_line
+from krelcode.state.session.stream_json_schema import INPUT_EVENT_SCHEMAS, OUTPUT_EVENT_SCHEMAS, STREAM_JSON_PROTOCOL_NAME, STREAM_JSON_PROTOCOL_VERSION, STREAM_JSON_SCHEMA_VERSION, StreamJsonSchemaError, stream_json_schema_document, validate_input_message, validate_stream_event
 
 
 def metadata() -> StreamJsonMetadata:

@@ -101,7 +101,7 @@ must occur at the beginning of the file`（一次造成 179 个收集错误）�
 
 ### 2.2 保留原有导入风格（相对 vs 绝对）
 
-原导入是 `from krelcode.agent.turn.runtime_state import X`（绝对）就重写成绝对；
+原导入是 `from krelcode.decision.agent.turn.runtime_state import X`（绝对）就重写成绝对；
 原导入是 `from .runtime_state import X`（相对，且文件确实在该包内）才用相对。
 在测试文件里生成相对导入会得到
 `ModuleNotFoundError: attempted relative import with no known parent package`
@@ -155,13 +155,13 @@ python -m mypy
 
 ### 3.1 映射必须来自门面的**自身陈述**，不能来自 `new_imports`
 
-反例（真实事故）：`src/krelcode/tools/base.py` 的清单写
+反例（真实事故）：`src/krelcode/execution/tools/base.py` 的清单写
 
 ```toml
 new_imports = ["krelcode.contracts.tool"]
 ```
 
-但它实际从 `krelcode.safety.tool_context` 再导出 `ToolContext`——那是个
+但它实际从 `krelcode.execution.safety.tool_context` 再导出 `ToolContext`——那是个
 `__post_init__` 会自动挂载 `ExecutionSandbox` 的子类。
 
 按"单目标 → 所有名字都指向该目标"机械重写后，148 个文件的 `ToolContext`
@@ -174,19 +174,19 @@ vs `safety.tool_context.ToolContext`）时必须以后者的**实际来源**为�
 
 ### 3.2 冻结的治理契约会 pin 住**文件路径**
 
-`src/krelcode/benchmarks/acceptance_models.py` 把门面文件路径当作 evidence
-artifact（`src/krelcode/tools/base.py`、`src/krelcode/agent/prompt_assembler.py` …），
+`src/krelcode/scheduling/benchmarks/acceptance_models.py` 把门面文件路径当作 evidence
+artifact（`src/krelcode/execution/tools/base.py`、`src/krelcode/decision/agent/prompt_assembler.py` …），
 并由 `tests/test_step112_final_acceptance.py` 用 hash 冻结。删除这些门面会让
 验收契约失败：
 
 ```
-AssertionError: ('secret-path-protection', 'src/krelcode/tools/secret_guard.py')
+AssertionError: ('secret-path-protection', 'src/krelcode/execution/tools/secret_guard.py')
 ```
 
 退休前先扫一遍：
 
 ```bash
-grep -rn "src/krelcode/[a-z_/]*\.py" --include='*.py' src/krelcode/benchmarks/ | grep -v pycache
+grep -rn "src/krelcode/[a-z_/]*\.py" --include='*.py' src/krelcode/scheduling/benchmarks/ | grep -v pycache
 ```
 
 被 pin 的门面要么保留，要么连同验收契约的 hash 一起做一次**评审过的**变更。
@@ -476,7 +476,7 @@ PRAGMA/语句才允许让调用失败。**
 3. **包内相对导入**：同阶段保持 `.module`，跨阶段改 `..<phase>.<module>`，指向包外的
    （`...contracts.x`）层级 +1。**不要**把相对导入改写成绝对导入——风格混用后读者更
    难判断"这是同包还是跨包"；
-4. **包外导入**：`krelcode.agent.turn.<m>` → `...turn.<phase>.<m>`，也包含
+4. **包外导入**：`krelcode.decision.agent.turn.<m>` → `...turn.<phase>.<m>`，也包含
    `from ..agent.turn.<m>` 这种相对形式（要重算点号）；
 5. 更新 `turn_phases.toml` 路径语义、`baseline.toml` 路径、
    `compatibility_facades.toml` 的 `new_imports`、文档里的路径表；
@@ -615,8 +615,8 @@ O(n²)。用"偏移 + 尾部解析"替换全量解析，语义完全不变。
 
 | 顺序 | 文件（相对 `src/krelcode/`） | 当前上限 | 状态 / 拆分方向 |
 |---|---|---|---|
-| 1 | `src/krelcode/agent/turn/entry/runtime.py` | 664 | 已完成拆分（≤800，基线条目已移除）：会话/任务状态与事件投影 → `runtime_session_validation.py`，工作区/发布/容量 → `model/runtime_capacity.py`，等待控制 → `tool/runtime_wait_control.py` |
-| 2 | `src/krelcode/runtime/execution/task_runtime.py` | 688 | 已完成拆分（≤800，基线条目已移除）：恢复/提交/事件投影 → `task_runtime_recovery.py` / `task_runtime_persistence.py`，提交与生命周期 → `task_runtime_support.py` / `task_runtime_leases.py` |
+| 1 | `src/krelcode/decision/agent/turn/entry/runtime.py` | 664 | 已完成拆分（≤800，基线条目已移除）：会话/任务状态与事件投影 → `runtime_session_validation.py`，工作区/发布/容量 → `model/runtime_capacity.py`，等待控制 → `tool/runtime_wait_control.py` |
+| 2 | `src/krelcode/scheduling/runtime/execution/task_runtime.py` | 688 | 已完成拆分（≤800，基线条目已移除）：恢复/提交/事件投影 → `task_runtime_recovery.py` / `task_runtime_persistence.py`，提交与生命周期 → `task_runtime_support.py` / `task_runtime_leases.py` |
 | 3 | `[file_size.limits]` 其余条目 | 见基线 | 按基线声明顺序逐个拆分（`gateway/llm.py`、`session/memory_storage.py` 等） |
 
 `tests/test_architecture_ratchet.py` 会检查待办文档与基线指针存在，避免待办再退化回

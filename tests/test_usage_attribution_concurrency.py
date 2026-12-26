@@ -5,9 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.bootstrap.composition.gateways import (
-    configured_agent_gateway_quota,
-)
+from krelcode.scheduling.bootstrap.composition.gateways import configured_agent_gateway_quota
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.attribution import UsageAttribution, stable_project_id
 from krelcode.contracts.budget import (
@@ -23,14 +21,9 @@ from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.gateway.quota import InMemoryTenantQuota
-from krelcode.runtime.execution.fair_scheduler import LocalFairTaskScheduler
-from krelcode.runtime.execution.task_state_store import (
-    state_from_mapping,
-    state_to_mapping,
-    task_from_mapping,
-    task_to_mapping,
-)
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.runtime.execution.fair_scheduler import LocalFairTaskScheduler
+from krelcode.scheduling.runtime.execution.task_state_store import state_from_mapping, state_to_mapping, task_from_mapping, task_to_mapping
 
 
 def test_usage_attribution_keeps_auth_and_finance_dimensions_separate(

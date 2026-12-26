@@ -8,8 +8,8 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor, StreamingRedactor
-from krelcode.session.recorder import SessionRecorder
-from krelcode.ui.render import StreamRenderer
+from krelcode.state.session.recorder import SessionRecorder
+from krelcode.interfaces.ui.render import StreamRenderer
 
 
 class Buffer:

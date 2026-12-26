@@ -8,9 +8,9 @@ import pytest
 from fakes import FakeTransport, sse
 from krelcode.core.errors import ConfigError, LLMHTTPError
 from krelcode.core.messages import INVALID_ARGUMENTS_KEY, Message, ToolCall
-from krelcode.llm import collect
-from krelcode.llm.base import FINISH_STOP, FINISH_TOOLS, StreamFinished, TextDelta
-from krelcode.llm.providers.openai import OpenAIProvider, to_openai_messages
+from krelcode.decision.llm import collect
+from krelcode.decision.llm.base import FINISH_STOP, FINISH_TOOLS, StreamFinished, TextDelta
+from krelcode.decision.llm.providers.openai import OpenAIProvider, to_openai_messages
 
 TOOLS = [{"name": "read_file", "description": "读文件", "parameters": {"type": "object"}}]
 
@@ -182,7 +182,7 @@ def test_openai_cached_tokens_normalized_anthropic_style():
 
 
 def test_openai_cached_tokens_cost_no_double_count():
-    from krelcode.agent.pricing import estimate_cost
+    from krelcode.decision.agent.pricing import estimate_cost
     cached_usage = {"input_tokens": 20, "output_tokens": 20,
                     "cache_read": 80, "total_tokens": 120}
     plain_usage = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}

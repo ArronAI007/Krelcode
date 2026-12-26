@@ -6,17 +6,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from krelcode.core.settings import Settings
-from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
-from krelcode.tools.builtin.database_migration import MigrationOptions
-from krelcode.tools.builtin.notebook import NotebookOptions
-from krelcode.tools.catalog_control import ToolCatalogControlPlane
-from krelcode.tools.catalog_profiles import apply_catalog_policy
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_definition_trust import ToolDefinitionTrustStore
+from krelcode.execution.tools.builtin.database_migration import MigrationOptions
+from krelcode.execution.tools.builtin.notebook import NotebookOptions
+from krelcode.execution.tools.catalog_control import ToolCatalogControlPlane
+from krelcode.execution.tools.catalog_profiles import apply_catalog_policy
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _registry() -> ToolRegistry:
-    from krelcode.bootstrap.composition.tools import default_tools
-    from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
+    from krelcode.scheduling.bootstrap.composition.tools import default_tools
+    from krelcode.execution.browser.runtime import BrowserOptions, BrowserRuntime
 
     return ToolRegistry(default_tools(
         browser_runtime=BrowserRuntime.from_options(BrowserOptions()),

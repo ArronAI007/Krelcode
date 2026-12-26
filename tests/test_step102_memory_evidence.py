@@ -8,21 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context.attachments import mcp_instructions_attachment
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.context.context_source import ContextRequest, MemoryContextSource, RetrievedMemoryContextSource
+from krelcode.decision.agent.context.attachments import mcp_instructions_attachment
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_inspection import ContextInspectionService
+from krelcode.decision.agent.context.context_source import ContextRequest, MemoryContextSource, RetrievedMemoryContextSource
 from krelcode.core.evidence import EvidenceRecord, EvidenceSource, InstructionSource, SourceRole, evidence_metadata, instruction_source_for, render_evidence_set
-from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
-from krelcode.agent.prompt.fragments import LAYER_L3_PROJECT_RULES, LAYER_L4_AGENT_STYLE, LAYER_L7_EVIDENCE, PromptFragment, PromptFragmentRegistry, STABILITY_STATIC, STABILITY_TURN, TRUST_PROJECT, TRUST_UNTRUSTED, base_fragment
-from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.context.context_checkpoint import render_memory_context
-from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
-from krelcode.subagent.instructions import (
-    InstructionBundle,
-    InstructionLayer,
-    render_relevant_memory,
-)
+from krelcode.decision.agent.turn.assemble.runtime_state_models import AgentRuntimeState
+from krelcode.decision.agent.prompt.fragments import LAYER_L3_PROJECT_RULES, LAYER_L4_AGENT_STYLE, LAYER_L7_EVIDENCE, PromptFragment, PromptFragmentRegistry, STABILITY_STATIC, STABILITY_TURN, TRUST_PROJECT, TRUST_UNTRUSTED, base_fragment
+from krelcode.decision.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.decision.agent.context.context_checkpoint import render_memory_context
+from krelcode.state.session.memory import MemoryKind, MemoryScope, MemoryStore
+from krelcode.scheduling.subagent.instructions import InstructionBundle, InstructionLayer, render_relevant_memory
 
 
 def make_store(tmp_path: Path) -> MemoryStore:

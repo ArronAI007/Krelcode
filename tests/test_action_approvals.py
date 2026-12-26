@@ -32,15 +32,10 @@ from krelcode.contracts.tool import (
 from krelcode.contracts.tool_execution import ActionRequest, ToolExecutionResult
 from krelcode.core.events import ApprovalRequested, EventBus
 from krelcode.core.messages import ToolCall
-from krelcode.governance.control_plane import DefaultControlPlane
-from krelcode.safety.approval_context import (
-    build_action_approval_request,
-    grant_approval,
-    validate_approval_grant,
-    verify_action_effect,
-)
-from krelcode.safety.policy import ToolPermissionPolicy
-from krelcode.ui.approval import ApprovalBroker
+from krelcode.decision.governance.control_plane import DefaultControlPlane
+from krelcode.execution.safety.approval_context import build_action_approval_request, grant_approval, validate_approval_grant, verify_action_effect
+from krelcode.execution.safety.policy import ToolPermissionPolicy
+from krelcode.interfaces.ui.approval import ApprovalBroker
 
 
 def _descriptor() -> ToolDescriptor:

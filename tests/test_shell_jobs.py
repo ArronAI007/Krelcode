@@ -14,9 +14,9 @@ import time
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.usage import UsageTracker
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.usage import UsageTracker
 from krelcode.core.events import (
     EventBus,
     RunStarted,
@@ -26,32 +26,20 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.jobs import (
-    ShellJobError,
-    ShellJobManager,
-    ShellJobStatus,
-)
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
-from krelcode.safety.sandbox import SandboxedCommand
-from krelcode.session.commands import CommandRequest, builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.command_ops import handle_jobs
-from krelcode.session.recorder import SessionRecorder
-from krelcode.session.stream_json import (
-    StreamJsonEncoder,
-    StreamJsonMetadata,
-)
-from krelcode.session.stream_json_runner import run_stream_json_session
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.job_tools import (
-    JobKillTool,
-    JobListTool,
-    JobOutputTool,
-    JobStartTool,
-)
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import run_repl
+from krelcode.scheduling.jobs import ShellJobError, ShellJobManager, ShellJobStatus
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy, SandboxPolicy
+from krelcode.execution.safety.sandbox import SandboxedCommand
+from krelcode.state.session.commands import CommandRequest, builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.command_ops import handle_jobs
+from krelcode.state.session.recorder import SessionRecorder
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.state.session.stream_json_runner import run_stream_json_session
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.job_tools import JobKillTool, JobListTool, JobOutputTool, JobStartTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import run_repl
 
 
 class ScriptedInput:

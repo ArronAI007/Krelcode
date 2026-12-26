@@ -8,12 +8,12 @@ import pytest
 from fakes import FakeTransport, sse
 from krelcode.core.errors import LLMError, LLMHTTPError
 from krelcode.core.messages import Message
-from krelcode.llm import collect
-from krelcode.llm.base import StreamFinished, TextDelta
-from krelcode.llm.providers.anthropic import AnthropicProvider
-from krelcode.llm.providers.gemini import GeminiProvider
-from krelcode.llm.providers.openai import OpenAIProvider
-from krelcode.llm.retry import RETRY_AFTER_HARD_CAP, RetryPolicy, RetryingProvider
+from krelcode.decision.llm import collect
+from krelcode.decision.llm.base import StreamFinished, TextDelta
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.providers.gemini import GeminiProvider
+from krelcode.decision.llm.providers.openai import OpenAIProvider
+from krelcode.decision.llm.retry import RETRY_AFTER_HARD_CAP, RetryPolicy, RetryingProvider
 
 
 # -- Retry-After 解析 -----------------------------------------------------------------------------
@@ -45,7 +45,7 @@ def test_providers_propagate_retry_after_header():
 class FlakyProvider:
     name = "flaky"
     model = "m"
-    from krelcode.llm.base import ProviderCapabilities
+    from krelcode.decision.llm.base import ProviderCapabilities
     capabilities = ProviderCapabilities()
 
     def __init__(self, errors):
@@ -151,7 +151,7 @@ def test_gemini_generation_config_section():
 
 
 def test_registry_generation_passthrough(monkeypatch):
-    from krelcode.llm.registry import create_provider, resolve_settings
+    from krelcode.decision.llm.registry import create_provider, resolve_settings
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     config = {"providers": {"openai": {"generation": {"temperature": 0.7}}}}
     settings = resolve_settings(provider="openai", config=config)

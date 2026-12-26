@@ -7,31 +7,23 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.events import EventBus, RunCancelled
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.core.codec import history_to_dicts
-from krelcode.session.bootstrap import setup_session
-from krelcode.session.commands import builtin_command_registry
-from krelcode.session.controller import SessionController
-from krelcode.session.export import export_native_session
-from krelcode.session.lifecycle import (
-    SessionConfirmationRequired,
-    SessionLifecycle,
-    SessionLifecycleError,
-)
-from krelcode.session.memory import MemoryStore
-from krelcode.session.manager import (
-    append_session_metadata,
-    inspect_session,
-    search_sessions,
-)
-from krelcode.session.recorder import SessionRecorder, load_history
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.state.session.bootstrap import setup_session
+from krelcode.state.session.commands import builtin_command_registry
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.export import export_native_session
+from krelcode.state.session.lifecycle import SessionConfirmationRequired, SessionLifecycle, SessionLifecycleError
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.manager import append_session_metadata, inspect_session, search_sessions
+from krelcode.state.session.recorder import SessionRecorder, load_history
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_loop(tmp_path: Path) -> AgentLoop:

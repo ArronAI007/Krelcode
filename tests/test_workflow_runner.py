@@ -40,20 +40,11 @@ from krelcode.contracts.workflow_execution import (
     WorkflowNodeExecutionStatus,
     WorkflowNodeSubmissionFactoryPort,
 )
-from krelcode.governance.authority_lifecycle import (
-    InMemoryWorkflowCheckpointBindingStore,
-)
-from krelcode.runtime.execution import (
-    InMemoryWorkflowNodeExecutionStore,
-    LocalWorkflowNodeExecutionStore,
-    LocalTaskRuntime,
-    LocalWorkflowRunner,
-    TemplateWorkflowSubmissionFactory,
-    WaitStoreWorkflowWaitResolver,
-)
-from krelcode.session.state import SessionViewState
-from krelcode.storage import LocalWorkflowCheckpointBindingStore
-from krelcode.ui.repl_surface import format_plan_lines
+from krelcode.decision.governance.authority_lifecycle import InMemoryWorkflowCheckpointBindingStore
+from krelcode.scheduling.runtime.execution import InMemoryWorkflowNodeExecutionStore, LocalWorkflowNodeExecutionStore, LocalTaskRuntime, LocalWorkflowRunner, TemplateWorkflowSubmissionFactory, WaitStoreWorkflowWaitResolver
+from krelcode.state.session.state import SessionViewState
+from krelcode.state.storage import LocalWorkflowCheckpointBindingStore
+from krelcode.interfaces.ui.repl_surface import format_plan_lines
 from krelcode.observability.metric_export import InMemoryMetricExporter
 
 
@@ -802,15 +793,13 @@ def test_plan_view_exposes_wait_retry_checkpoint_and_cancel_reason() -> None:
 def test_agent_runtime_explicit_plan_workflow_dispatch(tmp_path) -> None:
     from dataclasses import replace as dc_replace
 
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.bootstrap.application_stages.core_execution import (
-        wire_plan_workflow_driver,
-    )
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.scheduling.bootstrap.application_stages.core_execution import wire_plan_workflow_driver
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     async def scenario() -> None:
         loop = AgentLoop(
@@ -856,7 +845,7 @@ def test_agent_runtime_explicit_plan_workflow_dispatch(tmp_path) -> None:
         state = task_runtime.inspect(execute_node.runtime_task_id)
         assert state.parent_task_id == ""
         assert state.root_task_id == execute_node.runtime_task_id
-        from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+        from krelcode.scheduling.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
         snapshot_tasks = TaskRuntimeSnapshot(task_runtime).snapshot().tasks
         assert snapshot_tasks is not None
         assert snapshot_tasks.children_pending == 0
@@ -882,17 +871,15 @@ def test_agent_runtime_explicit_plan_workflow_dispatch(tmp_path) -> None:
 
 
 def test_auto_workflow_triggers_after_parent_turn_completes(tmp_path) -> None:
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.bootstrap.application_stages.core_execution import (
-        wire_plan_workflow_driver,
-    )
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.scheduling.bootstrap.application_stages.core_execution import wire_plan_workflow_driver
     from krelcode.core.messages import Message, ToolCall
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.extension.update_plan import UpdatePlanTool
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.extension.update_plan import UpdatePlanTool
+    from krelcode.execution.tools.registry import ToolRegistry
 
     call = ToolCall("plan-1", "update_plan", {
         "items": [
@@ -954,12 +941,12 @@ def test_auto_workflow_triggers_after_parent_turn_completes(tmp_path) -> None:
 def test_auto_workflow_respects_plan_mode_approval(tmp_path) -> None:
     from dataclasses import replace as dc_replace
 
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     class _Driver:
         def __init__(self) -> None:
@@ -1019,12 +1006,12 @@ def test_auto_workflow_respects_plan_mode_approval(tmp_path) -> None:
 def test_auto_workflow_continues_after_node_wait_error(tmp_path) -> None:
     from dataclasses import replace as dc_replace
 
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     completed = PlanControl.from_nodes(
         (
@@ -1109,15 +1096,13 @@ def test_parallel_group_nodes_run_concurrently_via_inline_subagents(
     from dataclasses import replace as dc_replace
     from types import SimpleNamespace
 
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.bootstrap.application_stages.core_execution import (
-        wire_plan_workflow_driver,
-    )
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.scheduling.bootstrap.application_stages.core_execution import wire_plan_workflow_driver
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     class _FakeSubagents:
         def __init__(self) -> None:
@@ -1210,15 +1195,13 @@ def test_plan_node_owner_maps_to_inline_subagent_definition(tmp_path) -> None:
     from dataclasses import replace as dc_replace
     from types import SimpleNamespace
 
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.bootstrap.application_stages.core_execution import (
-        wire_plan_workflow_driver,
-    )
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.scheduling.bootstrap.application_stages.core_execution import wire_plan_workflow_driver
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     class _FakeSubagents:
         def __init__(self) -> None:
@@ -1339,15 +1322,13 @@ def test_node_context_isolation_routes_to_inline_subagent_and_fail_closed(
     from dataclasses import replace as dc_replace
     from types import SimpleNamespace
 
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.bootstrap.application_stages.core_execution import (
-        wire_plan_workflow_driver,
-    )
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.scheduling.bootstrap.application_stages.core_execution import wire_plan_workflow_driver
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     class _FakeSubagents:
         def __init__(self) -> None:

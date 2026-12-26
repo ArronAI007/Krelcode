@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, ToolCallCompleted
 from krelcode.core.messages import (
     ImageBlock,
@@ -14,15 +14,15 @@ from krelcode.core.messages import (
     ToolCall,
 )
 from krelcode.core.redact import MASK, SecretRedactor
-from krelcode.llm.providers.anthropic import to_anthropic_request_messages
-from krelcode.llm.providers.gemini import to_gemini_contents
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.providers.openai import to_openai_messages
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.providers.anthropic import to_anthropic_request_messages
+from krelcode.decision.llm.providers.gemini import to_gemini_contents
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.openai import to_openai_messages
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 BLOCKS = (

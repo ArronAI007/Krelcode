@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from krelcode.session.state import SessionViewState
-from krelcode.ui.tui.controller import PanelController
-from krelcode.ui.tui.layout import display_width, render_panel_dock
-from krelcode.ui.tui.model import Panel, PanelItem
-from krelcode.ui.tui.mouse import (
-    parse_cursor_position,
-    parse_sgr_mouse,
-    parse_x10_mouse,
-)
-from krelcode.ui.tui.panels import build_panels
+from krelcode.state.session.state import SessionViewState
+from krelcode.interfaces.ui.tui.controller import PanelController
+from krelcode.interfaces.ui.tui.layout import display_width, render_panel_dock
+from krelcode.interfaces.ui.tui.model import Panel, PanelItem
+from krelcode.interfaces.ui.tui.mouse import parse_cursor_position, parse_sgr_mouse, parse_x10_mouse
+from krelcode.interfaces.ui.tui.panels import build_panels
 
 
 def sample_panels() -> tuple[Panel, ...]:
@@ -214,7 +210,7 @@ def test_empty_review_tab_is_hidden_until_review_exists():
 
 
 def test_prompt_writer_renders_panel_dock_above_input():
-    from krelcode.ui.repl import IDLE_PROMPT, PromptWriter
+    from krelcode.interfaces.ui.repl import IDLE_PROMPT, PromptWriter
 
     output = []
     prompt = PromptWriter(write=output.append, enabled=True, color=False)
@@ -233,8 +229,8 @@ def test_line_editor_panel_focus_is_modal_and_enter_returns_to_prompt(monkeypatc
     import pty
     import threading
 
-    from krelcode.ui import repl as repl_module
-    from krelcode.ui.repl import PromptWriter, TerminalLineEditor, TerminalSubmission
+    from krelcode.interfaces.ui import repl as repl_module
+    from krelcode.interfaces.ui.repl import PromptWriter, TerminalLineEditor, TerminalSubmission
 
     controller = PanelController(sample_panels())
     prompt = PromptWriter(enabled=False)
@@ -271,7 +267,7 @@ def test_line_editor_panel_focus_is_modal_and_enter_returns_to_prompt(monkeypatc
 
 
 def test_hidden_idle_dock_opens_with_panel_shortcut():
-    from krelcode.ui.repl import PromptWriter, TerminalLineEditor
+    from krelcode.interfaces.ui.repl import PromptWriter, TerminalLineEditor
 
     controller = PanelController(sample_panels())
     controller.set_dock_visible(False)
@@ -293,8 +289,8 @@ def test_line_editor_routes_mouse_clicks_to_transcript_callback(monkeypatch):
     import pty
     import threading
 
-    from krelcode.ui import repl as repl_module
-    from krelcode.ui.repl import PromptWriter, TerminalLineEditor, TerminalSubmission
+    from krelcode.interfaces.ui import repl as repl_module
+    from krelcode.interfaces.ui.repl import PromptWriter, TerminalLineEditor, TerminalSubmission
 
     clicks = []
     prompt_updates = []

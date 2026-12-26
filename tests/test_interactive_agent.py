@@ -6,11 +6,11 @@ import asyncio
 import io
 import json
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.usage import UsageTracker
-from krelcode.bootstrap.composition import default_tools
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.usage import UsageTracker
+from krelcode.scheduling.bootstrap.composition import default_tools
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.events import (
     PlanUpdated,
@@ -18,24 +18,21 @@ from krelcode.core.events import (
     UserInputResolved,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.session.interactions import UserInputBroker
-from krelcode.session.repl_session import ReplSessionRunner, SessionPrompt
-from krelcode.session.state import SessionEventReducer, SessionViewState
-from krelcode.session.stream_json import (
-    StreamJsonEncoder,
-    StreamJsonMetadata,
-)
-from krelcode.session.stream_json_runner import run_stream_json_session
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.interactions import UserInputBroker
+from krelcode.state.session.repl_session import ReplSessionRunner, SessionPrompt
+from krelcode.state.session.state import SessionEventReducer, SessionViewState
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.state.session.stream_json_runner import run_stream_json_session
 from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.extension.ask_user import AskUserTool
-from krelcode.tools.extension.update_plan import UpdatePlanTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.repl import format_plan_lines, run_repl
-from krelcode.ui.render import StreamRenderer
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.extension.ask_user import AskUserTool
+from krelcode.execution.tools.extension.update_plan import UpdatePlanTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.repl import format_plan_lines, run_repl
+from krelcode.interfaces.ui.render import StreamRenderer
 
 
 def envelope(event, sequence: int = 0) -> QueryEvent:
@@ -121,7 +118,7 @@ def test_ask_user_fails_closed_without_frontend(tmp_path):
 
 
 def test_ask_user_and_plan_tools_are_local_read_only_in_plan_mode(tmp_path):
-    from krelcode.agent.turn.tool.tool_pool import TurnToolPool
+    from krelcode.decision.agent.turn.tool.tool_pool import TurnToolPool
 
     pool = TurnToolPool(
         ToolRegistry([AskUserTool(), UpdatePlanTool()]),

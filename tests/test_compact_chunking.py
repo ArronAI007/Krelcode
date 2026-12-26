@@ -7,18 +7,11 @@ import json
 
 import pytest
 
-from krelcode.agent.context.compact_render import MAX_MESSAGE_RENDER_CHARS
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.summary_chunking import (
-    DEGRADED,
-    DEGRADED_PREFIX,
-    MAX_CHUNKS,
-    OK,
-    SummaryCoverage,
-    plan_chunks,
-)
+from krelcode.decision.agent.context.compact_render import MAX_MESSAGE_RENDER_CHARS
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.summary_chunking import DEGRADED, DEGRADED_PREFIX, MAX_CHUNKS, OK, SummaryCoverage, plan_chunks
 from krelcode.core.messages import Message
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.decision.llm.providers.mock import MockProvider
 
 BUDGET = 24_000
 

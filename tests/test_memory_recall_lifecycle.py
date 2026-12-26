@@ -7,53 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.session.memory import MemoryStore
-from krelcode.session.memory_dream import (
-    DreamKind,
-    MemoryDreamProposal,
-)
-from krelcode.session.memory_models import (
-    MemoryBoundaryPolicy,
-    MemoryBoundaryViolation,
-    MemoryClass,
-    MemoryEntry,
-    MemoryOrigin,
-    MemoryScope,
-    MemoryStabilityLayer,
-    MemoryType,
-)
-from krelcode.session.memory_recall_eval import (
-    coding_agent_recall_suite,
-    recommend_memory_retrieval,
-    MemoryRecallCase,
-    MemoryRecallEvaluationSuite,
-    evaluate_memory_recall,
-)
-from krelcode.session.memory_candidate_models import (
-    MemoryCandidate,
-    MemoryCandidateDraft,
-    MemoryConflictDecision,
-    MemoryCandidateTrigger,
-    MemoryEvidence,
-)
-from krelcode.session.memory_candidate_queue import (
-    MemoryCandidateQueue,
-    decide_memory_conflict,
-)
-from krelcode.session.memory_revalidation import (
-    build_memory_validation_context,
-    capture_memory_validation_context,
-)
-from krelcode.session.memory_retrieval import (
-    LocalBm25MemoryAdapter,
-    LocalEntityRelationMemoryAdapter,
-    LocalTokenVectorMemoryAdapter,
-    ProjectSemanticGraphMemoryAdapter,
-    score_memory_entry,
-)
+from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_dream import DreamKind, MemoryDreamProposal
+from krelcode.state.session.memory_models import MemoryBoundaryPolicy, MemoryBoundaryViolation, MemoryClass, MemoryEntry, MemoryOrigin, MemoryScope, MemoryStabilityLayer, MemoryType
+from krelcode.state.session.memory_recall_eval import coding_agent_recall_suite, recommend_memory_retrieval, MemoryRecallCase, MemoryRecallEvaluationSuite, evaluate_memory_recall
+from krelcode.state.session.memory_candidate_models import MemoryCandidate, MemoryCandidateDraft, MemoryConflictDecision, MemoryCandidateTrigger, MemoryEvidence
+from krelcode.state.session.memory_candidate_queue import MemoryCandidateQueue, decide_memory_conflict
+from krelcode.state.session.memory_revalidation import build_memory_validation_context, capture_memory_validation_context
+from krelcode.state.session.memory_retrieval import LocalBm25MemoryAdapter, LocalEntityRelationMemoryAdapter, LocalTokenVectorMemoryAdapter, ProjectSemanticGraphMemoryAdapter, score_memory_entry
 from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType
 from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
-from krelcode.storage.project_semantics import LocalProjectSemanticGraph
+from krelcode.state.storage.project_semantics import LocalProjectSemanticGraph
 
 
 def _store(tmp_path: Path) -> MemoryStore:
@@ -170,7 +134,7 @@ def test_stability_layers_use_different_time_decay() -> None:
         "origin": MemoryOrigin.USER_EXPLICIT,
         "memory_class": MemoryClass.SEMANTIC,
     }
-    from krelcode.session.memory_models import MemoryEntry
+    from krelcode.state.session.memory_models import MemoryEntry
 
     policy = MemoryEntry(
         **base,
@@ -239,7 +203,7 @@ def test_memory_sqlite_index_survives_restart_and_supports_eval(
 
 
 def test_optional_retrieval_adapters_and_dream_boundary() -> None:
-    from krelcode.session.memory_models import MemoryEntry
+    from krelcode.state.session.memory_models import MemoryEntry
 
     entry = MemoryEntry(
         id="memory-adapter",

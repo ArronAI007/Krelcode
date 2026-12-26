@@ -11,19 +11,12 @@ from typing import Mapping, Sequence
 
 import pytest
 
-from krelcode.channel.a2ui import A2UICatalogError, A2UIEventRenderer, TrustedA2UICatalog
-from krelcode.channel.agui import AGUIEventMapper, AGUIRunRequest
-from krelcode.channel.agui_gateway import (
-    AGUIGateway,
-    AGUIGatewayConfig,
-    build_agui_gateway,
-)
-from krelcode.channel.delivery_policy import (
-    EventDeliveryClass,
-    EventDeliveryPolicy,
-)
-from krelcode.channel.render import ChannelEventRenderer
-from krelcode.channel.view_policy import EventDetail, EventViewPolicy
+from krelcode.interfaces.channel.a2ui import A2UICatalogError, A2UIEventRenderer, TrustedA2UICatalog
+from krelcode.interfaces.channel.agui import AGUIEventMapper, AGUIRunRequest
+from krelcode.interfaces.channel.agui_gateway import AGUIGateway, AGUIGatewayConfig, build_agui_gateway
+from krelcode.interfaces.channel.delivery_policy import EventDeliveryClass, EventDeliveryPolicy
+from krelcode.interfaces.channel.render import ChannelEventRenderer
+from krelcode.interfaces.channel.view_policy import EventDetail, EventViewPolicy
 from krelcode.contracts.a2ui import A2UIAction, A2UIComponent, A2UISurface
 from krelcode.contracts.agui import AGUIRunInput
 from krelcode.contracts.application import ApplicationRequest

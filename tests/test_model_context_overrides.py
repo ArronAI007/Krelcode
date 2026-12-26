@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from krelcode.bootstrap.composition.model_switcher import (
-    _apply_context_model_overrides,
-)
+from krelcode.scheduling.bootstrap.composition.model_switcher import _apply_context_model_overrides
 
 
 def test_hot_switch_applies_per_model_budget() -> None:

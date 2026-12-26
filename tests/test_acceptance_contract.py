@@ -5,18 +5,18 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.application.acceptance import DefaultAcceptanceEvaluator as AppEvaluator
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.application.acceptance import DefaultAcceptanceEvaluator as AppEvaluator
 from krelcode.contracts.acceptance import AcceptanceEvidence, AcceptanceStatus
 from krelcode.contracts.application import (
     AcceptanceContract,
     ApplicationRequestFactory,
 )
 from krelcode.core.events import AcceptanceEvaluated
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def test_default_acceptance_passes_direct_model_response() -> None:

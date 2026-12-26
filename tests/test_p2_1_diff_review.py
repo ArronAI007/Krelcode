@@ -6,27 +6,21 @@ import asyncio
 import subprocess
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.bootstrap.composition import build_parser, build_policy
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.scheduling.bootstrap.composition import build_parser, build_policy
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import SandboxPolicy
-from krelcode.session.input import InputEnvelope, InputKind, InputProcessor
-from krelcode.session.state import SessionViewState
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
-from krelcode.ui.approval import ApprovalBroker
-from krelcode.ui.diff_review import (
-    DiffPager,
-    build_tool_call_review,
-    collect_git_review,
-    make_unified_diff,
-    parse_unified_diff,
-)
-from krelcode.ui.repl import run_repl
-from krelcode.ui.tui.panels import build_panels
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import SandboxPolicy
+from krelcode.state.session.input import InputEnvelope, InputKind, InputProcessor
+from krelcode.state.session.state import SessionViewState
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.ui.approval import ApprovalBroker
+from krelcode.interfaces.ui.diff_review import DiffPager, build_tool_call_review, collect_git_review, make_unified_diff, parse_unified_diff
+from krelcode.interfaces.ui.repl import run_repl
+from krelcode.interfaces.ui.tui.panels import build_panels
 
 
 def test_parse_unified_diff_preserves_files_hunks_and_line_numbers():

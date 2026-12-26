@@ -7,13 +7,11 @@ import pytest
 from krelcode.core.events import ErrorOccurred, LLMStreamDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, PermissionDenied, RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import ImageBlock, ToolCall
-from krelcode.ui.render import (
-    GREEN, RED, RESET, TOOL_PANEL_BG, StreamRenderer, colorize_diff,
-)
-from krelcode.ui.terminal_presenter import TerminalPresenter
-from krelcode.ui.tui.controller import PanelController
-from krelcode.ui.tui.mouse import MouseEvent
-from krelcode.ui.tool_renderers import ToolRenderContext, ToolResultRender
+from krelcode.interfaces.ui.render import GREEN, RED, RESET, TOOL_PANEL_BG, StreamRenderer, colorize_diff
+from krelcode.interfaces.ui.terminal_presenter import TerminalPresenter
+from krelcode.interfaces.ui.tui.controller import PanelController
+from krelcode.interfaces.ui.tui.mouse import MouseEvent
+from krelcode.interfaces.ui.tool_renderers import ToolRenderContext, ToolResultRender
 
 
 class Buffer:
@@ -417,14 +415,7 @@ def test_image_block_uses_terminal_image_renderer_fallback() -> None:
 
 def test_stream_roles_use_distinct_symbols_and_colors():
     from krelcode.core.events import LLMThinkingDelta
-    from krelcode.ui.render import (
-        ANSWER_STYLE,
-        ASSISTANT_MARK,
-        THINKING_LIVE,
-        THINKING_MARK,
-        THINKING_STYLE,
-        USER_MARK,
-    )
+    from krelcode.interfaces.ui.render import ANSWER_STYLE, ASSISTANT_MARK, THINKING_LIVE, THINKING_MARK, THINKING_STYLE, USER_MARK
     assert len({
         USER_MARK.strip(),
         ASSISTANT_MARK.strip(),
@@ -442,9 +433,9 @@ def test_stream_roles_use_distinct_symbols_and_colors():
 
 
 def test_user_prompt_uses_bold_cyan_marker():
-    from krelcode.ui.render import RESET, USER_MARK, USER_STYLE
-    from krelcode.ui.repl_primitives import IDLE_PROMPT
-    from krelcode.ui.terminal_presenter import TerminalPresenter
+    from krelcode.interfaces.ui.render import RESET, USER_MARK, USER_STYLE
+    from krelcode.interfaces.ui.repl_primitives import IDLE_PROMPT
+    from krelcode.interfaces.ui.terminal_presenter import TerminalPresenter
 
     assert IDLE_PROMPT == USER_MARK
     presenter = object.__new__(TerminalPresenter)
@@ -454,13 +445,8 @@ def test_user_prompt_uses_bold_cyan_marker():
 
 def test_stream_roles_use_distinct_background_bands():
     from krelcode.core.events import LLMThinkingDelta
-    from krelcode.ui.role_style import (
-        ROLE_ANSWER,
-        ROLE_STYLES,
-        ROLE_THINKING,
-        RoleLineWriter,
-    )
-    from krelcode.ui.tui.graphemes import display_width
+    from krelcode.interfaces.ui.role_style import ROLE_ANSWER, ROLE_STYLES, ROLE_THINKING, RoleLineWriter
+    from krelcode.interfaces.ui.tui.graphemes import display_width
 
     assert len({style[0] for style in ROLE_STYLES.values()}) == 4
     buf = Buffer()
@@ -485,8 +471,8 @@ def test_stream_roles_use_distinct_background_bands():
 
 def test_stream_blocks_are_separated_by_blank_lines():
     from krelcode.core.events import LLMThinkingDelta
-    from krelcode.ui.role_style import RoleLineWriter
-    from krelcode.ui.tui.graphemes import strip_ansi
+    from krelcode.interfaces.ui.role_style import RoleLineWriter
+    from krelcode.interfaces.ui.tui.graphemes import strip_ansi
 
     buf = Buffer()
     writer = RoleLineWriter(buf.write, color=True, width=lambda: 24)
@@ -552,7 +538,7 @@ def test_parallel_tool_stream_preview_and_start_use_single_live_line():
 
 
 def test_tool_inline_output_is_compact_by_default():
-    from krelcode.ui.render import TOOL_INLINE_LINES
+    from krelcode.interfaces.ui.render import TOOL_INLINE_LINES
 
     assert TOOL_INLINE_LINES == 3
     parts: list[str] = []

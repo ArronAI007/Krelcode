@@ -22,14 +22,11 @@ from krelcode.core.events import EventBus, LLMAttemptCompleted, LLMResponseRecei
 from krelcode.core.context_events import KnowledgeLoaded, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.enterprise.audit import AuditError, ComplianceAuditor
-from krelcode.enterprise.audit_archive import AuditArchive
-from krelcode.enterprise.audit_findings import AuditFindingStore
-from krelcode.enterprise.runtime_evidence import (
-    RuntimeSideEffectEvidenceAdapter,
-    runtime_evidence_adapter,
-)
-from krelcode.enterprise.policy import EnterprisePolicy
+from krelcode.decision.enterprise.audit import AuditError, ComplianceAuditor
+from krelcode.decision.enterprise.audit_archive import AuditArchive
+from krelcode.decision.enterprise.audit_findings import AuditFindingStore
+from krelcode.decision.enterprise.runtime_evidence import RuntimeSideEffectEvidenceAdapter, runtime_evidence_adapter
+from krelcode.decision.enterprise.policy import EnterprisePolicy
 
 
 def _auditor(path: Path, *, capture: str = "enterprise") -> ComplianceAuditor:
@@ -205,7 +202,7 @@ def test_entity_query_and_timeline_use_verified_evidence(
 
 
 def test_audit_cli_entity_focus_parses_stable_ids() -> None:
-    from krelcode.entrypoints.main import _audit_entity_query
+    from krelcode.scheduling.entrypoints.main import _audit_entity_query
 
     query = _audit_entity_query(
         "session_id=session-1,task_id=task-1,tool_call_id=tool-1,"
@@ -224,7 +221,7 @@ def test_audit_cli_timeline_and_findings(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from krelcode.entrypoints import main as entrypoint
+    from krelcode.scheduling.entrypoints import main as entrypoint
 
     path = tmp_path / "audit.jsonl"
     auditor = _auditor(path)

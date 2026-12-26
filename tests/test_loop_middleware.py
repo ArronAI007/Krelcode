@@ -7,16 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.replay.loop_state import (
-    AgentLoopTerminated,
-    AgentLoopStateMachine,
-    LoopTransitionError,
-)
-from krelcode.agent.turn.replay.middleware import (
-    LoopMiddlewarePipeline,
-    MiddlewarePipelineError,
-)
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.replay.loop_state import AgentLoopTerminated, AgentLoopStateMachine, LoopTransitionError
+from krelcode.decision.agent.turn.replay.middleware import LoopMiddlewarePipeline, MiddlewarePipelineError
 from krelcode.contracts.loop import LoopPhase
 from krelcode.contracts.middleware import (
     AbilityManifest,
@@ -29,12 +22,12 @@ from krelcode.contracts.middleware import (
     PatchScope,
     StatePatch,
 )
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.write_file import WriteFileTool
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
 from krelcode.contracts.tool import (
     SideEffectKind,
     ToolDescriptor,

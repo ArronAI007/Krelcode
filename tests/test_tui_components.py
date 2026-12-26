@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from krelcode.ui.tui.components import Container, Text, Thinking, Transcript
-from krelcode.ui.tui.viewport import Viewport
+from krelcode.interfaces.ui.tui.components import Container, Text, Thinking, Transcript
+from krelcode.interfaces.ui.tui.viewport import Viewport
 
 
 def test_container_flattens_child_components() -> None:
@@ -29,7 +29,7 @@ def test_viewport_follows_end_and_scrolls() -> None:
 
 
 def test_selection_controller_drag_and_order() -> None:
-    from krelcode.ui.tui.selection import SelectionController, SelectionPoint
+    from krelcode.interfaces.ui.tui.selection import SelectionController, SelectionPoint
 
     selection = SelectionController()
     selection.begin(SelectionPoint(2, 3))
@@ -42,10 +42,8 @@ def test_selection_controller_drag_and_order() -> None:
 
 
 def test_transcript_role_rows_use_role_background():
-    from krelcode.ui.role_style import (
-        ROLE_ANSWER, ROLE_STYLES, ROLE_THINKING, ROLE_USER,
-    )
-    from krelcode.ui.tui.components import Thinking
+    from krelcode.interfaces.ui.role_style import ROLE_ANSWER, ROLE_STYLES, ROLE_THINKING, ROLE_USER
+    from krelcode.interfaces.ui.tui.components import Thinking
 
     lines, _ = Transcript(
         ["❯ 问题", "回答"],
@@ -66,6 +64,6 @@ def test_transcript_role_rows_use_role_background():
 
 
 def test_thinking_expanded_wraps_wide_lines() -> None:
-    from krelcode.ui.tui.graphemes import display_width
+    from krelcode.interfaces.ui.tui.graphemes import display_width
     lines = Thinking(0, "x" * 60, True, False).render(30)
     assert all(display_width(line) <= 30 for line in lines)

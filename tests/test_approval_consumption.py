@@ -15,9 +15,7 @@ from krelcode.contracts.approval_consumption import (
     ApprovalConsumptionStoreError,
     ApprovalGrantConsumptionStatus,
 )
-from krelcode.agent.turn.tool.approval_runtime import (
-    InMemoryApprovalGrantConsumptionStore,
-)
+from krelcode.decision.agent.turn.tool.approval_runtime import InMemoryApprovalGrantConsumptionStore
 
 
 def _reserve(store: InMemoryApprovalGrantConsumptionStore, grant: str) -> None:
@@ -113,9 +111,7 @@ def test_records_age_uses_reserved_at() -> None:
 
 
 def test_consumption_store_stats_and_durability_flags(tmp_path) -> None:
-    from krelcode.storage.approval_consumptions import (
-        LocalApprovalGrantConsumptionStore,
-    )
+    from krelcode.state.storage.approval_consumptions import LocalApprovalGrantConsumptionStore
 
     memory = InMemoryApprovalGrantConsumptionStore()
     assert memory.durable is False

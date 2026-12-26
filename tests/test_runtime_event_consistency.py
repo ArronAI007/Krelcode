@@ -22,16 +22,12 @@ from krelcode.contracts.task_lifecycle import (
     TaskEventRetentionPolicy,
     TaskEventSnapshot,
 )
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_events import LocalTaskEventJournal
-from krelcode.runtime.execution.task_state_store import (
-    RuntimeStateStoreCorrupted,
-)
-from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
-from krelcode.storage.recovery_bundle_store import (
-    LocalTaskRecoveryBundleStore,
-)
-from krelcode.storage.state_pointer_store import LocalStatePointerStore
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.task_events import LocalTaskEventJournal
+from krelcode.scheduling.runtime.execution.task_state_store import RuntimeStateStoreCorrupted
+from krelcode.scheduling.runtime.state_consistency import LocalCrossStoreCommitCoordinator
+from krelcode.state.storage.recovery_bundle_store import LocalTaskRecoveryBundleStore
+from krelcode.state.storage.state_pointer_store import LocalStatePointerStore
 
 
 def _task(task_id: str) -> RuntimeTask:
@@ -387,7 +383,7 @@ def test_directory_fsync_only_on_file_creation(tmp_path: Path, monkeypatch) -> N
 
     之前每条任务事件都 fsync 目录：一次 turn ~65 次多余的目录同步。
     """
-    import krelcode.runtime.execution.task_events as module
+    import krelcode.scheduling.runtime.execution.task_events as module
 
     calls: list[Path] = []
     monkeypatch.setattr(

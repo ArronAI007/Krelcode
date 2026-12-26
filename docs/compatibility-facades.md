@@ -62,13 +62,13 @@ because they had no remaining consumers and only restated a canonical module:
 
 | Facade | Canonical module | Retired in |
 |---|---|---|
-| `src/krelcode/agent/context/tokens.py` | `krelcode.core.tokens` | `0.81.0` |
+| `src/krelcode/decision/agent/context/tokens.py` | `krelcode.core.tokens` | `0.81.0` |
 
 Retirement removed the file and its manifest record together, per the policy
 above. The same change also deleted four *unregistered* restatement modules that
 would otherwise have entered the inventory: `session/state_store.py`,
 `session/artifact_store.py`, `session/event_log.py` (canonical modules live in
-`krelcode.storage.*`) — new code must import the canonical module directly.
+`krelcode.state.storage.*`) — new code must import the canonical module directly.
 
 ## 0.81.0 generation retirement (64 facades)
 
@@ -88,8 +88,8 @@ importer pointed at the canonical module:
 
 ### Rule learned: never derive a facade's mapping from `new_imports` alone
 
-`src/krelcode/tools/base.py` declares `new_imports = ["krelcode.contracts.tool"]`
-but re-exports `ToolContext` from `krelcode.safety.tool_context` — a subclass that
+`src/krelcode/execution/tools/base.py` declares `new_imports = ["krelcode.contracts.tool"]`
+but re-exports `ToolContext` from `krelcode.execution.safety.tool_context` — a subclass that
 auto-mounts an `ExecutionSandbox`. A rewrite that maps *every* exported name to
 the declared target silently replaced that class with the bare contract DTO and
 made `ToolContext(workspace_root=...)` produce `sandbox=None`, which hung session

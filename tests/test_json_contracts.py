@@ -10,8 +10,8 @@ from krelcode.contracts.json import (
     ensure_json_value,
 )
 from krelcode.contracts.tool import ToolResult
-from krelcode.mcp.client import MCPClient, MCPError, MCPServerConfig
-from krelcode.mcp.streamable import StreamableHTTPTransport
+from krelcode.execution.mcp.client import MCPClient, MCPError, MCPServerConfig
+from krelcode.execution.mcp.streamable import StreamableHTTPTransport
 
 
 def test_json_contract_normalizes_sequences_and_nested_objects():

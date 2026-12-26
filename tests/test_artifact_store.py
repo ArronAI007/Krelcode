@@ -6,11 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.storage.artifact_store import (
-    ArtifactIntegrityError,
-    ArtifactNotFound,
-    LocalArtifactStore,
-)
+from krelcode.state.storage.artifact_store import ArtifactIntegrityError, ArtifactNotFound, LocalArtifactStore
 
 
 def test_artifact_store_is_content_addressed_and_deduplicated(

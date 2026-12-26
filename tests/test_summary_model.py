@@ -7,35 +7,15 @@ import json
 
 import pytest
 
-from krelcode.agent.context.compression import (
-    MAX_SUMMARY_INPUT_TOKENS,
-    ContextManager,
-)
-from krelcode.agent.context.summary_chunking import (
-    SummaryModelState,
-    SummarySurface,
-    plan_chunks,
-)
-from krelcode.agent.context.summary_model import (
-    summary_input_budget,
-    summary_model_choice,
-    use_summary_model,
-)
-from krelcode.agent.prompt.prompt_surface_contract import (
-    COMPACT_SURFACE_CONTRACT,
-)
-from krelcode.agent.context.summary_chunking import (
-    begin_compaction,
-    SummaryModelState,
-    SummarySurface,
-)
+from krelcode.decision.agent.context.compression import MAX_SUMMARY_INPUT_TOKENS, ContextManager
+from krelcode.decision.agent.context.summary_chunking import SummaryModelState, SummarySurface, plan_chunks
+from krelcode.decision.agent.context.summary_model import summary_input_budget, summary_model_choice, use_summary_model
+from krelcode.decision.agent.prompt.prompt_surface_contract import COMPACT_SURFACE_CONTRACT
+from krelcode.decision.agent.context.summary_chunking import begin_compaction, SummaryModelState, SummarySurface
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.settings import Settings
-from krelcode.bootstrap.composition.context_summary_model import (
-    apply_configured_summary_model,
-    resolve_summary_model,
-)
-from krelcode.llm.providers.mock import MockProvider
+from krelcode.scheduling.bootstrap.composition.context_summary_model import apply_configured_summary_model, resolve_summary_model
+from krelcode.decision.llm.providers.mock import MockProvider
 
 PAYLOAD = {
     "goal": "g", "completed": [], "decisions": [], "files": [],
@@ -178,7 +158,7 @@ def test_budget_matrix(window, expected) -> None:
 
 
 def _summarizer(surface: SummarySurface):
-    from krelcode.agent.context.summary_chunking import _surface_summarizer
+    from krelcode.decision.agent.context.summary_chunking import _surface_summarizer
 
     return _surface_summarizer(surface)
 
@@ -225,8 +205,7 @@ def test_parse_failure_retries_main_model() -> None:
 
 def test_fallback_is_tried_once_per_compaction() -> None:
     """T031：便宜模型挂掉后，后续块直接走主模型（不每块都先失败一次）。"""
-    from krelcode.agent.context.summary_chunking import (
-        SummarySurface, plan_chunks, _surface_summarizer)
+    from krelcode.decision.agent.context.summary_chunking import SummarySurface, plan_chunks, _surface_summarizer
 
     calls = {"cheap": 0, "main": 0}
 
@@ -256,7 +235,7 @@ def test_fallback_is_tried_once_per_compaction() -> None:
 
 
 def public_surface(surface):
-    from krelcode.agent.context.summary_chunking import begin_compaction
+    from krelcode.decision.agent.context.summary_chunking import begin_compaction
     begin_compaction(surface)
     return surface
 

@@ -9,10 +9,10 @@ import pytest
 from krelcode.core.events import ApprovalRequested, EventBus
 from krelcode.core.messages import ToolCall
 from krelcode.contracts.approvals import ALLOW
-from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
-from krelcode.safety.rules import AllowRules, RuleDecision, command_program
+from krelcode.execution.safety.policy import AllowAllPolicy, SandboxPolicy
+from krelcode.execution.safety.rules import AllowRules, RuleDecision, command_program
 from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolDescriptor, ToolSource
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 @pytest.fixture
@@ -343,7 +343,7 @@ def test_read_only_mode_denies_network_tools(tmp_path):
 
 
 def test_no_sandbox_still_enforces_read_only_policy(tmp_path):
-    from krelcode.bootstrap.composition import build_parser, build_policy
+    from krelcode.scheduling.bootstrap.composition import build_parser, build_policy
     from krelcode.core.events import EventBus
 
     args = build_parser().parse_args([
@@ -363,7 +363,7 @@ def test_no_sandbox_still_enforces_read_only_policy(tmp_path):
 
 
 def test_console_approver_redacts_command_secrets(tmp_path, monkeypatch, capsys):
-    from krelcode.ui.approval import make_console_approver
+    from krelcode.interfaces.ui.approval import make_console_approver
 
     monkeypatch.setattr("builtins.input", lambda _prompt: "n")
     approver = make_console_approver()

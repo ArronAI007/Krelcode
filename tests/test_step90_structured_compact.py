@@ -6,27 +6,27 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.context.compact_summary import COMPACT_SUMMARY_JSON_SCHEMA, CompactSummary, CompactSummaryError, merge_summaries
-from krelcode.agent.context.compression import ContextManager, _choose_compact_cut
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
-from krelcode.agent.turn.entry.runtime import AgentRuntime
-from krelcode.agent.context.working_context import WorkingContextStore
+from krelcode.decision.agent.context.compact_summary import COMPACT_SUMMARY_JSON_SCHEMA, CompactSummary, CompactSummaryError, merge_summaries
+from krelcode.decision.agent.context.compression import ContextManager, _choose_compact_cut
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+from krelcode.decision.agent.context.working_context import WorkingContextStore
 from krelcode.core.errors import LLMError
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.tokens import estimate_history_tokens
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
-from krelcode.session.controller import SessionController
-from krelcode.session.recorder import SessionRecorder
-from krelcode.session.state import SessionEventReducer, SessionViewState
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.decision.agent.context.context_checkpoint_store import ContextCheckpointStore
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.recorder import SessionRecorder
+from krelcode.state.session.state import SessionEventReducer, SessionViewState
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def summary_payload(

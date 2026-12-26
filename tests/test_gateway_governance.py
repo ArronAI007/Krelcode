@@ -15,24 +15,13 @@ from krelcode.contracts.gateway_decision import (
 )
 from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.core.messages import Message
-from krelcode.gateway.audit import (
-    GatewayAuditUnavailable,
-    InMemoryGatewayAudit,
-    NullGatewayAudit,
-)
-from krelcode.gateway.health import LocalProviderHealth
-from krelcode.gateway.llm import LLMGateway, LLMGatewayDenied
-from krelcode.gateway.mcp import MCPGateway
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.gateway.quota import InMemoryTenantQuota
-from krelcode.llm.base import (
-    EvidenceChannel,
-    LLMEvent,
-    ProviderCapabilities,
-    StreamFinished,
-    TextDelta,
-    ToolSpec,
-)
+from krelcode.scheduling.gateway.audit import GatewayAuditUnavailable, InMemoryGatewayAudit, NullGatewayAudit
+from krelcode.scheduling.gateway.health import LocalProviderHealth
+from krelcode.scheduling.gateway.llm import LLMGateway, LLMGatewayDenied
+from krelcode.scheduling.gateway.mcp import MCPGateway
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
 
 class GatewayProvider:

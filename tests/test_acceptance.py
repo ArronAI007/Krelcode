@@ -19,20 +19,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompts import build_system_prompt
-from krelcode.agent.usage import UsageTracker
-from krelcode.bootstrap.composition import default_tools
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompts import build_system_prompt
+from krelcode.decision.agent.usage import UsageTracker
+from krelcode.scheduling.bootstrap.composition import default_tools
 from krelcode.core.events import EventBus, PermissionDenied
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import SandboxPolicy
-from krelcode.session.autocommit import AutoCommitter
-from krelcode.session.checkpoint import CheckpointManager
-from krelcode.session.recorder import SessionRecorder, load_history
-from krelcode.subagent.manager import SubagentManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import SandboxPolicy
+from krelcode.state.session.autocommit import AutoCommitter
+from krelcode.state.session.checkpoint import CheckpointManager
+from krelcode.state.session.recorder import SessionRecorder, load_history
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 PY = f'"{sys.executable}"'
 MOCK_USAGE = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}

@@ -46,26 +46,17 @@ from krelcode.contracts.tool import (
 from krelcode.contracts.tool_execution import ActionRequest, ToolExecutionResult
 from krelcode.contracts.waiting import WaitRecord, WaitTimeoutAction
 from krelcode.core.messages import ToolCall
-from krelcode.gateway.agent import AgentGateway
-from krelcode.gateway.audit import InMemoryGatewayAudit
-from krelcode.gateway.quota import InMemoryTenantQuota
-from krelcode.safety.approval_context import (
-    build_action_approval_request,
-    grant_approval,
-    validate_approval_grant,
-)
-from krelcode.safety.policy import ToolPermissionPolicy
-from krelcode.storage.approval_cases import LocalApprovalCaseStore
-from krelcode.storage.approval_consumptions import (
-    LocalApprovalGrantConsumptionStore,
-)
-from krelcode.storage.delegation_grants import LocalDelegationGrantStore
-from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.agent.turn.tool.wait_projection import record_wait_record
-from krelcode.agent.turn.tool.approval_runtime import (
-    reserve_approval_consumption,
-    settle_approval_consumption,
-)
+from krelcode.scheduling.gateway.agent import AgentGateway
+from krelcode.scheduling.gateway.audit import InMemoryGatewayAudit
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.execution.safety.approval_context import build_action_approval_request, grant_approval, validate_approval_grant
+from krelcode.execution.safety.policy import ToolPermissionPolicy
+from krelcode.state.storage.approval_cases import LocalApprovalCaseStore
+from krelcode.state.storage.approval_consumptions import LocalApprovalGrantConsumptionStore
+from krelcode.state.storage.delegation_grants import LocalDelegationGrantStore
+from krelcode.state.storage.wait_store import LocalWaitRecordStore
+from krelcode.decision.agent.turn.tool.wait_projection import record_wait_record
+from krelcode.decision.agent.turn.tool.approval_runtime import reserve_approval_consumption, settle_approval_consumption
 
 
 class _Executor(RuntimeTaskExecutorPort):

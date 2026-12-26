@@ -12,8 +12,8 @@ from krelcode.contracts.outcome import (
     OutcomeUseContext,
     UserFeedback,
 )
-from krelcode.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.gateway.llm import LLMGateway
+from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.llm import LLMGateway
 
 
 def _attempt(

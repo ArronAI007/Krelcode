@@ -10,24 +10,24 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.context.compression import ContextManager, SUMMARY_PREFIX
-from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
-from krelcode.agent.context import ContextSection, WorkspaceContext
-from krelcode.agent.prompt.fragments import GROUP_RUNTIME, GROUP_SYSTEM, GROUP_WORKSPACE, PromptFragment, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_fragments
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.context.compression import ContextManager, SUMMARY_PREFIX
+from krelcode.decision.agent.context.attachments import ContextAttachmentKind, attachment_id
+from krelcode.decision.agent.context import ContextSection, WorkspaceContext
+from krelcode.decision.agent.prompt.fragments import GROUP_RUNTIME, GROUP_SYSTEM, GROUP_WORKSPACE, PromptFragment, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_fragments
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.core.tokens import estimate_history_tokens
-from krelcode.bootstrap.composition import build_loop, build_parser
+from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.anthropic import AnthropicProvider
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.builtin import builtin_command_registry
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.context_ops import handle_compact, handle_context
-from krelcode.session.commands.types import CommandRequest
-from krelcode.skills import SkillManager
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.anthropic import AnthropicProvider
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.builtin import builtin_command_registry
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.handlers.context_ops import handle_compact, handle_context
+from krelcode.state.session.commands.types import CommandRequest
+from krelcode.execution.skills import SkillManager
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def make_workspace_bundle(

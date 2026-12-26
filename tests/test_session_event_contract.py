@@ -4,7 +4,7 @@ import inspect
 
 import pytest
 
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core import context_events as event_context_module
 from krelcode.core import events as event_module
 from krelcode.core import stream_events as event_stream_module
@@ -22,10 +22,10 @@ from krelcode.core.session_events import (
     SessionEventKind,
     as_session_event_payload,
 )
-from krelcode.session.envelope import SessionEnvelope
-from krelcode.session.events import SessionEvent as PublicSessionEvent
-from krelcode.session.event_router import SessionEventRouter
-from krelcode.session.state import SessionViewState
+from krelcode.state.session.envelope import SessionEnvelope
+from krelcode.state.session.events import SessionEvent as PublicSessionEvent
+from krelcode.state.session.event_router import SessionEventRouter
+from krelcode.state.session.state import SessionViewState
 
 
 def test_query_event_is_compatibility_alias_for_session_event():

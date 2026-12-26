@@ -11,45 +11,25 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.bootstrap.composition import build_daemon_agent_runtime
-from krelcode.daemon.client import (
-    DaemonClient,
-    DaemonJobManager,
-    DaemonSubagentManager,
-    DaemonTaskClient,
-)
-from krelcode.daemon.options import resolve_daemon_options
-from krelcode.daemon.paths import (
-    DaemonPaths,
-    InstanceLock,
-    atomic_write_json,
-    probe_daemon,
-    read_token,
-)
-from krelcode.daemon.protocol import (
-    RPCRequest,
-    RPCResponse,
-    encode_message,
-    ProtocolError,
-)
-from krelcode.daemon.server import DaemonServer
-from krelcode.daemon.storage import (
-    AgentRecordStore,
-    DurableJobRecord,
-    JobRecordStore,
-)
-from krelcode.daemon.transport import DaemonEndpoint
+from krelcode.scheduling.bootstrap.composition import build_daemon_agent_runtime
+from krelcode.scheduling.daemon.client import DaemonClient, DaemonJobManager, DaemonSubagentManager, DaemonTaskClient
+from krelcode.scheduling.daemon.options import resolve_daemon_options
+from krelcode.scheduling.daemon.paths import DaemonPaths, InstanceLock, atomic_write_json, probe_daemon, read_token
+from krelcode.scheduling.daemon.protocol import RPCRequest, RPCResponse, encode_message, ProtocolError
+from krelcode.scheduling.daemon.server import DaemonServer
+from krelcode.scheduling.daemon.storage import AgentRecordStore, DurableJobRecord, JobRecordStore
+from krelcode.scheduling.daemon.transport import DaemonEndpoint
 from krelcode.core.events import EventBus, ShellJobFinished, ShellJobOutput
 from krelcode.contracts.delegation import DelegationParentContext
-from krelcode.entrypoints.main import build_parser
-from krelcode.jobs import ShellJobStatus
-from krelcode.subagent.tools import WaitAgentTool
-from krelcode.safety.tool_context import ToolContext
+from krelcode.scheduling.entrypoints.main import build_parser
+from krelcode.scheduling.jobs import ShellJobStatus
+from krelcode.scheduling.subagent.tools import WaitAgentTool
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 def force_file_transport(monkeypatch):
     monkeypatch.setattr(
-        "krelcode.daemon.server.choose_endpoint",
+        "krelcode.scheduling.daemon.server.choose_endpoint",
         lambda _paths: DaemonEndpoint("file"),
     )
 
@@ -85,7 +65,7 @@ def test_atomic_token_permissions_and_daemon_options(tmp_path, monkeypatch):
     assert json.loads(paths.state.read_text())["instance_id"] == "x"
     if __import__("os").name == "posix":
         assert stat.S_IMODE(paths.state.stat().st_mode) == 0o600
-    from krelcode.daemon.paths import secure_write_text
+    from krelcode.scheduling.daemon.paths import secure_write_text
 
     secure_write_text(paths.token, "token\n")
     assert read_token(paths) == "token"
@@ -95,7 +75,7 @@ def test_atomic_token_permissions_and_daemon_options(tmp_path, monkeypatch):
     assert resolve_daemon_options(object(), {}).enabled is False
     assert resolve_daemon_options(
         object(), {"daemon": {"enabled": "auto"}}).enabled is True
-    monkeypatch.setattr("krelcode.daemon.options.Path.home", lambda: tmp_path)
+    monkeypatch.setattr("krelcode.scheduling.daemon.options.Path.home", lambda: tmp_path)
     assert resolve_daemon_options(
         object(), {"daemon": {"enabled": "off"}}).mode == "off"
 
@@ -165,7 +145,7 @@ def test_lock_probe_reclaims_reused_pid_without_a_live_instance(tmp_path, monkey
         "instance_id": "dead-instance",
         "endpoint": {"kind": "file"},
     })
-    from krelcode.daemon.paths import secure_write_text
+    from krelcode.scheduling.daemon.paths import secure_write_text
 
     secure_write_text(paths.token, "dead-token\n")
     atomic_write_json(paths.lock, {
@@ -203,7 +183,7 @@ def test_daemon_agent_runtime_uses_mcp_supervisor(tmp_path, monkeypatch):
         def server_instructions(self):
             return ()
 
-    monkeypatch.setattr("krelcode.mcp.supervisor.MCPSupervisor", FakeSupervisor)
+    monkeypatch.setattr("krelcode.execution.mcp.supervisor.MCPSupervisor", FakeSupervisor)
 
     async def scenario():
         server = DaemonServer(

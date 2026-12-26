@@ -13,35 +13,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.usage import UsageTracker
-from krelcode.bootstrap.composition import build_model_switcher, build_parser, build_policy, build_subagent_llm_resolver, resolve_permission_mode
+from krelcode.decision.agent.usage import UsageTracker
+from krelcode.scheduling.bootstrap.composition import build_model_switcher, build_parser, build_policy, build_subagent_llm_resolver, resolve_permission_mode
 from krelcode.config import load_config_layers, load_managed_config
 from krelcode.core.events import EventBus, RunStarted
 from krelcode.core.context_events import MemoryGovernanceChanged
 from krelcode.core.messages import ToolCall
-from krelcode.enterprise.audit import (
-    AuditConfig,
-    AuditError,
-    ComplianceAuditor,
-    verify_audit_file,
-)
-from krelcode.enterprise.auth import (
-    AuthError,
-    OIDCClient,
-    OIDCDiscovery,
-    SSOConfig,
-    TokenSet,
-    TokenStore,
-    _b64url_encode,
-)
-from krelcode.enterprise.policy import (
-    EnterprisePolicy,
-    PolicyViolation,
-    load_enterprise_policy,
-)
-from krelcode.safety.policy import SandboxPolicy
+from krelcode.decision.enterprise.audit import AuditConfig, AuditError, ComplianceAuditor, verify_audit_file
+from krelcode.decision.enterprise.auth import AuthError, OIDCClient, OIDCDiscovery, SSOConfig, TokenSet, TokenStore, _b64url_encode
+from krelcode.decision.enterprise.policy import EnterprisePolicy, PolicyViolation, load_enterprise_policy
+from krelcode.execution.safety.policy import SandboxPolicy
 from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 def _policy(**overrides):
@@ -426,7 +409,7 @@ def test_sso_required_without_token_fails():
 
 
 def test_enterprise_status_and_audit_cli_do_not_expose_tokens(tmp_path, monkeypatch, capsys):
-    from krelcode.entrypoints.main import main
+    from krelcode.scheduling.entrypoints.main import main
 
     managed = tmp_path / "managed.toml"
     managed.write_text(

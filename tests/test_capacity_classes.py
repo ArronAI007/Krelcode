@@ -17,9 +17,9 @@ from krelcode.contracts.capacity import (
 )
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.capacity_counts import CapacityCounts, count_states
-from krelcode.runtime.execution.fair_scheduler import ClassLimits, LocalFairTaskScheduler
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.capacity_counts import CapacityCounts, count_states
+from krelcode.scheduling.runtime.execution.fair_scheduler import ClassLimits, LocalFairTaskScheduler
 
 
 def _task(turn_id: str, *, subagent: bool = False) -> RuntimeTask:
@@ -220,7 +220,7 @@ def test_disabled_total_falls_back_to_class_limits() -> None:
 
 def test_disabled_total_is_surfaced_as_effective_ceiling() -> None:
     """SC-004（T025）：disabled 时快照必须报出实际封顶，而不是只有 None。"""
-    from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+    from krelcode.scheduling.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
 
     async def scenario() -> tuple[int | None, int | None, int | None]:
         runtime = LocalTaskRuntime(
@@ -287,9 +287,7 @@ class _Subagents:
 
 def test_startup_note_is_silent_for_default_derived_total() -> None:
     """默认配置（total 由 max_concurrency 推导）不得往终端打装配细节。"""
-    from krelcode.bootstrap.composition.orchestration_limits import (
-        wire_orchestration,
-    )
+    from krelcode.scheduling.bootstrap.composition.orchestration_limits import wire_orchestration
 
     context = _NoteCollector()
     subagents = _Subagents()
@@ -304,9 +302,7 @@ def test_startup_note_is_silent_for_default_derived_total() -> None:
 
 
 def test_startup_note_warns_only_when_total_constrains_tasks() -> None:
-    from krelcode.bootstrap.composition.orchestration_limits import (
-        wire_orchestration,
-    )
+    from krelcode.scheduling.bootstrap.composition.orchestration_limits import wire_orchestration
 
     context = _NoteCollector()
     wire_orchestration(

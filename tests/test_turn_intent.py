@@ -3,18 +3,18 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, MODE_GENERAL, infer_turn_intent
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.prompts import build_system_prompt
+from krelcode.decision.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, MODE_GENERAL, infer_turn_intent
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.prompts import build_system_prompt
 from krelcode.core.messages import Message, ToolCall
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.glob import GlobTool
-from krelcode.tools.builtin.read_file import ReadFileTool
-from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.read_file import ReadFileTool
+from krelcode.execution.tools.builtin.write_file import WriteFileTool
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _target(tmp_path: Path) -> Path:

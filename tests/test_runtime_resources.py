@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from krelcode.contracts.runtime_ports import RuntimeResourcePort
-from krelcode.runtime.execution import LocalRuntimeResourceRegistry
+from krelcode.scheduling.runtime.execution import LocalRuntimeResourceRegistry
 
 
 class Resource(RuntimeResourcePort):

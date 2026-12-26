@@ -24,13 +24,13 @@ from krelcode.contracts.environment_reuse import EnvironmentReuseTicket
 from krelcode.contracts.environment_runtime import ResetMode
 from krelcode.contracts.environment_template import EnvironmentTemplateManifest
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
-from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
-from krelcode.runtime.environment.pool import EnvironmentPool
-from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.storage.dependency_delta_store import LocalDependencyDeltaStore
-from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
+from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.scheduling.runtime.environment.pool import EnvironmentPool
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.state.storage.artifact_store import LocalArtifactStore
+from krelcode.state.storage.dependency_delta_store import LocalDependencyDeltaStore
+from krelcode.state.storage.project_workspace_store import LocalProjectWorkspaceStore
 
 
 def _contract() -> EnvironmentContract:

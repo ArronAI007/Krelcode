@@ -9,15 +9,15 @@
 ```
 src/krelcode/core/          零上行依赖的内核（事件、消息、token、进程、布局、设置）
 src/krelcode/contracts/     DTO + 纯函数（只允许依赖 core）
-src/krelcode/llm/           模型端口与 provider 适配器（只允许依赖 core）
-src/krelcode/tools/         工具实现与注册表（不得依赖 agent / session）
-src/krelcode/safety/        审批、沙箱、凭据、egress（不得依赖 tools）
-src/krelcode/agent/turn/    一次 turn 的四阶段（装配 → 模型 → 工具 → 回填）
+src/krelcode/decision/llm/           模型端口与 provider 适配器（只允许依赖 core）
+src/krelcode/execution/tools/         工具实现与注册表（不得依赖 agent / session）
+src/krelcode/execution/safety/        审批、沙箱、凭据、egress（不得依赖 tools）
+src/krelcode/decision/agent/turn/    一次 turn 的四阶段（装配 → 模型 → 工具 → 回填）
                             四阶段目录 ↔ `LoopPhase` 五阶段的映射见 docs/request-lifecycle.md §3
-src/krelcode/runtime/       生产运行时（任务、环境、沙箱、调度）
-src/krelcode/session/       会话状态、命令、记忆
-src/krelcode/bootstrap/     唯一的组装根（允许知道一切）
-src/krelcode/ui/  webui/  channel/   并列前端
+src/krelcode/scheduling/runtime/       生产运行时（任务、环境、沙箱、调度）
+src/krelcode/state/session/       会话状态、命令、记忆
+src/krelcode/scheduling/bootstrap/     唯一的组装根（允许知道一切）
+src/krelcode/interfaces/ui/  webui/  channel/   并列前端
 architecture/*.toml         机器可读基线（体积、环、依赖白名单、阶段、门面）
 tests/                      pytest；架构与纯度闸门也在其中
 ```

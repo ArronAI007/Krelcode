@@ -6,19 +6,19 @@ import os
 import io
 import sys
 
-from krelcode.ui.alt_screen import AltScreenSurface
-from krelcode.ui.tui.alt_screen_prompt import AltScreenPrompt
-from krelcode.ui.tui.selection import SelectionPoint
-from krelcode.ui.input_view import build_bottom_lines, build_input_window
-from krelcode.ui.tui.editor_layout import layout_text
+from krelcode.interfaces.ui.alt_screen import AltScreenSurface
+from krelcode.interfaces.ui.tui.alt_screen_prompt import AltScreenPrompt
+from krelcode.interfaces.ui.tui.selection import SelectionPoint
+from krelcode.interfaces.ui.input_view import build_bottom_lines, build_input_window
+from krelcode.interfaces.ui.tui.editor_layout import layout_text
 from krelcode.core.events import (
     LLMStreamDelta,
     LLMThinkingDelta,
     RunFinished,
     RunStarted,
 )
-from krelcode.ui.render import StreamRenderer
-from krelcode.ui.tui.mouse import MouseEvent
+from krelcode.interfaces.ui.render import StreamRenderer
+from krelcode.interfaces.ui.tui.mouse import MouseEvent
 
 
 def test_alt_screen_owns_scroll_copy_click_and_restore(monkeypatch):
@@ -330,8 +330,8 @@ def test_editor_layout_wraps_by_display_width_and_tracks_cursor():
 
 def test_input_click_maps_screen_cell_to_visual_row(monkeypatch):
     import shutil
-    from krelcode.ui import input_view
-    from krelcode.ui.tui.mouse import MouseEvent
+    from krelcode.interfaces.ui import input_view
+    from krelcode.interfaces.ui.tui.mouse import MouseEvent
 
     columns, rows = 80, 24
     monkeypatch.setattr(input_view, "_terminal_size", lambda: (rows, columns))
@@ -360,8 +360,8 @@ def test_alt_screen_start_resets_selection():
 
 
 def test_transcript_role_blocks_are_separated_by_blank_rows() -> None:
-    from krelcode.ui.role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
-    from krelcode.ui.tui.graphemes import strip_ansi
+    from krelcode.interfaces.ui.role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
+    from krelcode.interfaces.ui.tui.graphemes import strip_ansi
 
     surface = AltScreenSurface(write=lambda _text: None, color=True)
     surface.set_transcript_role(ROLE_USER)

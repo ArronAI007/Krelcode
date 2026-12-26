@@ -577,7 +577,7 @@ Outcome 会与 Trace 中的延迟、成本、错误和 Tool/Artifact 事实连�
 `OutcomeEvaluator.evaluation_report()` 可生成现有 Admission Gate 能消费的
 `EvaluationReport`，把生产结果纳入变更准入。
 
-生产 Trace 可通过 [trace_replay.py](/Users/arron/Desktop/ArronAI007/Krelcode/src/krelcode/benchmarks/trace_replay.py)
+生产 Trace 可通过 [trace_replay.py](/Users/arron/Desktop/ArronAI007/Krelcode/src/krelcode/scheduling/benchmarks/trace_replay.py)
 在受控环境中重建为 `BehaviorFixture`，再交给候选 Harness 比较 Tool、Artifact、
 Token、成本与错误差异。这是受控重构实验，不是生产任务的原样重演：外部服务状态、
 文件系统、依赖版本、缺失事件和副作用都可能改变结果，报告不会声明与原执行等价。
@@ -619,9 +619,9 @@ Scorer 通过 `ScorerRegistry` 按 `scorer_id + version` 注册，Scorer 配置�
 工具 profile 的取舍可以用确定性的选择评测比较：
 
 ```bash
-python -m krelcode.benchmarks.tool_selection_eval
-python -m krelcode.benchmarks.tool_selection_eval --json
-python -m krelcode.benchmarks.tool_selection_eval --mode live --config benchmarks/deepseek-live.toml
+python -m krelcode.scheduling.benchmarks.tool_selection_eval
+python -m krelcode.scheduling.benchmarks.tool_selection_eval --json
+python -m krelcode.scheduling.benchmarks.tool_selection_eval --mode live --config benchmarks/deepseek-live.toml
 ```
 
 `--mode live` 使用真实 provider，其余参数与 coding eval 一致；scripted 模式用于

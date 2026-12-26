@@ -10,10 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.runtime.orchestration.limiter import (
-    OrchestrationLimiter,
-    OrchestrationLimiterPort,
-)
+from krelcode.scheduling.runtime.orchestration.limiter import OrchestrationLimiter, OrchestrationLimiterPort
 
 
 def test_zero_total_means_no_limit() -> None:

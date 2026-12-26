@@ -4,9 +4,7 @@ import pytest
 
 from krelcode.config import load_config
 from krelcode.core.errors import ConfigError
-from krelcode.llm.registry import (
-    PROVIDERS, ProviderSettings, create_provider, resolve_settings,
-)
+from krelcode.decision.llm.registry import PROVIDERS, ProviderSettings, create_provider, resolve_settings
 
 
 def test_create_known_providers():
@@ -91,7 +89,7 @@ def test_deepseek_config_path(monkeypatch):
     import json as _json
 
     from krelcode.core.messages import Message as Msg
-    from krelcode.llm.registry import create_provider, resolve_settings
+    from krelcode.decision.llm.registry import create_provider, resolve_settings
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-ds")
     config = {"providers": {"openai": {
@@ -112,9 +110,7 @@ def test_deepseek_config_path(monkeypatch):
 
 
 def test_deepseek_pricing_and_window():
-    from krelcode.agent.pricing import (
-        default_budget_for, match_context_window, match_pricing,
-    )
+    from krelcode.decision.agent.pricing import default_budget_for, match_context_window, match_pricing
     assert match_pricing("deepseek-flash") is not None
     assert match_context_window("deepseek-v4-pro") == 1_000_000
     assert default_budget_for("deepseek-flash") == 750_000      # 1M × 75%

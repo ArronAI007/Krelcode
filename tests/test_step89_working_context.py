@@ -6,26 +6,26 @@ import asyncio
 import json
 from copy import deepcopy
 
-from krelcode.agent.context.compression import ContextManager
-from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.turn.entry.loop import AgentLoop
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.context.compression import ContextManager
+from krelcode.decision.agent.context.context_assembler import ContextAssembler
+from krelcode.decision.agent.context.context_source import ContextRequest
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.tokens import estimate_history_tokens
-from krelcode.agent.context.tool_microcompact import COMPACTED_PREFIX, ToolMicrocompactor
-from krelcode.agent.context.working_context import WorkingContextSource, WorkingContextStore
+from krelcode.decision.agent.context.tool_microcompact import COMPACTED_PREFIX, ToolMicrocompactor
+from krelcode.decision.agent.context.working_context import WorkingContextSource, WorkingContextStore
 from krelcode.core.context_events import ContextCompressed, ContextMicrocompacted
 from krelcode.core.messages import Message, TextBlock, ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.llm.base import PreparedLLMRequest, StreamFinished, TextDelta
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
+from krelcode.decision.llm.base import PreparedLLMRequest, StreamFinished, TextDelta
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.core.codec import history_from_dicts, history_to_dicts
-from krelcode.session.state import SessionEventReducer, SessionViewState
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.state.session.state import SessionEventReducer, SessionViewState
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.registry import ToolRegistry
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _request(tmp_path, **kwargs):

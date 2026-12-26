@@ -9,18 +9,9 @@ import pytest
 
 from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
-from krelcode.skills import (
-    SkillAvailability,
-    SkillError,
-    SkillManager,
-    SkillReleaseStatus,
-    SkillReleaseManifest,
-    SkillReleaseStore,
-    SkillStage,
-    SkillUsageOutcome,
-)
-from krelcode.skills.tools import LoadSkillTool
-from krelcode.safety.tool_context import ToolContext
+from krelcode.execution.skills import SkillAvailability, SkillError, SkillManager, SkillReleaseStatus, SkillReleaseManifest, SkillReleaseStore, SkillStage, SkillUsageOutcome
+from krelcode.execution.skills.tools import LoadSkillTool
+from krelcode.execution.safety.tool_context import ToolContext
 
 
 def write_skill(

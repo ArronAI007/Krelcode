@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from krelcode.contracts.knowledge import KnowledgeDocument, KnowledgeScope
-from krelcode.knowledge.chunking import chunk_document, chunk_search_text
+from krelcode.state.knowledge.chunking import chunk_document, chunk_search_text
 
 
 def _document(content: str) -> KnowledgeDocument:

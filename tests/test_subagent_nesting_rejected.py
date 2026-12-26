@@ -14,12 +14,12 @@ from typing import Tuple
 import pytest
 
 from krelcode.core.messages import Message
-from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.safety.tool_context import ToolContext
-from krelcode.subagent.limits import SubagentNestingRejected, assert_no_nesting
-from krelcode.subagent.manager import SubagentManager
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished
+from krelcode.scheduling.runtime.execution import LocalTaskRuntime
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.scheduling.subagent.limits import SubagentNestingRejected, assert_no_nesting
+from krelcode.scheduling.subagent.manager import SubagentManager
 
 
 class _DoneProvider:

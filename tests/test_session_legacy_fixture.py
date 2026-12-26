@@ -7,8 +7,8 @@ from pathlib import Path
 
 from krelcode.core.codec import history_to_dicts
 from krelcode.core.messages import Message
-from krelcode.session.entry_store import iter_entries, load_history_projection
-from krelcode.session.recorder import SessionRecorder
+from krelcode.state.session.entry_store import iter_entries, load_history_projection
+from krelcode.state.session.recorder import SessionRecorder
 
 
 def _legacy_file(tmp_path: Path) -> Path:

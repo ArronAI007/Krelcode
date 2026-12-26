@@ -14,21 +14,8 @@ from krelcode.contracts.service_ports import (
     ShellJobManagerPort,
 )
 from krelcode.contracts.tool import ToolContext
-from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.ports import (
-    CheckpointManagerPort,
-    CommandLoopPort,
-    MCPSupervisorPort,
-    PermissionManagerPort,
-    PlanManagerPort,
-    PluginManagerPort,
-    RewindPort,
-    SessionLifecyclePort,
-    ShellJobCommandPort,
-    SkillManagerPort,
-    SubagentManagerCommandPort,
-    UsageTrackerPort,
-)
+from krelcode.state.session.commands.context import CommandContext
+from krelcode.state.session.commands.ports import CheckpointManagerPort, CommandLoopPort, MCPSupervisorPort, PermissionManagerPort, PlanManagerPort, PluginManagerPort, RewindPort, SessionLifecyclePort, ShellJobCommandPort, SkillManagerPort, SubagentManagerCommandPort, UsageTrackerPort
 
 
 TOOL_SERVICE_PORTS = {

@@ -35,13 +35,8 @@ from krelcode.contracts.scheduling import (
     TriggerProducerPort,
     TriggerSource,
 )
-from krelcode.runtime.execution import (
-    LocalScheduleLeaseStore,
-    LocalScheduleScheduler,
-    LocalScheduleStore,
-    LocalTaskRuntime,
-)
-from krelcode.runtime.execution.schedule_scheduler import _local_cron_instants
+from krelcode.scheduling.runtime.execution import LocalScheduleLeaseStore, LocalScheduleScheduler, LocalScheduleStore, LocalTaskRuntime
+from krelcode.scheduling.runtime.execution.schedule_scheduler import _local_cron_instants
 
 
 def _submission(task_id: str = "schedule-template") -> TaskSubmission:
@@ -804,17 +799,15 @@ def test_cron_occurrence_preserves_local_and_utc_identity(
 
 
 def test_wire_schedule_scheduler_exposes_snapshot_and_closes(tmp_path: Path) -> None:
-    from krelcode.agent.turn.entry.loop import AgentLoop
-    from krelcode.agent.turn.entry.runtime import AgentRuntime
-    from krelcode.bootstrap.application_stages.core_execution import (
-        wire_schedule_scheduler,
-    )
+    from krelcode.decision.agent.turn.entry.loop import AgentLoop
+    from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.scheduling.bootstrap.application_stages.core_execution import wire_schedule_scheduler
     from krelcode.core.layout import WorkspaceLayout
-    from krelcode.llm.providers.mock import MockProvider
-    from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
-    from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.safety.tool_context import ToolContext
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.decision.llm.providers.mock import MockProvider
+    from krelcode.scheduling.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+    from krelcode.execution.safety.policy import AllowAllPolicy
+    from krelcode.execution.safety.tool_context import ToolContext
+    from krelcode.execution.tools.registry import ToolRegistry
 
     async def scenario() -> None:
         layout = WorkspaceLayout.for_workspace(tmp_path)

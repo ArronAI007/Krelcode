@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.tool import ToolContext
-from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.controller import SessionController
-from krelcode.session.memory import MemoryScope, MemoryStore, MemoryType
-from krelcode.session.memory_export import MAX_EXPORT_CHARS, render_memory_export
-from krelcode.tools.registry import ToolRegistry
+from krelcode.decision.llm.providers.mock import MockProvider
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.controller import SessionController
+from krelcode.state.session.memory import MemoryScope, MemoryStore, MemoryType
+from krelcode.state.session.memory_export import MAX_EXPORT_CHARS, render_memory_export
+from krelcode.execution.tools.registry import ToolRegistry
 
 
 def _controller(tmp_path: Path) -> SessionController:
@@ -60,7 +60,7 @@ def test_render_memory_export_groups_scopes_and_structured_fields(tmp_path: Path
 
 
 def test_render_memory_export_truncates_and_explains(tmp_path: Path, monkeypatch):
-    import krelcode.session.memory_export as memory_export
+    import krelcode.state.session.memory_export as memory_export
 
     store = MemoryStore(
         tmp_path,

@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.decision.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import (
     EventBus,
     SubagentFeedUpdated,
@@ -17,23 +17,19 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.llm.base import ProviderCapabilities, StreamFinished, TextDelta
-from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.handlers.command_ops import handle_agents
-from krelcode.session.recorder import SessionRecorder
-from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.subagent.definition import AgentDefinitionManager
-from krelcode.subagent.feed import AgentFeed
-from krelcode.subagent.manager import SubagentManager
-from krelcode.subagent.sidechain import SidechainStore, read_sidechain
-from krelcode.subagent.tools import (
-    GetAgentFeedTool,
-    ListAgentDefinitionsTool,
-    SpawnAgentTool,
-)
+from krelcode.decision.llm.base import ProviderCapabilities, StreamFinished, TextDelta
+from krelcode.execution.safety.policy import AllowAllPolicy
+from krelcode.state.session.commands.handlers.command_ops import handle_agents
+from krelcode.state.session.recorder import SessionRecorder
+from krelcode.state.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.scheduling.subagent.definition import AgentDefinitionManager
+from krelcode.scheduling.subagent.feed import AgentFeed
+from krelcode.scheduling.subagent.manager import SubagentManager
+from krelcode.scheduling.subagent.sidechain import SidechainStore, read_sidechain
+from krelcode.scheduling.subagent.tools import GetAgentFeedTool, ListAgentDefinitionsTool, SpawnAgentTool
 from krelcode.contracts.tool import ToolResult
-from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.tool_search import ToolSearchTool
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.tool_search import ToolSearchTool
 
 
 class CaptureProvider:
