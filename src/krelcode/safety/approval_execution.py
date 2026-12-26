@@ -32,9 +32,9 @@ from ..core.messages import ToolCall
 from ..contracts.tool import ToolContext
 from .approval_context import (
     build_action_approval_request,
-    file_target_versions,
     grant_approval,
 )
+from ..core.fsutils import file_target_versions
 from ..contracts.approvals import Decision, deny, with_rule_ids
 from .rules import AllowRules
 

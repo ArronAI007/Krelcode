@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from pathlib import Path
 from dataclasses import replace
 from typing import Mapping, Protocol
 
@@ -29,8 +30,14 @@ from ....contracts.tool_execution import (
 from ....core.messages import ToolCall
 from ....core.events import ActionStateChanged, ArtifactLifecycleChanged
 from krelcode.core.events import AgentEvent
-from ....contracts.approvals import arguments_digest as approval_arguments_digest
-from ....safety.approval_context import action_id_for, verify_action_effect
+from ....contracts.approvals import (
+    ActionVerification,
+    action_id_for,
+    approval_path_values,
+    arguments_digest as approval_arguments_digest,
+    verify_action_effect as _verify_action_effect_pure,
+)
+from ....core.fsutils import file_target_versions
 from ....core.commands import RISK_ALLOW, classify_command
 from ....contracts.tool_execution import build_security_provenance, sinks_for_tool
 
@@ -78,6 +85,23 @@ class _WorkingPatchPort(Protocol):
         status: str = "active",
         metadata: Mapping[str, object] | None = None,
     ) -> object | None: ...
+
+
+def _verify_action_effect(
+    action: ActionRequest,
+    result: ToolExecutionResult,
+) -> ActionVerification:
+    workspace_root = action.resource_scope.get("workspace_root")
+    versions = file_target_versions(
+        approval_path_values(action.arguments),
+        workspace_root=(
+            Path(str(workspace_root)) if workspace_root else None),
+    )
+    return _verify_action_effect_pure(
+        action,
+        result,
+        target_versions_after=versions,
+    )
 
 
 def build_action_request(
@@ -335,7 +359,7 @@ def finalize_action_result(
             **dict(result.evidence),
             "action_request": action.to_dict(),
             "result_status": status.value,
-            "verification": verify_action_effect(action, result).to_dict(),
+            "verification": _verify_action_effect(action, result).to_dict(),
         },
     )
 

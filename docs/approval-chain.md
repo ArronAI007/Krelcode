@@ -49,13 +49,13 @@
 | src/krelcode/contracts/approval_consumption.py | 契约：授权消费记录与冲突错误 | `ApprovalGrantConsumption`、`ApprovalConsumptionConflict`、`ApprovalGrantConsumptionStorePort` |
 | src/krelcode/storage/approval_cases.py | 审批案例持久化（案例状态、重新审批标记） | `LocalApprovalCaseStore` |
 | src/krelcode/storage/approval_consumptions.py | 授权消费持久化（跨进程去重） | `LocalApprovalGrantConsumptionStore` |
-| src/krelcode/safety/approval_consumption.py | 无持久化 store 时的进程内消费登记（仍强制单次） | `InMemoryApprovalGrantConsumptionStore` |
+| src/krelcode/agent/turn/tool/approval_runtime.py | 无持久化 store 时的进程内消费登记（仍强制单次） | `InMemoryApprovalGrantConsumptionStore` |
 | src/krelcode/safety/approval_context.py | 组装请求、签发授权、复验授权、核对副作用 | `build_action_approval_request`、`grant_approval`、`validate_approval_grant`、`verify_action_effect` |
 | src/krelcode/agent/turn/tool/tool_governance.py | 把工具调用翻译成治理请求、发安全决策事件 | `_governance_request` |
 | src/krelcode/agent/turn/tool/approval_runtime.py | 执行前复验、消费记账、最终状态 | `apply_action_approval`、`reserve_approval_consumption`、`settle_approval_consumption`、`action_final_status` |
 | src/krelcode/agent/turn/tool/tool_turn.py | 编排上述步骤（判定 → 请求 → 复验 → 消费 → 执行） | `ToolBatchExecutor.execute_one` |
 | src/krelcode/ui/approval.py | 人机交互：把用户输入变成 approve/deny/always | `ApprovalBroker`、`parse_approval_input` |
-| src/krelcode/safety/security_flow.py | 出站数据守则与 provenance（需要 step-up 升级时） | `RuleBasedOutboundDataGuard`、`evaluate_outbound` |
+| src/krelcode/contracts/tool_execution.py | 出站数据守则与 provenance（需要 step-up 升级时） | `RuleBasedOutboundDataGuard`、`evaluate_outbound` |
 
 > 上面的表格由 `tests/test_approval_chain_docs.py` 校验：路径必须存在，关键入口必须存在。
 
@@ -71,7 +71,7 @@
 | 权限模式下需要授权但未带授权 | deny（`contract_approval_missing`） | `agent/turn/tool/tool_turn.py` |
 | 授权过期 / 参数或环境 digest 变化 | deny（`approval_stale`）+ 案例转 reapproval | `safety/approval_context.py` |
 | 同一授权第二次消费 | 拒绝（`ApprovalConsumptionConflict`） | `contracts/approval_consumption.py` |
-| 出站数据超出等级 | step-up（要求升级审批） | `safety/security_flow.py` |
+| 出站数据超出等级 | step-up（要求升级审批） | `contracts/tool_execution.py` |
 
 ---
 
@@ -152,7 +152,7 @@ policy = SandboxPolicy(workspace_root=root, mode_table=custom)
 
 | 层 | 代码 | 回答的问题 |
 |---|---|---|
-| 策略层 | `safety/policy.py`（`SandboxPolicy` / `ToolPermissionPolicy`）、`safety/commands.py`、`safety/approval_execution.py` | 要不要问用户、允不允许这个工具调用 |
+| 策略层 | `safety/policy.py`（`SandboxPolicy` / `ToolPermissionPolicy`）、`core/commands.py`、`safety/approval_execution.py` | 要不要问用户、允不允许这个工具调用 |
 | 静态审计层 | `safety/sandbox.py::audit_command` → `safety/sandbox_audit*.py` | 这条命令本身是否硬性违规（路径 / 提权 / 绕过语法 / 网络 / 能力授权） |
 | 执行隔离层 | `safety/sandbox.py::prepare_shell`、`safety/sandbox_runtime.py`、`core/process.py` | 进程在什么隔离边界、什么环境变量、什么资源上限下运行 |
 
@@ -173,7 +173,7 @@ policy = SandboxPolicy(workspace_root=root, mode_table=custom)
 │      ├─ governance == REQUIRE_APPROVAL ................. _ask()                           │
 │      ├─ READONLY_TOOLS / descriptor.read_only .......... ALLOW                            │
 │      ├─ write_file / edit_file ........................... ALLOW（路径约束在 tools/paths.py）│
-│      ├─ classify_command()  safety/commands.py .......... DENY / ALLOW / ASK             │
+│      ├─ classify_command()  core/commands.py .......... DENY / ALLOW / ASK             │
 │      │    · fork 炸弹、curl|sh … → DENY                                                   │
 │      │    · 未知命令、写重定向、解析失败 → ASK                                            │
 │      └─ ASK → ApprovalExecutor (approval_execution.py)                                     │
@@ -239,7 +239,7 @@ flowchart TD
     C -->|ALLOW / UNSET| D["SandboxPolicy.check()<br/>safety/policy.py"]
     D --> D1{"managed_policy<br/>deny_tool_reason"}
     D1 -->|命中| Z
-    D1 -->|未命中| D2["classify_command()<br/>safety/commands.py<br/>DENY / ASK / ALLOW"]
+    D1 -->|未命中| D2["classify_command()<br/>core/commands.py<br/>DENY / ASK / ALLOW"]
     D2 -->|DENY| Z
     D2 -->|ASK| D3["ApprovalExecutor<br/>AllowRules → 交互审批 → 单次授权消费"]
     D2 -->|ALLOW| E
@@ -273,7 +273,7 @@ flowchart TD
 | 层 | 决定者 | 拒绝结果 |
 |---|---|---|
 | 工具可见性 / 权限模式 | `TurnToolPool` + `PermissionMode` | 工具不在 schema / 不可执行 |
-| 审批与风险分级 | `SandboxPolicy`（`safety/policy.py` + `safety/commands.py` + `safety/approval_execution.py`） | ALLOW / ASK / DENY，可产审批记录与单次授权 |
+| 审批与风险分级 | `SandboxPolicy`（`safety/policy.py` + `core/commands.py` + `safety/approval_execution.py`） | ALLOW / ASK / DENY，可产审批记录与单次授权 |
 | 静态命令审计 | `sandbox.audit_command`（`safety/sandbox_audit*.py`） | 硬拒（越界、提权、绕过语法、网络、能力授权） |
 | OS 隔离 | `prepare_shell` 的后端包装 | 进程在 Seatbelt / bwrap / 容器约束下运行；不可用时降级 `static` 并告警 |
 | 资源与生命周期 | `SandboxRuntimePolicy` + `core/process.py` | rlimit / pids / 存储配额 / 进程树 kill |

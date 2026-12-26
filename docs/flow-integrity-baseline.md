@@ -84,7 +84,7 @@
 
 - 只有超龄且未结算的 `RESERVED` 预留可回收；终态（`CONSUMED`/`RELEASED`/`UNKNOWN_HOLD`）永不淘汰；
 - 退不回容量时 fail-closed 抛 `ApprovalConsumptionStoreError`，并累计 `capacity_failures`。
-- 实现：`safety/approval_consumption.py`；断言：`tests/test_approval_consumption.py`。
+- 实现：`agent/turn/tool/approval_runtime.py`；断言：`tests/test_approval_consumption.py`。
 
 ### FR-061 批内取消只影响该工具的边界
 

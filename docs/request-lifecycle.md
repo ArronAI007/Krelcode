@@ -178,7 +178,7 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 3. `task/session/runtime_execution` 归属不一致 → 提交前拒绝；
 4. sandbox binding 缺失 → 模型调用前拒绝；
 5. 审批被拒/超时 → 该 tool_call 记为拒绝，不执行；
-6. 单次授权已消费 → 重放被拒（`safety/approval_consumption.py`）；
+6. 单次授权已消费 → 重放被拒（`agent/turn/tool/approval_runtime.py`）；
 7. 预算耗尽 → `budget_exhausted` 或 `partial_delivery`，不再继续；
 8. 验收不通过 → 继续下一步，达到 `max_recovery_attempts` 后 `failed`；
 9. 文件在会话内读取后被外部修改 → `write_file` / `edit_file` 拒绝写入并提示重新读取
@@ -206,7 +206,7 @@ latest_for_session → 只恢复到 event_sequence 指向的最后一条已确�
 |---|---|
 | 事件序号与哈希链 | `storage/event_log.py::LocalEventLog` |
 | 状态检查点（含 `event_sequence`） | `storage/state_store.py::LocalTransactionalStateStore` |
-| 单次授权消费状态 | `safety/approval_consumption.py`（`reserved/consumed/released/unknown_hold`） |
+| 单次授权消费状态 | `agent/turn/tool/approval_runtime.py`（`reserved/consumed/released/unknown_hold`） |
 | 未确认副作用清单 | `contracts/runtime_state.py::RuntimeCheckpointRef.pending_side_effects` |
 | 恢复动作投影 | `session/task_recovery.py` |
 | 旧格式迁移提示 | `bootstrap/application_stages/task_state_guard.py` |

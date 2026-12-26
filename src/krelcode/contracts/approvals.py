@@ -12,7 +12,8 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol
 
 from ..core.messages import ToolCall
-from .tool import ToolContext
+from .tool import SideEffectKind, ToolContext
+from .tool_execution import ActionRequest, ToolExecutionResult
 
 
 class ApprovalScope(str, Enum):
@@ -515,6 +516,149 @@ class ApprovalPolicy(Protocol):
     async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
         ...
 
+def approval_path_values(arguments: Mapping[str, object]) -> tuple[str, ...]:
+    values = []
+    for key in ("path", "file_path"):
+        value = arguments.get(key)
+        if value not in (None, ""):
+            values.append(str(value))
+    return tuple(dict.fromkeys(values))
+
+
+def action_id_for(turn_id: str, call_id: str, capability_id: str) -> str:
+    digest = canonical_approval_digest({
+        "turn_id": turn_id,
+        "call_id": call_id,
+        "capability_id": capability_id,
+    })
+    return f"action-{digest[:16]}"
+
+
+def validate_approval_grant(
+    grant: ApprovalGrant,
+    action: ActionRequest,
+    *,
+    current_versions: Mapping[str, str],
+    actor_id: str = "",
+    tenant_id: str = "",
+    principal_digest: str = "",
+    policy_version: str = "",
+    delegation_id: str = "",
+    delegation_digest: str = "",
+) -> ApprovalValidation:
+    errors: list[str] = []
+    if grant.expired:
+        errors.append("审批 Grant 已过期")
+    if grant.action_id != action.action_id:
+        errors.append("审批 Grant 与 Action id 不一致")
+    if grant.arguments_digest and (
+        grant.arguments_digest != arguments_digest(action.arguments)
+    ):
+        errors.append("审批后 Action 参数发生变化")
+    if grant.preview_digest and (
+        grant.preview_digest != action.preview_digest
+    ):
+        errors.append("审批预览与待执行 Action 不一致")
+    if grant.environment_digest and (
+        grant.environment_digest != action.environment_digest
+    ):
+        errors.append("审批后 Environment 发生变化")
+    if grant.actor_id and actor_id and grant.actor_id != actor_id:
+        errors.append("审批后调用主体发生变化")
+    if grant.tenant_id and tenant_id and grant.tenant_id != tenant_id:
+        errors.append("审批后租户发生变化")
+    if (
+        grant.principal_digest
+        and principal_digest
+        and grant.principal_digest != principal_digest
+    ):
+        errors.append("审批后主体身份摘要发生变化")
+    if (
+        grant.policy_version
+        and policy_version
+        and grant.policy_version != policy_version
+    ):
+        errors.append("审批后策略版本发生变化")
+    if (
+        grant.delegation_id
+        and delegation_id
+        and grant.delegation_id != delegation_id
+    ):
+        errors.append("审批后委托关系发生变化")
+    if (
+        grant.delegation_digest
+        and delegation_digest
+        and grant.delegation_digest != delegation_digest
+    ):
+        errors.append("审批后委托合同发生变化")
+    if dict(grant.target_versions) != dict(current_versions):
+        errors.append("审批后目标对象版本发生变化")
+    return ApprovalValidation(
+        valid=not errors,
+        errors=tuple(errors),
+        reapproval_required=bool(errors),
+    )
+
+
+def verify_action_effect(
+    action: ActionRequest,
+    result: ToolExecutionResult,
+    *,
+    target_versions_after: Mapping[str, str],
+) -> ActionVerification:
+    side_effect = SideEffectKind(action.side_effect)
+    paths = approval_path_values(action.arguments)
+    versions = dict(target_versions_after)
+    if side_effect is SideEffectKind.NONE:
+        return ActionVerification(
+            action_id=action.action_id,
+            status=VerificationStatus.NOT_APPLICABLE,
+            target_versions_after=versions,
+            evidence={"reason": "no_side_effect"},
+        )
+    if result.evidence.get("external_verification"):
+        verified = bool(result.evidence.get("external_verification"))
+        return ActionVerification(
+            action_id=action.action_id,
+            status=(
+                VerificationStatus.VERIFIED
+                if verified else VerificationStatus.FAILED
+            ),
+            target_versions_after=versions,
+            evidence={"external_verification": verified},
+        )
+    if side_effect is SideEffectKind.FILE_MUTATION and versions:
+        error_kind = str(result.diagnostics.get("error_kind") or "")
+        status = (
+            VerificationStatus.INDETERMINATE
+            if result.is_error and (
+                result.side_effect_observed
+                or "timeout" in error_kind
+                or "connection" in error_kind
+            )
+            else VerificationStatus.VERIFIED
+            if not result.is_error
+            else VerificationStatus.FAILED
+        )
+        return ActionVerification(
+            action_id=action.action_id,
+            status=status,
+            target_versions_after=versions,
+            evidence={
+                "kind": "filesystem",
+                "paths": list(paths),
+            },
+        )
+    return ActionVerification(
+        action_id=action.action_id,
+        status=(
+            VerificationStatus.INDETERMINATE
+            if result.side_effect_observed
+            else VerificationStatus.UNVERIFIED
+        ),
+        evidence={"kind": side_effect.value},
+    )
+
 
 __all__ = [
     "ActionApprovalRequest",
@@ -529,6 +673,10 @@ __all__ = [
     "ApprovalScope",
     "ApprovalValidation",
     "VerificationStatus",
+    "action_id_for",
+    "approval_path_values",
     "arguments_digest",
     "canonical_approval_digest",
+    "validate_approval_grant",
+    "verify_action_effect",
 ]

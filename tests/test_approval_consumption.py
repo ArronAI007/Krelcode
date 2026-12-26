@@ -15,7 +15,7 @@ from krelcode.contracts.approval_consumption import (
     ApprovalConsumptionStoreError,
     ApprovalGrantConsumptionStatus,
 )
-from krelcode.safety.approval_consumption import (
+from krelcode.agent.turn.tool.approval_runtime import (
     InMemoryApprovalGrantConsumptionStore,
 )
 

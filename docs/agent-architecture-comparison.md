@@ -27,7 +27,7 @@
 4. **安全形态相近、强度来源不同**：两者都有权限模式 + 审批 + OS 级沙箱方向；Krelcode 额外把
    单次授权消费、企业策略优先于用户配置、egress 授权做成代码级不变量（宪法原则 V 的"失败可见"），
    这些细节在 Claude Code 侧公开程度较低。
-   （Krelcode 侧：`src/krelcode/safety/approval_consumption.py`；Claude Code 侧：`证据：推断 | 置信度：低`）
+   （Krelcode 侧：`src/krelcode/agent/turn/tool/approval_runtime.py`；Claude Code 侧：`证据：推断 | 置信度：低`）
 
 ## 维度一：主循环与阶段划分
 
@@ -62,8 +62,8 @@
 | Krelcode 实现 | Claude Code 对应机制 | 差异性质 | 影响 |
 |---|---|---|---|
 | 权限模式表 `DEFAULT_PERMISSION_MODES`：默认 / Plan / 其他模式，按 rank 做 `narrow` 只缩不放（`src/krelcode/contracts/security_modes.py`） | 权限模式：default / acceptEdits / plan / bypassPermissions（`--dangerously-skip-permissions`）（`证据：公开资料 | 置信度：高`） | 一致 | 两者都以"模式 + 规则"控制副作用；Krelcode 把模式表放进 `contracts/` 并可被企业策略收窄 |
-| `SandboxPolicy`：只读放行、写工具路径约束、`run_command` 按 `safety/commands.py` 风险分级 DENY/ALLOW/ASK、未知工具保守 ASK（`src/krelcode/safety/policy.py`） | 工具调用前询问用户审批；bash 命令可被规则/设置放行（权限设置 allow/deny 规则）（`证据：公开资料 | 置信度：高`） | 一致 | 两者都采用"风险分级 + 询问"；Krelcode 把未知工具默认 ASK 写成策略代码 |
-| 单次授权不可重放：`ApprovalGrant` 单次消费，持久化 store 不可用时退化为进程内 `reserve/settle`，终态不可逆（`src/krelcode/safety/approval_consumption.py`、`docs/approval-chain.md`） | 公开资料未展示"授权一次性消费"的存储不变量（`证据：推断 | 置信度：低`） | 缺失/未公开 | Krelcode 把审批链当不变量并配测试；Claude Code 侧重交互体验，内部持久化语义未公开 |
+| `SandboxPolicy`：只读放行、写工具路径约束、`run_command` 按 `core/commands.py` 风险分级 DENY/ALLOW/ASK、未知工具保守 ASK（`src/krelcode/safety/policy.py`） | 工具调用前询问用户审批；bash 命令可被规则/设置放行（权限设置 allow/deny 规则）（`证据：公开资料 | 置信度：高`） | 一致 | 两者都采用"风险分级 + 询问"；Krelcode 把未知工具默认 ASK 写成策略代码 |
+| 单次授权不可重放：`ApprovalGrant` 单次消费，持久化 store 不可用时退化为进程内 `reserve/settle`，终态不可逆（`src/krelcode/agent/turn/tool/approval_runtime.py`、`docs/approval-chain.md`） | 公开资料未展示"授权一次性消费"的存储不变量（`证据：推断 | 置信度：低`） | 缺失/未公开 | Krelcode 把审批链当不变量并配测试；Claude Code 侧重交互体验，内部持久化语义未公开 |
 | OS 级沙箱：Seatbelt / bubblewrap(Landlock) 后端，降级发 `SandboxDegraded` 事件，显式指定不可用则 fail-closed（`src/krelcode/safety/sandbox.py`、`src/krelcode/safety/sandbox_degradation.py`） | 提供操作系统级沙箱能力（macOS Seatbelt / Linux bubblewrap）与沙箱设置（`证据：公开资料 | 置信度：中`） | 一致 | 技术路线相同；Krelcode 额外把"降级必须可见"做成事件与测试（`tests/test_sandbox_degradation.py`） |
 | 任务级 egress 授权 `safety/egress.py`、企业策略在审批前生效、合规审计 hash-chain（`src/krelcode/safety/egress.py`、`src/krelcode/governance/`、`docs/mcp-security.md`） | 公开资料未见同等的任务级出网授权与企业策略优先层（`证据：推断 | 置信度：中`） | 刻意分歧 | Krelcode 面向企业合规（OIDC、managed policy、审计）；Claude Code 面向单用户/团队开发体验 |
 
@@ -154,7 +154,7 @@
 | 不合并 `agent`（harness）与 `runtime`（执行器） | 宪法原则 I/III；Claude Code 无需承担多前端与持久化恢复 |
 | 不放弃显式四/五阶段 turn 与阶段棘轮 | 换来可审计、可观测、可测试（`architecture/turn_phases.toml`、`docs/request-lifecycle.md` §3） |
 | 不放开子代理嵌套 | `src/krelcode/subagent/limits.py::assert_no_nesting` 是防失控护栏 |
-| 不简化审批链/单次授权消费 | 宪法原则 V“失败可见”，`src/krelcode/safety/approval_consumption.py` 是安全不变量 |
+| 不简化审批链/单次授权消费 | 宪法原则 V“失败可见”，`src/krelcode/agent/turn/tool/approval_runtime.py` 是安全不变量 |
 
 ### C. 真正的风险：复杂度本身
 

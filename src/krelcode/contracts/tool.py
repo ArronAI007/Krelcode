@@ -716,6 +716,22 @@ def _default_side_effect_contract(
         compensation="apply domain-specific compensating action",
     )
 
+def local_read_only_tool(source: object, read_only: bool) -> bool:
+    """Only built-in/local read-only tools satisfy read-only permission modes.
+
+    MCP is remote by definition, plugin code executes in-process without the
+    tool sandbox, and subagent tools are remote.  Their readOnly hints are
+    display metadata, not local security evidence.
+    """
+    return bool(
+        read_only
+        and source not in {
+            ToolSource.MCP,
+            ToolSource.PLUGIN,
+            ToolSource.SUBAGENT,
+        }
+    )
+
 
 __all__ = [
     "ActionInterrupted",
@@ -744,4 +760,5 @@ __all__ = [
     "ToolTier",
     "TurnAbortSignal",
     "FileVersionRegistryPort",
+    "local_read_only_tool",
 ]

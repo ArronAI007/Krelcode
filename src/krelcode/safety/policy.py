@@ -30,7 +30,7 @@ from ..contracts.security_modes import (
     ModeToolFacts,
     PermissionModeTable,
 )
-from ..contracts.tool import LEGACY_NETWORK_TOOLS, ToolContext
+from ..contracts.tool import local_read_only_tool, LEGACY_NETWORK_TOOLS, ToolContext
 from .approval_execution import (
     ApprovalExecutor,
     ApprovalRequest,
@@ -39,7 +39,6 @@ from .approval_execution import (
     ManagedPolicyPort,
 )
 from ..core.commands import RISK_ALLOW, RISK_DENY, classify_command
-from .contract import local_read_only_tool
 from ..contracts.safety import restricts_to_local_read_only
 from ..contracts.approvals import ALLOW, ApprovalPolicy, Decision, deny
 from .rules import AllowRules, RuleDecision, RuleKind, RuleMatch

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import time
 from pathlib import Path
 from typing import Mapping, Optional
@@ -16,12 +15,17 @@ from ..contracts.approvals import (
     ApprovalScope,
     ApprovalValidation,
     VerificationStatus,
+    action_id_for,
+    approval_path_values,
     arguments_digest,
     canonical_approval_digest,
+    validate_approval_grant as _validate_approval_grant_pure,
+    verify_action_effect as _verify_action_effect_pure,
 )
 from ..contracts.environment import EnvironmentContract
 from ..contracts.tool import SideEffectKind, ToolContext, ToolDescriptor
 from ..contracts.tool_execution import ActionRequest, ToolExecutionResult
+from ..core.fsutils import file_target_versions
 from ..core.messages import ToolCall
 
 
@@ -165,63 +169,22 @@ def validate_approval_grant(
     delegation_id: str = "",
     delegation_digest: str = "",
 ) -> ApprovalValidation:
-    errors: list[str] = []
-    if grant.expired:
-        errors.append("审批 Grant 已过期")
-    if grant.action_id != action.action_id:
-        errors.append("审批 Grant 与 Action id 不一致")
-    if grant.arguments_digest and (
-        grant.arguments_digest != arguments_digest(action.arguments)
-    ):
-        errors.append("审批后 Action 参数发生变化")
-    if grant.preview_digest and (
-        grant.preview_digest != action.preview_digest
-    ):
-        errors.append("审批预览与待执行 Action 不一致")
-    if grant.environment_digest and (
-        grant.environment_digest != action.environment_digest
-    ):
-        errors.append("审批后 Environment 发生变化")
-    if grant.actor_id and actor_id and grant.actor_id != actor_id:
-        errors.append("审批后调用主体发生变化")
-    if grant.tenant_id and tenant_id and grant.tenant_id != tenant_id:
-        errors.append("审批后租户发生变化")
-    if (
-        grant.principal_digest
-        and principal_digest
-        and grant.principal_digest != principal_digest
-    ):
-        errors.append("审批后主体身份摘要发生变化")
-    if (
-        grant.policy_version
-        and policy_version
-        and grant.policy_version != policy_version
-    ):
-        errors.append("审批后策略版本发生变化")
-    if (
-        grant.delegation_id
-        and delegation_id
-        and grant.delegation_id != delegation_id
-    ):
-        errors.append("审批后委托关系发生变化")
-    if (
-        grant.delegation_digest
-        and delegation_digest
-        and grant.delegation_digest != delegation_digest
-    ):
-        errors.append("审批后委托合同发生变化")
     workspace_root = action.resource_scope.get("workspace_root")
     current_versions = file_target_versions(
         tuple(grant.target_versions),
         workspace_root=(
             Path(str(workspace_root)) if workspace_root else None),
     )
-    if dict(grant.target_versions) != current_versions:
-        errors.append("审批后目标对象版本发生变化")
-    return ApprovalValidation(
-        valid=not errors,
-        errors=tuple(errors),
-        reapproval_required=bool(errors),
+    return _validate_approval_grant_pure(
+        grant,
+        action,
+        current_versions=current_versions,
+        actor_id=actor_id,
+        tenant_id=tenant_id,
+        principal_digest=principal_digest,
+        policy_version=policy_version,
+        delegation_id=delegation_id,
+        delegation_digest=delegation_digest,
     )
 
 
@@ -229,100 +192,17 @@ def verify_action_effect(
     action: ActionRequest,
     result: ToolExecutionResult,
 ) -> ActionVerification:
-    side_effect = SideEffectKind(action.side_effect)
-    paths = _path_values(action.arguments)
     workspace_root = action.resource_scope.get("workspace_root")
     versions = file_target_versions(
-        paths,
+        approval_path_values(action.arguments),
         workspace_root=(
             Path(str(workspace_root)) if workspace_root else None),
     )
-    if side_effect is SideEffectKind.NONE:
-        return ActionVerification(
-            action_id=action.action_id,
-            status=VerificationStatus.NOT_APPLICABLE,
-            target_versions_after=versions,
-            evidence={"reason": "no_side_effect"},
-        )
-    if result.evidence.get("external_verification"):
-        verified = bool(result.evidence.get("external_verification"))
-        return ActionVerification(
-            action_id=action.action_id,
-            status=(
-                VerificationStatus.VERIFIED
-                if verified else VerificationStatus.FAILED
-            ),
-            target_versions_after=versions,
-            evidence={"external_verification": verified},
-        )
-    if side_effect is SideEffectKind.FILE_MUTATION and versions:
-        error_kind = str(result.diagnostics.get("error_kind") or "")
-        status = (
-            VerificationStatus.INDETERMINATE
-            if result.is_error and (
-                result.side_effect_observed
-                or "timeout" in error_kind
-                or "connection" in error_kind
-            )
-            else VerificationStatus.VERIFIED
-            if not result.is_error
-            else VerificationStatus.FAILED
-        )
-        return ActionVerification(
-            action_id=action.action_id,
-            status=status,
-            target_versions_after=versions,
-            evidence={
-                "kind": "filesystem",
-                "paths": list(paths),
-            },
-        )
-    return ActionVerification(
-        action_id=action.action_id,
-        status=(
-            VerificationStatus.INDETERMINATE
-            if result.side_effect_observed
-            else VerificationStatus.UNVERIFIED
-        ),
-        evidence={"kind": side_effect.value},
+    return _verify_action_effect_pure(
+        action,
+        result,
+        target_versions_after=versions,
     )
-
-
-def file_target_versions(
-    paths: tuple[str, ...],
-    *,
-    workspace_root: Optional[Path] = None,
-) -> dict[str, str]:
-    versions: dict[str, str] = {}
-    for raw in paths:
-        if not raw:
-            continue
-        path = Path(raw).expanduser()
-        if not path.is_absolute() and workspace_root is not None:
-            path = workspace_root / path
-        try:
-            if not path.exists():
-                versions[raw] = "missing"
-                continue
-            if not path.is_file():
-                continue
-            digest = hashlib.sha256()
-            with path.open("rb") as handle:
-                while chunk := handle.read(1024 * 1024):
-                    digest.update(chunk)
-            versions[raw] = digest.hexdigest()
-        except OSError:
-            versions[raw] = "unreadable"
-    return versions
-
-
-def action_id_for(turn_id: str, call_id: str, capability_id: str) -> str:
-    digest = canonical_approval_digest({
-        "turn_id": turn_id,
-        "call_id": call_id,
-        "capability_id": capability_id,
-    })
-    return f"action-{digest[:16]}"
 
 
 def _path_values(arguments: Mapping[str, object]) -> tuple[str, ...]:
@@ -355,9 +235,7 @@ def _risk_for_side_effect(
 
 
 __all__ = [
-    "action_id_for",
     "build_action_approval_request",
-    "file_target_versions",
     "grant_approval",
     "validate_approval_grant",
     "verify_action_effect",

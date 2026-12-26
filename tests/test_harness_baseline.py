@@ -66,7 +66,7 @@ from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.core.abort import TurnAbortSignal
 from krelcode.llm.base import FINISH_STOP, ProviderCapabilities, StreamFinished, TextDelta
-from krelcode.safety.approval_consumption import InMemoryApprovalGrantConsumptionStore
+from krelcode.agent.turn.tool.approval_runtime import InMemoryApprovalGrantConsumptionStore
 from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.safety.policy import AllowAllPolicy, ToolPermissionPolicy
 from krelcode.safety.tool_context import ToolContext

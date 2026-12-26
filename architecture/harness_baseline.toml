@@ -300,7 +300,7 @@ id = "FR-025"
 priority = "P0"
 domain = "safety"
 status = "satisfied"
-modules = ["src/krelcode/safety/approval_consumption.py"]
+modules = ["src/krelcode/agent/turn/tool/approval_runtime.py"]
 tests = ["tests/test_action_approvals.py", "tests/test_harness_baseline.py"]
 assertions = ["test_allow_once_grant_not_reused", "test_concurrent_grant_consumption"]
 
@@ -691,7 +691,7 @@ priority = "P0"
 domain = "safety"
 status = "satisfied"
 spec = "docs/flow-integrity-baseline.md#fr-060"
-modules = ["src/krelcode/safety/approval_consumption.py"]
+modules = ["src/krelcode/agent/turn/tool/approval_runtime.py"]
 tests = ["tests/test_approval_consumption.py"]
 assertions = [
   "test_terminal_records_survive_capacity_pressure",

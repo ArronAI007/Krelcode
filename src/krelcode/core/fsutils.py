@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
-from typing import Iterable, List
+from typing import Iterable, List, Optional
 
 PRUNED_DIRS = {
     "node_modules", "__pycache__", "dist", "build", "target",
@@ -42,3 +43,31 @@ def filter_pruned(paths: Iterable[Path], base: Path) -> List[Path]:
 
 # truncate_middle 已上移至 core.textutil（agent 层也复用）；此处 re-export 保持兼容
 from ..core.textutil import truncate_middle as truncate_middle  # noqa: E402
+
+
+def file_target_versions(
+    paths: tuple[str, ...],
+    *,
+    workspace_root: Optional[Path] = None,
+) -> dict[str, str]:
+    versions: dict[str, str] = {}
+    for raw in paths:
+        if not raw:
+            continue
+        path = Path(raw).expanduser()
+        if not path.is_absolute() and workspace_root is not None:
+            path = workspace_root / path
+        try:
+            if not path.exists():
+                versions[raw] = "missing"
+                continue
+            if not path.is_file():
+                continue
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+            versions[raw] = digest.hexdigest()
+        except OSError:
+            versions[raw] = "unreadable"
+    return versions

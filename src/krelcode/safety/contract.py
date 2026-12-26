@@ -13,24 +13,6 @@ from ..contracts.security_modes import (
     DEFAULT_PERMISSION_MODES,
     PermissionModeTable,
 )
-from ..contracts.tool import ToolSource
-
-
-def local_read_only_tool(source: object, read_only: bool) -> bool:
-    """Only built-in/local read-only tools satisfy read-only permission modes.
-
-    MCP is remote by definition, plugin code executes in-process without the
-    tool sandbox, and subagent tools are remote.  Their readOnly hints are
-    display metadata, not local security evidence.
-    """
-    return bool(
-        read_only
-        and source not in {
-            ToolSource.MCP,
-            ToolSource.PLUGIN,
-            ToolSource.SUBAGENT,
-        }
-    )
 
 
 def narrow_permission_mode(
@@ -49,6 +31,5 @@ def narrow_permission_mode(
 
 
 __all__ = [
-    "local_read_only_tool",
     "narrow_permission_mode",
 ]
