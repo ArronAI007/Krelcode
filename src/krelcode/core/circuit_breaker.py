@@ -41,7 +41,10 @@ class CircuitBreakerConfig:
 
     failure_threshold: int = 3
     recovery_timeout: float = 30.0
-    success_threshold: int = 1
+    recovery_backoff: float = 2.0
+    max_recovery_timeout: float = 300.0
+    flap_window_seconds: float = 60.0
+    success_threshold: int = 2
     half_open_max_calls: int = 1
     latency_threshold_ms: float = 0.0
     failure_rate_threshold: float = 0.0
@@ -53,6 +56,15 @@ class CircuitBreakerConfig:
             self, "failure_threshold", max(1, int(self.failure_threshold)))
         object.__setattr__(
             self, "recovery_timeout", max(0.0, float(self.recovery_timeout)))
+        object.__setattr__(
+            self, "recovery_backoff",
+            max(1.0, float(self.recovery_backoff)))
+        object.__setattr__(
+            self, "max_recovery_timeout",
+            max(self.recovery_timeout, float(self.max_recovery_timeout)))
+        object.__setattr__(
+            self, "flap_window_seconds",
+            max(0.0, float(self.flap_window_seconds)))
         object.__setattr__(
             self, "success_threshold", max(1, int(self.success_threshold)))
         object.__setattr__(
@@ -86,6 +98,8 @@ class CircuitBreakerSnapshot:
     opened_at: float = 0.0
     open_until: float = 0.0
     retry_after_seconds: float = 0.0
+    effective_recovery_timeout: float = 0.0
+    consecutive_opens: int = 0
     half_open_in_flight: int = 0
     half_open_successes: int = 0
     last_observed_at: float = 0.0
@@ -103,6 +117,9 @@ class _BreakerState:
     total_latency_ms: float = 0.0
     opened_at: float = 0.0
     open_until: float = 0.0
+    closed_at: float = 0.0
+    consecutive_opens: int = 0
+    effective_recovery_timeout: float = 0.0
     half_open_in_flight: int = 0
     half_open_successes: int = 0
     last_observed_at: float = 0.0
@@ -219,6 +236,8 @@ class CircuitBreaker:
                 opened_at=state.opened_at,
                 open_until=state.open_until,
                 retry_after_seconds=remaining,
+                effective_recovery_timeout=state.effective_recovery_timeout,
+                consecutive_opens=state.consecutive_opens,
                 half_open_in_flight=state.half_open_in_flight,
                 half_open_successes=state.half_open_successes,
                 last_observed_at=state.last_observed_at,
@@ -262,7 +281,7 @@ class CircuitBreaker:
                     state.half_open_successes
                     >= self.config.success_threshold
                 ):
-                    self._close_locked(state)
+                    self._close_locked(state, now)
                 return
             if slow:
                 state.consecutive_failures += 1
@@ -299,6 +318,8 @@ class CircuitBreaker:
         name = _key(key)
         with self._lock:
             state = self._state_locked(name)
+            state.closed_at = 0.0
+            state.consecutive_opens = 0
             self._open_locked(state, self._now())
 
     def reset(self, key: str | None = None) -> None:
@@ -344,17 +365,34 @@ class CircuitBreaker:
             state.half_open_successes = 0
 
     def _open_locked(self, state: _BreakerState, now: float) -> None:
+        config = self.config
+        recently_closed = (
+            state.closed_at > 0.0
+            and now - state.closed_at <= config.flap_window_seconds
+        )
+        if state.state is CircuitState.CLOSED and not recently_closed:
+            state.consecutive_opens = 1
+        else:
+            state.consecutive_opens = min(
+                30, max(1, state.consecutive_opens) + 1)
+        timeout = config.recovery_timeout
+        if config.recovery_backoff > 1.0 and state.consecutive_opens > 1:
+            timeout *= config.recovery_backoff ** (
+                state.consecutive_opens - 1)
+        timeout = min(config.max_recovery_timeout, timeout)
+        state.effective_recovery_timeout = timeout
         state.state = CircuitState.OPEN
         state.opened_at = now
-        state.open_until = now + self.config.recovery_timeout
+        state.open_until = now + timeout
         state.half_open_in_flight = 0
         state.half_open_successes = 0
 
-    def _close_locked(self, state: _BreakerState) -> None:
+    def _close_locked(self, state: _BreakerState, now: float) -> None:
         state.state = CircuitState.CLOSED
         state.consecutive_failures = 0
         state.opened_at = 0.0
         state.open_until = 0.0
+        state.closed_at = now
         state.half_open_in_flight = 0
         state.half_open_successes = 0
         state.window.clear()

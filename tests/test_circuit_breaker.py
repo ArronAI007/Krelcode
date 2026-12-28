@@ -68,18 +68,20 @@ def test_half_open_requires_success_threshold_and_reopens_on_failure() -> None:
     assert breaker.state("a") is CircuitState.CLOSED
     assert breaker.is_available("a") is True
 
-    # Another trip, then a failed probe immediately reopens and extends window.
+    # Another trip within flap window doubles cooldown; failed probe triples.
     breaker.record_failure("a")
-    now[0] = 10.0
+    assert breaker.state("a") is CircuitState.OPEN
+    now[0] = 14.9
+    assert breaker.try_acquire("a") is False
+    now[0] = 15.0
     assert breaker.try_acquire("a") is True
     breaker.record_failure("a", RuntimeError("probe failed"))
     assert breaker.state("a") is CircuitState.OPEN
     assert breaker.is_available("a") is False
-    now[0] = 14.9
+    now[0] = 34.9
     assert breaker.try_acquire("a") is False
-    now[0] = 15.0
+    now[0] = 35.0
     assert breaker.state("a") is CircuitState.HALF_OPEN
-
 
 def test_release_returns_half_open_probe_without_recording_outcome() -> None:
     now = [0.0]
@@ -87,6 +89,7 @@ def test_release_returns_half_open_probe_without_recording_outcome() -> None:
         CircuitBreakerConfig(
             failure_threshold=1,
             recovery_timeout=1.0,
+            success_threshold=1,
             half_open_max_calls=1,
         ),
         clock=lambda: now[0],
@@ -108,6 +111,7 @@ def test_latency_threshold_counts_slow_success_as_failure() -> None:
         CircuitBreakerConfig(
             failure_threshold=2,
             recovery_timeout=30.0,
+            success_threshold=1,
             latency_threshold_ms=1000.0,
         ),
         clock=lambda: now[0],
@@ -129,6 +133,7 @@ def test_failure_rate_window_opens_without_consecutive_failures() -> None:
         CircuitBreakerConfig(
             failure_threshold=100,
             recovery_timeout=5.0,
+            success_threshold=1,
             failure_rate_threshold=0.5,
             minimum_calls=4,
             window_size=4,

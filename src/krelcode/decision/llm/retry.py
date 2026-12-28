@@ -219,9 +219,14 @@ class RetryingProvider:
 class StaleCacheProvider:
     """L4 fallback: return a marked stale cached answer when all providers fail."""
 
-    def __init__(self, inner: LLMProvider, cache: Optional[ResponseCache] = None) -> None:
+    def __init__(
+        self,
+        inner: LLMProvider,
+        cache: Optional[ResponseCache] = None,
+    ) -> None:
         self._inner = inner
         self._cache = cache or ResponseCache()
+        self._inflight: dict[str, asyncio.Lock] = {}
         self.name = inner.name
         self.model = str(getattr(inner, "model", "?"))
         self.capabilities = inner.capabilities
@@ -306,6 +311,50 @@ class StaleCacheProvider:
             yield event
 
     async def _stream_with_cache(
+        self,
+        key: str,
+        open_stream: Callable[[], AsyncIterator[LLMEvent]],
+        *,
+        cacheable: bool,
+    ) -> AsyncIterator[LLMEvent]:
+        lock = self._inflight_lock(key) if cacheable else None
+        waited = bool(lock is not None and lock.locked())
+        if lock is None:
+            async for event in self._stream_uncached(
+                key, open_stream, cacheable=cacheable,
+            ):
+                yield event
+            return
+        async with lock:
+            if waited:
+                cached = self._cache.get(key)
+                if cached is not None:
+                    yield TextDelta(cached.content)
+                    yield StreamFinished(
+                        message=Message.assistant(cached.content),
+                        finish_reason="stop",
+                        usage={},
+                    )
+                    return
+            async for event in self._stream_uncached(
+                key, open_stream, cacheable=cacheable,
+            ):
+                yield event
+
+    def _inflight_lock(self, key: str) -> asyncio.Lock:
+        lock = self._inflight.get(key)
+        if lock is None:
+            if len(self._inflight) >= 256:
+                self._inflight = {
+                    item_key: item_lock
+                    for item_key, item_lock in self._inflight.items()
+                    if item_lock.locked()
+                }
+            lock = asyncio.Lock()
+            self._inflight[key] = lock
+        return lock
+
+    async def _stream_uncached(
         self,
         key: str,
         open_stream: Callable[[], AsyncIterator[LLMEvent]],
