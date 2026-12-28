@@ -82,7 +82,7 @@ class ToolPermissionPolicy:
         )
         self.auto_approve = auto_approve
         self.review_writes = bool(review_writes)
-        # An optional EnterprisePolicy-like object.  It is checked before
+        # An optional LocalPolicy-like object.  It is checked before
         # user allow rules and before every auto-approval path.
         self.managed_policy = managed_policy
         self.approval_case_store = approval_case_store

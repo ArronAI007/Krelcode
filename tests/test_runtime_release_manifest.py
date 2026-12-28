@@ -8,7 +8,7 @@ from pathlib import Path
 
 from krelcode.scheduling.bootstrap.composition import build_loop, build_parser
 from krelcode.scheduling.bootstrap.composition.release_manifest import build_runtime_release_manifest
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.observability.models import RunManifest, RuntimeReleaseManifest
 from krelcode.execution.plugins import PluginManager
 from krelcode.execution.skills import SkillManager
@@ -137,7 +137,7 @@ def test_builder_collects_assembled_runtime_components(tmp_path: Path) -> None:
             plugin_manager=plugin_manager,
             skill_manager=skill_manager,
             memory_store=memory_store,  # type: ignore[arg-type]
-            enterprise_policy=EnterprisePolicy(),
+            local_policy=LocalPolicy(),
             tool_names=loop.registry.names(),
         )
         return built

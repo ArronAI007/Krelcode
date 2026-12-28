@@ -49,7 +49,7 @@ from krelcode.contracts.tool_definition_trust import (
 )
 from krelcode.contracts.tool_execution import ActionRequest
 from krelcode.core.messages import ToolCall
-from krelcode.decision.enterprise.agent_identity import AgentIdentityRegistry
+from krelcode.decision.governance.agent_identity import AgentIdentityRegistry
 from krelcode.decision.governance.control_plane.core import DefaultControlPlane
 from krelcode.execution.safety.file_scan import CallbackFileScanner
 from krelcode.contracts.tool_execution import (
@@ -119,7 +119,7 @@ def test_untrusted_context_reaches_action_and_requires_external_step_up(
     assert SecuritySink.EXTERNAL_STATE in action.provenance.sinks
 
     decision = DefaultControlPlane().evaluate_sync(GovernanceRequest(
-        enterprise_policy=SimpleNamespace(
+        local_policy=SimpleNamespace(
             require_approval_for_untrusted_external_actions=True,
         ),
         workspace_root=tmp_path,
@@ -326,7 +326,7 @@ def test_agent_identity_lifecycle_and_governance(tmp_path: Path) -> None:
     paused = registry.evidence("agent-1")
     assert paused.valid is False
     denied = DefaultControlPlane().evaluate_sync(GovernanceRequest(
-        enterprise_policy=SimpleNamespace(require_agent_identity=True),
+        local_policy=SimpleNamespace(require_agent_identity=True),
         agent_identity=paused,
         workspace_root=tmp_path,
         tool_name="write_file",

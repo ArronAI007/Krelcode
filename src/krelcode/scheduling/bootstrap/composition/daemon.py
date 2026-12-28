@@ -34,7 +34,7 @@ from .gateways import (
     install_agent_gateway,
     install_mcp_gateway,
 )
-from .gateways import install_enterprise_mcp_gateway
+from .gateways import install_strict_mcp_gateway
 from .runtime import build_loop
 if TYPE_CHECKING:
     from krelcode.scheduling.daemon.server import DaemonAgentRuntime
@@ -84,10 +84,8 @@ async def build_daemon_agent_runtime(
     if (skill_runtime := loop.skill_manager) is not None:
         skill_runtime.update_runtime_context(project_id=str(request.workspace_root))
     redactor = loop.services.core.redactor or SecretRedactor()
-    from krelcode.config import load_managed_config
-    from krelcode.decision.enterprise.policy import load_enterprise_policy
-    enterprise_policy = load_enterprise_policy(
-        load_managed_config(request.workspace_root))
+    from krelcode.decision.local_policy import load_local_policy
+    local_policy = load_local_policy(request.config)
     mcp_egress = request.config.get("mcp_egress")
     mcp_egress = mcp_egress if isinstance(mcp_egress, dict) else {}
     egress_allowed_domains = mcp_egress.get("allowed_domains") or ()
@@ -103,8 +101,8 @@ async def build_daemon_agent_runtime(
             redactor=redactor,
             prompt_surface_registry=loop.services.prompt.surface_registry,
             prompt_surface_executor=PromptSurfaceExecutor(),
-            require_http_egress_proxy=enterprise_policy.enabled,
-            require_secret_refs=enterprise_policy.enabled,
+            require_http_egress_proxy=local_policy.enabled,
+            require_secret_refs=local_policy.enabled,
             call_observer=getattr(loop.services.core.llm, "metrics", None),
             default_egress_proxy_url=str(
                 mcp_egress.get("proxy_url") or ""),
@@ -119,11 +117,11 @@ async def build_daemon_agent_runtime(
         loop.mcp_supervisor = cast(MCPServicePort, supervisor)
         loop.sync_context_attachments(include_mcp=True)
         shared_quota = loop.services.core.gateway_quota
-        if enterprise_policy.enabled:
-            install_enterprise_mcp_gateway(
+        if local_policy.enabled:
+            install_strict_mcp_gateway(
                 loop,
                 supervisor,
-                enterprise_policy,
+                local_policy,
                 quota=shared_quota,
             )
         else:
@@ -261,9 +259,9 @@ async def build_daemon_agent_runtime(
         task_runtime,
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
-            enterprise_enabled=enterprise_policy.enabled,
+            enterprise_enabled=local_policy.enabled,
             quota=loop.services.core.gateway_quota),
-        enterprise_mode=enterprise_policy.enabled,
+        enterprise_mode=local_policy.enabled,
     )
     skill_manager = cast(SkillManager, loop.skill_manager)
     definitions = loop.agent_definitions
@@ -287,7 +285,7 @@ async def build_daemon_agent_runtime(
         sandbox,
         layout,
         redactor,
-        enterprise_policy,
+        local_policy,
         environment_config,
         resources,
         runtime_state_path,

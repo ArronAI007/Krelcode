@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from krelcode.core.hooks import HookPort
     from krelcode.core.interactions import UserInputPort
     from krelcode.core.redact import SecretRedactor
-    from krelcode.contracts.service_ports import EnterprisePolicyPort, PrincipalPort
+    from krelcode.contracts.service_ports import LocalPolicyPort, PrincipalPort
     from krelcode.contracts.knowledge_index import KnowledgeServicePort
     from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult
     from krelcode.contracts.artifact import ArtifactStorePort
@@ -457,7 +457,7 @@ class SessionRuntimeServices:
     media_memory: Optional[MediaMemoryServicePort] = None
     recorder: Optional[SessionRecorderPort] = None
     principal: Optional["PrincipalPort"] = None
-    enterprise_policy: Optional["EnterprisePolicyPort"] = None
+    local_policy: Optional["LocalPolicyPort"] = None
     # 排队输入的单一收件箱（steering / follow_up 的意图与去向）。
     # 放在 core，agent 与 session 都能看见；由 bootstrap 装配一次。
     input_inbox: Optional["InputInbox"] = None

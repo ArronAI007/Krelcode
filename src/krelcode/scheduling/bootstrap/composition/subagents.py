@@ -6,7 +6,7 @@ import argparse
 from typing import Any, Callable, Dict, Optional
 
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.registry import ProviderSettings, create_provider, resolve_settings
 from krelcode.decision.llm.retry import RetryingProvider, RetryPolicy
@@ -19,7 +19,7 @@ def build_subagent_llm_resolver(
     config: Dict[str, Any],
     parent: LLMProvider | Callable[[], LLMProvider],
     redactor: Optional[SecretRedactor] = None,
-    enterprise_policy: Optional[EnterprisePolicy] = None,
+    local_policy: Optional[LocalPolicy] = None,
     *,
     settings_factory: Callable[..., ProviderSettings] | None = None,
     provider_factory: Callable[[ProviderSettings], LLMProvider] | None = None,
@@ -45,8 +45,8 @@ def build_subagent_llm_resolver(
         if resolved is None:
             return parent_provider
         provider_name, model_name = resolved
-        if enterprise_policy is not None:
-            enterprise_policy.validate_provider(provider_name)
+        if local_policy is not None:
+            local_policy.validate_provider(provider_name)
         if provider_name == "mock":
             raise ValueError("mock provider 不支持 Agent Definition 独立模型")
         settings = resolve_settings_factory(

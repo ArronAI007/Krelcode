@@ -29,12 +29,12 @@ class DefaultControlPlane:
         return self.evaluate_sync(request)
 
     def evaluate_sync(self, request: GovernanceRequest) -> GovernanceDecision:
-        policy = request.enterprise_policy
+        policy = request.local_policy
         denials: list[str] = []
         constraints: list[str] = []
         checked: list[str] = [
             "identity",
-            "enterprise_policy",
+            "local_policy",
             "permission_mode",
             "tool_allowlist",
             "sandbox_profile",
@@ -299,7 +299,7 @@ class DefaultControlPlane:
             constraints=tuple(constraints),
             evidence={
                 "checked": tuple(checked),
-                "enterprise_policy": _policy_evidence(policy),
+                "local_policy": _policy_evidence(policy),
                 "request_id": audit.request_id,
                 "resource": request.resource,
                 "action": request.action,

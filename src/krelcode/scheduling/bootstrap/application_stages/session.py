@@ -64,7 +64,7 @@ async def build_session_services(
         usage,
         subagents=core.subagents,
         redactor=core.redactor,
-        enterprise_policy=context.enterprise_policy,
+        local_policy=context.local_policy,
     )
 
     if context.args.auto_commit:
@@ -88,7 +88,7 @@ async def build_session_services(
         provider=str(getattr(loop.llm, "name", "") or ""),
         model=str(getattr(loop.llm, "model", "") or ""),
         run_mode=context.run_mode.value,
-        policy_allowed=context.enterprise_policy.allow_telemetry,
+        policy_allowed=context.local_policy.allow_telemetry,
     )
     # 只读运行时快照：/status、daemon status、doctor 共用同一份投影。
     # session/daemon 不能 import runtime，因此端口在这里（唯一装配点）注入。
@@ -104,8 +104,8 @@ async def build_session_services(
         loop.bus,
         required=(
             ("audit",) if bool(
-                context.enterprise_policy.audit
-                and context.enterprise_policy.audit.get("enabled", False)
+                context.local_policy.audit
+                and context.local_policy.audit.get("enabled", False)
             ) else ()
         ),
     )

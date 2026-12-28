@@ -32,7 +32,7 @@ def governance_for_change(
     sandbox = context.sandbox if context is not None else None
     request = GovernanceRequest(
         identity=context.principal if context is not None else None,
-        enterprise_policy=context.enterprise_policy if context is not None else None,
+        local_policy=context.local_policy if context is not None else None,
         runtime=runtime,
         action=candidate.change_type.value,
         resource=candidate.target,

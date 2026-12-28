@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from .gateways import (
         configured_agent_gateway_quota as configured_agent_gateway_quota,
         install_agent_gateway as install_agent_gateway,
-        install_enterprise_mcp_gateway as install_enterprise_mcp_gateway,
+        install_strict_mcp_gateway as install_strict_mcp_gateway,
         install_mcp_gateway as install_mcp_gateway,
     )
     from .graph import (
@@ -76,7 +76,7 @@ _EXPORTS = {
     "build_parser": ".daemon",
     "configured_agent_gateway_quota": ".gateways",
     "install_agent_gateway": ".gateways",
-    "install_enterprise_mcp_gateway": ".gateways",
+    "install_strict_mcp_gateway": ".gateways",
     "install_mcp_gateway": ".gateways",
     "build_custom_command_manager": ".extensions",
     "build_plugin_manager": ".extensions",

@@ -28,7 +28,7 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.audit import AuditConfig, ComplianceAuditor
+from krelcode.decision.governance.audit.audit import AuditConfig, ComplianceAuditor
 from krelcode.observability.projection import EventProjector
 from krelcode.observability.settings import ObservabilityOptions
 from krelcode.observability.models import EventEnvelope

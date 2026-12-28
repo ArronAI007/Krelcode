@@ -84,7 +84,7 @@ if TYPE_CHECKING:
     from krelcode.core.messages import Message, SteeringInput
     from krelcode.core.redact import SecretRedactor
     from krelcode.contracts.service_ports import (
-        EnterprisePolicyPort,
+        LocalPolicyPort,
         PrincipalPort,
     )
     from krelcode.contracts.application import ApplicationRequest

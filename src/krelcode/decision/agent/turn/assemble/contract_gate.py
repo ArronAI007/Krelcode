@@ -70,7 +70,7 @@ async def preflight_agent_contract(
         )
     request = GovernanceRequest(
         identity=tool_context.principal,
-        enterprise_policy=tool_context.enterprise_policy,
+        local_policy=tool_context.local_policy,
         runtime=runtime,
         action="agent.contract.admit",
         resource=contract.contract_id,

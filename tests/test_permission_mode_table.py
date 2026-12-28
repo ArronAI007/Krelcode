@@ -23,7 +23,7 @@ from krelcode.contracts.security_modes import (
 )
 from krelcode.contracts.tool import RuntimeSnapshot, ToolDescriptor
 from krelcode.core.messages import ToolCall
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.contracts.safety import (
     ToolExposureSnapshot,
     build_mode_permission_contract,
@@ -216,7 +216,7 @@ def test_rank_is_shared_by_subagent_narrowing_and_enterprise_ceiling():
     # PLAN 比 READ_ONLY 更严（额外带 plan 审批门）：父边界只读时请求 plan 得到 plan
     assert narrow_permission_mode(
         PermissionMode.READ_ONLY, PermissionMode.PLAN) is PermissionMode.PLAN
-    policy = EnterprisePolicy.from_mapping(
+    policy = LocalPolicy.from_mapping(
         {
             "enabled": True,
             "organization": "acme",

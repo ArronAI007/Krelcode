@@ -75,7 +75,7 @@ if TYPE_CHECKING:
     from krelcode.core.layout import WorkspaceLayout
     from krelcode.core.redact import SecretRedactor
     from krelcode.scheduling.daemon.server_runtime import DaemonAgentRuntimeRequest
-    from krelcode.decision.enterprise.policy import EnterprisePolicy
+    from krelcode.decision.local_policy import LocalPolicy
     from krelcode.scheduling.gateway.agent import AgentGateway
     from krelcode.execution.mcp.supervisor import MCPSupervisor
     from krelcode.scheduling.runtime.execution.resources import LocalRuntimeResourceRegistry
@@ -100,7 +100,7 @@ async def start_daemon_environment(
     sandbox: object | None,
     layout: "WorkspaceLayout",
     redactor: "SecretRedactor",
-    enterprise_policy: "EnterprisePolicy",
+    local_policy: "LocalPolicy",
     environment_config: Mapping[str, Any],
     resources: "LocalRuntimeResourceRegistry",
     runtime_state_path: "Path",
@@ -138,7 +138,7 @@ async def start_daemon_environment(
     egress_proxy = (
         LocalEgressProxyBroker(
             str(environment_config["egress_proxy_url"]),
-            strict=enterprise_policy.enabled,
+            strict=local_policy.enabled,
             enforcement_evidence=egress_enforcement_from_mapping(
                 environment_config.get("egress_enforcement")
                 if isinstance(
@@ -147,13 +147,13 @@ async def start_daemon_environment(
         )
         if environment_config.get("egress_proxy_url") else None
     )
-    from krelcode.decision.enterprise.agent_identity import AgentIdentityRegistry
+    from krelcode.decision.governance.agent_identity import AgentIdentityRegistry
     from krelcode.contracts.tool_execution import RuleBasedOutboundDataGuard
     agent_identity_registry = (
         AgentIdentityRegistry(
             layout.agent_identities,
     )
-        if enterprise_policy.enabled else None
+        if local_policy.enabled else None
     )
     loop.services.core.tool_context.services = replace(
         loop.services.core.tool_context.services,
@@ -171,7 +171,7 @@ async def start_daemon_environment(
         metrics_store=workspace_fencing_metrics_store,
         lifecycle_metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
-        require_scope=enterprise_policy.enabled,
+        require_scope=local_policy.enabled,
     )
     tier_manager = getattr(task_runtime, "state_tier_manager", None)
     if tier_manager is not None:
@@ -207,7 +207,7 @@ async def start_daemon_environment(
             layout.evidence,
             lifecycle_registry=storage_lifecycle_registry,
             lifecycle_metrics_store=storage_lifecycle_metrics_store,
-            require_scope=enterprise_policy.enabled,
+            require_scope=local_policy.enabled,
         ),
         credential_broker=credential_broker,
         egress_proxy=egress_proxy,
@@ -316,7 +316,7 @@ async def start_daemon_environment(
     )
     state_object_catalog = LocalStateObjectCatalog(
         layout.state_object_catalog,
-        require_scope=enterprise_policy.enabled,
+        require_scope=local_policy.enabled,
     )
     agent_runtime.cost_ledger = LocalCostLedger(
         layout.cost_ledger,
@@ -534,7 +534,7 @@ async def start_daemon_environment(
         metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
         state_object_catalog=state_object_catalog,
-        require_scope=enterprise_policy.enabled,
+        require_scope=local_policy.enabled,
     )
     agent_runtime.shared_workspace_cache.register_catalog_entries()
     if workspace_provisioner is not None:
@@ -636,7 +636,7 @@ async def start_daemon_environment(
         artifact_store=artifact_store,
         environment_runtime=environment_runtime,
         agent_runtime=agent_runtime,
-        enterprise_enabled=enterprise_policy.enabled,
+        enterprise_enabled=local_policy.enabled,
     )
     agent_runtime.storage_lifecycle_registry = storage_lifecycle_registry
     agent_runtime.storage_lifecycle_reaper = storage_lifecycle_reaper

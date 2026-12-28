@@ -22,7 +22,7 @@ class AcceptanceTurnMixin:
     ) -> Optional[AcceptanceResult]:
         grant = self.tool_context.runtime.capability_grant
         principal = self.tool_context.principal
-        enterprise_policy = getattr(self, "enterprise_policy", None)
+        local_policy = getattr(self, "local_policy", None)
         attribution = self.usage_attribution()
         artifact_scope = StorageAccessScope(
             tenant_id=attribution.tenant_id,
@@ -33,7 +33,7 @@ class AcceptanceTurnMixin:
             session_id=str(self.tool_context.runtime.session_id or ""),
             task_id=attribution.task_id,
             execution_id=str(self.tool_context.runtime.turn_id or ""),
-            strict=bool(getattr(enterprise_policy, "enabled", False)),
+            strict=bool(getattr(local_policy, "enabled", False)),
         )
         result = await evaluate_contract_acceptance(
             contract=self.agent_contract,

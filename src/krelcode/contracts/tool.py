@@ -30,7 +30,7 @@ from .json import (
 )
 from .safety import SandboxPort
 from .service_ports import (
-    EnterprisePolicyPort,
+    LocalPolicyPort,
     PrincipalPort,
     PromptBenchmarkServicesPort,
     PromptFragmentRegistryPort,
@@ -347,7 +347,7 @@ class ToolContext:
         default=None, repr=False)
     prompt_benchmark_services: Optional[PromptBenchmarkServicesPort] = field(
         default=None, repr=False)
-    enterprise_policy: Optional[EnterprisePolicyPort] = field(
+    local_policy: Optional[LocalPolicyPort] = field(
         default=None, repr=False)
     principal: Optional[PrincipalPort] = field(default=None, repr=False)
     principal_digest: str = ""

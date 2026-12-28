@@ -17,7 +17,7 @@ from krelcode.contracts.tool import PermissionMode, RunMode
 from krelcode.core.events import EventBus, SandboxDegraded
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.settings import Settings
-from krelcode.decision.enterprise.policy import EnterprisePolicy, effective_permission_mode, load_enterprise_policy
+from krelcode.decision.local_policy import LocalPolicy, effective_permission_mode, load_local_policy
 from krelcode.execution.safety.approval_execution import Approver
 from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.execution.safety.policy import EnterpriseGuardPolicy, ManualApprovalPolicy, SandboxPolicy
@@ -54,16 +54,16 @@ def build_policy(
     *,
     approver: Optional[Approver] = None,
     config: Optional[Dict[str, Any]] = None,
-    enterprise_policy: Optional[EnterprisePolicy] = None,
+    local_policy: Optional[LocalPolicy] = None,
     mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
 ) -> ApprovalPolicy:
     """Build approval policy while preserving the managed security ceiling."""
-    if enterprise_policy is None:
+    if local_policy is None:
         # A direct embedder must not be able to convert project/user TOML
         # into enterprise authority.  The managed layer is the only source.
-        managed = load_enterprise_policy(load_managed_config(workspace=workspace_root))
+        managed = load_local_policy(load_managed_config(workspace=workspace_root))
     else:
-        managed = enterprise_policy
+        managed = local_policy
     managed.validate_cli(args)
     # --no-sandbox only disables execution isolation.  Permission modes,
     # approval rules and enterprise restrictions must remain authoritative;
@@ -114,7 +114,7 @@ def build_policy(
 def resolve_permission_mode(
     args: argparse.Namespace,
     config: Dict[str, Any],
-    enterprise_policy: Optional[EnterprisePolicy] = None,
+    local_policy: Optional[LocalPolicy] = None,
     mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
 ) -> PermissionMode:
     """Resolve CLI/config mode and clamp it to the managed ceiling.
@@ -134,7 +134,7 @@ def resolve_permission_mode(
             selected = PermissionMode.AUTO_APPROVE
         else:
             selected = PermissionMode.DEFAULT
-    managed = enterprise_policy or load_enterprise_policy(config)
+    managed = local_policy or load_local_policy(config)
     return effective_permission_mode(selected, managed)
 
 

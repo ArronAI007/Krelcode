@@ -27,7 +27,7 @@ from krelcode.observability.otel_export import OTelExportConfig, OTelExportConfi
 from krelcode.observability import ObservabilitySink, RunManifest
 from krelcode.contracts.trace import TraceContext
 from krelcode.observability.settings import ObservabilityOptions
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.execution.safety.credentials import LocalCredentialBroker
 from krelcode.execution.safety.egress import LocalEgressProxyBroker, egress_enforcement_from_mapping
 from krelcode.execution.safety.sandbox import ExecutionSandbox
@@ -65,7 +65,7 @@ def wire_runtime_infrastructure(
     redactor: SecretRedactor,
     browser_runtime: object | None,
     loop_services: ToolServices,
-    enterprise_policy: EnterprisePolicy,
+    local_policy: LocalPolicy,
     environment_config: Mapping[str, object],
     note: Callable[[str], None],
 ) -> RuntimeInfrastructure:
@@ -102,19 +102,19 @@ def wire_runtime_infrastructure(
     egress_proxy = (
         LocalEgressProxyBroker(
             str(environment_config["egress_proxy_url"]),
-            strict=enterprise_policy.enabled,
+            strict=local_policy.enabled,
             enforcement_evidence=egress_enforcement_from_mapping(
                 _mapping(environment_config.get("egress_enforcement"))),
         )
         if environment_config.get("egress_proxy_url") else None
     )
-    from krelcode.decision.enterprise.agent_identity import AgentIdentityRegistry
+    from krelcode.decision.governance.agent_identity import AgentIdentityRegistry
     from krelcode.contracts.tool_execution import RuleBasedOutboundDataGuard
     agent_identity_registry = (
         AgentIdentityRegistry(
             WorkspaceLayout.for_workspace(workspace_root).agent_identities
         )
-        if enterprise_policy.enabled else None
+        if local_policy.enabled else None
     )
     updated_services = replace(
         loop_services,

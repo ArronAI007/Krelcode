@@ -9,9 +9,8 @@ from krelcode.contracts.waiting import WaitExecutionPolicy
 from krelcode.core.errors import ConfigError
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.audit import AuditError, ComplianceAuditor
-from krelcode.decision.enterprise.auth import AuthError
-from krelcode.decision.enterprise.policy import EnterprisePolicyError, PolicyViolation
+from krelcode.decision.governance.audit.audit import AuditError, ComplianceAuditor
+from krelcode.decision.local_policy import LocalPolicyError, PolicyViolation
 from krelcode.scheduling.gateway.agent import AgentGateway
 from krelcode.observability import ObservabilitySink
 from krelcode.execution.mcp.supervisor import MCPSupervisor
@@ -115,13 +114,13 @@ async def build_core_services(
             log=context.note,
             approver=approval.request if approval is not None else None,
             user_input_port=interactions.input_broker,
-            enterprise_policy=context.enterprise_policy,
+            local_policy=context.local_policy,
             principal=context.principal,
         )
     except SandboxError as exc:
         raise BuildStageError(f"Sandbox 配置错误: {exc}") from exc
-    except (EnterprisePolicyError, PolicyViolation, AuthError) as exc:
-        raise BuildStageError(f"企业策略/SSO 错误: {exc}") from exc
+    except (LocalPolicyError, PolicyViolation) as exc:
+        raise BuildStageError(f"本地策略错误: {exc}") from exc
     except ConfigError as exc:
         raise BuildStageError(f"配置错误: {exc}") from exc
 
@@ -131,24 +130,22 @@ async def build_core_services(
     binder = cast(RuntimeServiceBinder, binder_port)
     redactor = binder.redactor
     binder.add_secret(getattr(loop.llm, "api_key", None))
-    if context.sso_client is not None:
-        binder.add_secrets(context.sso_client.redaction_secrets())
 
     auditor: Optional[ComplianceAuditor] = None
-    if context.enterprise_policy.audit and bool(
-        context.enterprise_policy.audit.get("enabled", False)
+    if context.local_policy.audit and bool(
+        context.local_policy.audit.get("enabled", False)
     ):
         try:
             auditor = ComplianceAuditor.from_config(
-                context.enterprise_policy.audit,
+                context.local_policy.audit,
                 workspace=loop.tool_context.workspace_root,
-                organization=context.enterprise_policy.organization,
-                tenant_id=context.enterprise_policy.organization,
+                organization="",
+                tenant_id="",
                 principal=(
                     context.principal.subject
                     if context.principal is not None else ""
                 ),
-                policy_version=context.enterprise_policy.policy_version,
+                policy_version=context.local_policy.policy_version,
                 redactor=redactor,
             )
             auditor.attach(loop.bus, policy=event_delivery.policies_for(context.settings).critical("audit"))
@@ -202,7 +199,7 @@ async def build_core_services(
         redactor=redactor,
         browser_runtime=loop.browser_runtime,
         loop_services=loop.services.core.tool_context.services,
-        enterprise_policy=context.enterprise_policy,
+        local_policy=context.local_policy,
         environment_config=environment_config,
         note=context.note,
     )
@@ -250,7 +247,7 @@ async def build_core_services(
         metrics_store=workspace_fencing_metrics_store,
         lifecycle_metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
-        require_scope=context.enterprise_policy.enabled,
+        require_scope=context.local_policy.enabled,
     )
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
@@ -259,7 +256,7 @@ async def build_core_services(
             layout.evidence,
             lifecycle_registry=storage_lifecycle_registry,
             lifecycle_metrics_store=storage_lifecycle_metrics_store,
-            require_scope=context.enterprise_policy.enabled,
+            require_scope=context.local_policy.enabled,
         ),
         credential_broker=credential_broker,
         egress_proxy=egress_proxy,
@@ -359,7 +356,7 @@ async def build_core_services(
     )
     state_object_catalog = LocalStateObjectCatalog(
         layout.state_object_catalog,
-        require_scope=context.enterprise_policy.enabled,
+        require_scope=context.local_policy.enabled,
     )
     runtime.cost_ledger = LocalCostLedger(
         layout.cost_ledger,
@@ -593,7 +590,7 @@ async def build_core_services(
         metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
         state_object_catalog=state_object_catalog,
-        require_scope=context.enterprise_policy.enabled,
+        require_scope=context.local_policy.enabled,
     )
     runtime.shared_workspace_cache.register_catalog_entries()
     if workspace_provisioner is not None:

@@ -20,7 +20,6 @@ from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask, TaskSubmission
 from krelcode.contracts.safety import SandboxPort
-from krelcode.contracts.storage_scope import StorageScopeError, require_enterprise_access_scope
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.redact import SecretRedactor
 from krelcode.scheduling.gateway.agent import AgentGateway
@@ -295,7 +294,7 @@ async def build_core_execution(
         plugin_manager=cast(PluginManager, loop.plugin_manager),
         skill_manager=cast(SkillManager, loop.skill_manager),
         memory_store=cast(MemoryStore, loop.memory_store),
-        enterprise_policy=context.enterprise_policy,
+        local_policy=context.local_policy,
         tool_names=tool_names,
         gateway_config=context.config,
     )
@@ -313,22 +312,9 @@ async def build_core_execution(
         )
     ), None)
     principal = context.principal
-    organization = str(
-        getattr(context.enterprise_policy, "organization", "") or "")
+    organization = ""
     principal_id = str(getattr(principal, "subject", "") or "local")
-    tenant_id = organization or "local"
-    workspace_id = str(getattr(context.args, "workspace", "") or "")
-    if context.enterprise_policy.enabled:
-        try:
-            require_enterprise_access_scope(
-                tenant_id="" if tenant_id == "local" else tenant_id,
-                principal_id=(
-                    "" if principal_id == "local" else principal_id),
-                workspace_id=workspace_id,
-            )
-        except StorageScopeError as exc:
-            raise BuildStageError(
-                f"企业执行上下文缺少明确作用域: {exc}") from exc
+    tenant_id = "local"
     runtime_identity = RuntimeIdentity(
         principal_id=principal_id,
         tenant_id=tenant_id,
@@ -538,10 +524,10 @@ async def build_core_execution(
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
-            enterprise_enabled=context.enterprise_policy.enabled,
+            enterprise_enabled=context.local_policy.enabled,
             quota=loop.services.core.gateway_quota),
         release_control=release_control,
-        enterprise_mode=context.enterprise_policy.enabled,
+        enterprise_mode=context.local_policy.enabled,
     )
     runtime.release_rollback = ReleaseRollbackOrchestrator(
         release_control,

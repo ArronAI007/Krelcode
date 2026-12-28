@@ -12,7 +12,7 @@ from krelcode.contracts.gateway_request import MCPGatewayRequest
 from krelcode.contracts.gateway_ports import GatewayAuditPort, MCPCallerAuthenticatorPort, TenantQuotaPort
 from krelcode.contracts.mcp_bridge import MCPBridgePolicy
 from krelcode.core.messages import ToolCall
-from krelcode.decision.enterprise.policy import EnterprisePolicy, PolicyViolation
+from krelcode.decision.local_policy import LocalPolicy, PolicyViolation
 from krelcode.contracts.runtime_task import RuntimeRetryPolicy
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
@@ -83,10 +83,10 @@ def install_mcp_gateway(
     return gateway
 
 
-def install_enterprise_mcp_gateway(
+def install_strict_mcp_gateway(
     loop: AgentLoop,
     supervisor: MCPSupervisor,
-    policy: EnterprisePolicy,
+    policy: LocalPolicy,
     *,
     quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,

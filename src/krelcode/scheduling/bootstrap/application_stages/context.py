@@ -11,12 +11,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, cast
 
 from krelcode.decision.agent.turn.entry.loop import AgentLoop
-from krelcode.config import load_config_layers, load_managed_config
+from krelcode.config import load_config_layers
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import RunMode
 from krelcode.core.errors import ConfigError
-from krelcode.decision.enterprise.auth import AuthError, OIDCClient, load_sso_config
-from krelcode.decision.enterprise.policy import EnterprisePolicy, EnterprisePolicyError, PolicyViolation, load_enterprise_policy
+from krelcode.decision.local_policy import LocalPolicy, LocalPolicyError, PolicyViolation, load_local_policy
 from krelcode.hooks import HookSpec
 from krelcode.observability.experiments import AppliedExperiment, ExperimentError, load_and_apply_profile
 from krelcode.execution.plugins import PluginManager
@@ -43,9 +42,8 @@ class ApplicationBuildContext:
     note: Callable[[str], None]
     config_path: Optional[Path]
     config: Dict[str, Any]
-    enterprise_policy: EnterprisePolicy
+    local_policy: LocalPolicy
     principal: Optional[PrincipalPort]
-    sso_client: Optional[OIDCClient]
     run_mode: RunMode
     settings: Settings
     experiment: Optional[AppliedExperiment] = None
@@ -131,29 +129,11 @@ async def build_application_context(
 
     config = copy.deepcopy(config_bundle.data)
     try:
-        # ``--config`` is an exclusive user configuration, never an
-        # enterprise-policy bypass. Managed policy is therefore loaded
-        # independently in that case.
-        if config_path is not None:
-            managed_config = load_managed_config(
-                workspace=Path(args.workspace))
-            enterprise_policy = load_enterprise_policy(managed_config)
-        else:
-            enterprise_policy = load_enterprise_policy(
-                config, config_bundle=config_bundle)
-        enterprise_policy.validate_cli(args)
-        sso_client: Optional[OIDCClient] = None
-        principal: Optional[PrincipalPort] = None
-        sso_config = load_sso_config(enterprise_policy)
-        if sso_config.enabled:
-            sso_client = OIDCClient(sso_config)
-            status = sso_client.status()
-            if enterprise_policy.require_sso:
-                principal = await sso_client.require_authenticated()
-            elif status.authenticated:
-                principal = status.principal
-    except (ConfigError, EnterprisePolicyError, PolicyViolation, AuthError) as exc:
-        raise BuildStageError(f"企业策略/SSO 错误: {exc}") from exc
+        local_policy = load_local_policy(config)
+        local_policy.validate_cli(args)
+    except (ConfigError, LocalPolicyError, PolicyViolation) as exc:
+        raise BuildStageError(f"本地策略错误: {exc}") from exc
+    principal: Optional[PrincipalPort] = None
 
     try:
         experiment = load_and_apply_profile(
@@ -194,9 +174,8 @@ async def build_application_context(
         note=note,
         config_path=config_path,
         config=config,
-        enterprise_policy=enterprise_policy,
+        local_policy=local_policy,
         principal=principal,
-        sso_client=sso_client,
         run_mode=run_mode,
         settings=settings,
         experiment=experiment,

@@ -9,9 +9,9 @@ from krelcode.contracts.audit import (
     RuntimeSideEffectEvidence,
     RuntimeSideEffectKind,
 )
-from krelcode.decision.enterprise.audit import ComplianceAuditor
-from krelcode.decision.enterprise.audit_archive import AuditArchive
-from krelcode.decision.enterprise.runtime_evidence import runtime_evidence_adapter
+from krelcode.decision.governance.audit.audit import ComplianceAuditor
+from krelcode.decision.governance.audit.audit_archive import AuditArchive
+from krelcode.decision.governance.audit.runtime_evidence import runtime_evidence_adapter
 from krelcode.observability.models import EventEnvelope, RunManifest
 from krelcode.interfaces.webui.store import DashboardStore
 

@@ -116,7 +116,7 @@ def _governance_request(
     )
     return GovernanceRequest(
         identity=context.principal,
-        enterprise_policy=context.enterprise_policy,
+        local_policy=context.local_policy,
         runtime=runtime,
         action="tool.execute",
         resource="tool",

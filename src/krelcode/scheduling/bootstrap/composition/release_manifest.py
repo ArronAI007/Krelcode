@@ -13,7 +13,7 @@ from krelcode.contracts.runtime_release import (
     RuntimeReleaseManifest,
 )
 from krelcode.contracts.agent import AGENT_CONTRACT_SCHEMA_VERSION
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.execution.mcp.supervisor import MCPSupervisor
 from krelcode.observability.models import SCHEMA_VERSION, stable_hash
 from krelcode.execution.plugins.manager import PluginManager
@@ -32,7 +32,7 @@ def build_runtime_release_manifest(
     plugin_manager: PluginManager,
     skill_manager: SkillManager,
     memory_store: MemoryStore,
-    enterprise_policy: EnterprisePolicy,
+    local_policy: LocalPolicy,
     tool_names: Iterable[str],
     gateway_config: Mapping[str, object] | None = None,
 ) -> RuntimeReleaseManifest:
@@ -44,7 +44,7 @@ def build_runtime_release_manifest(
         loop.llm,
         registry,
         gateway_config,
-        enterprise_mode=enterprise_policy.enabled,
+        enterprise_mode=local_policy.enabled,
     ).to_dict()
     names = tuple(sorted(str(name) for name in tool_names))
     tool_prompt_hashes = {
@@ -154,7 +154,7 @@ def build_runtime_release_manifest(
         ),
         key=lambda item: str(item.get("name", "")),
     )
-    policy_metadata = enterprise_policy.audit_metadata()
+    policy_metadata = local_policy.audit_metadata()
     context_options = loop.context_options
     memory_schema = {
         "schema": "memory-v2",

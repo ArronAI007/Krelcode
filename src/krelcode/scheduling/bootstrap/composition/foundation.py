@@ -17,14 +17,13 @@ from krelcode.decision.agent.pricing import default_budget_for
 from krelcode.decision.agent.prompts import prompt_authoring_enabled_from_config, prompt_profile_from_config, prompt_release_id_from_config, resolve_prompt_profile
 from krelcode.decision.agent.rules import RuleLoader
 from krelcode.execution.browser.runtime import BrowserOptions, BrowserRuntime
-from krelcode.config import load_managed_config
 from krelcode.contracts.degradation import apply_feature_degradation
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import RuntimeSnapshot, Tool, ToolContext
 from krelcode.core.context_events import ContextWarning
 from krelcode.core.events import EventBus
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.policy import EnterprisePolicy, PolicyViolation, load_enterprise_policy
+from krelcode.decision.local_policy import LocalPolicy, PolicyViolation, load_local_policy
 from krelcode.scheduling.jobs import ShellJobManager
 from krelcode.decision.llm.base import LLMProvider
 from krelcode.execution.lsp.manager import LSPManager, LSPOptions
@@ -74,7 +73,7 @@ class RuntimeFoundation:
     """Runtime-ready inputs shared by the agent loop and subagent plane."""
 
     workspace_root: Path
-    enterprise_policy: EnterprisePolicy
+    local_policy: LocalPolicy
     bus: EventBus
     llm: LLMProvider
     redactor: SecretRedactor
@@ -115,17 +114,12 @@ async def build_runtime_foundation(
     log: Callable[[str], None],
     approver: Optional[Approver],
     principal: Optional[PrincipalPort],
-    enterprise_policy: Optional[EnterprisePolicy],
+    local_policy: Optional[LocalPolicy],
 ) -> RuntimeFoundation:
     """Build policy, model, context, extension and execution foundations."""
     workspace_root = Path(args.workspace).resolve()
-    if enterprise_policy is None:
-        policy = load_enterprise_policy(load_managed_config(workspace=workspace_root))
-    else:
-        policy = enterprise_policy
+    policy = local_policy or load_local_policy(config)
     policy.validate_cli(args)
-    if policy.require_sso and principal is None:
-        raise PolicyViolation("企业策略要求 SSO，但当前没有有效身份")
     bus = EventBus()
     llm = build_llm(args, config, log=log)
     providers_to_validate = getattr(llm, "provider_names", None)
@@ -274,7 +268,7 @@ async def build_runtime_foundation(
                 frozenset(policy.disabled_tools) if policy.disabled_tools else None
             ),
         ),
-        enterprise_policy=policy,
+        local_policy=policy,
         principal=principal,
     )
     daemon_options = resolve_daemon_options(args, config)
@@ -302,7 +296,7 @@ async def build_runtime_foundation(
         bus,
         approver=approver,
         config=config,
-        enterprise_policy=policy,
+        local_policy=policy,
     )
     lsp_manager = LSPManager(
         workspace_root, options=LSPOptions.from_config(config.get("lsp"))
@@ -322,7 +316,7 @@ async def build_runtime_foundation(
         )
     return RuntimeFoundation(
         workspace_root=workspace_root,
-        enterprise_policy=policy,
+        local_policy=policy,
         bus=bus,
         llm=llm,
         redactor=redactor,
@@ -362,12 +356,12 @@ async def _build_plugin_plane(
     config: Dict[str, Any],
     workspace_root: Path,
     *,
-    policy: EnterprisePolicy,
+    policy: LocalPolicy,
     log: Callable[[str], None],
 ) -> PluginManager:
     try:
         plugin_manager = build_plugin_manager(
-            args, config, workspace_root, enterprise_policy=policy
+            args, config, workspace_root, local_policy=policy
         )
         await plugin_manager.load()
         return plugin_manager

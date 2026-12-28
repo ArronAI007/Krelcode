@@ -22,11 +22,11 @@ from krelcode.core.events import EventBus, LLMAttemptCompleted, LLMResponseRecei
 from krelcode.core.context_events import KnowledgeLoaded, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.audit import AuditError, ComplianceAuditor
-from krelcode.decision.enterprise.audit_archive import AuditArchive
-from krelcode.decision.enterprise.audit_findings import AuditFindingStore
-from krelcode.decision.enterprise.runtime_evidence import RuntimeSideEffectEvidenceAdapter, runtime_evidence_adapter
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.governance.audit.audit import AuditError, ComplianceAuditor
+from krelcode.decision.governance.audit.audit_archive import AuditArchive
+from krelcode.decision.governance.audit.audit_findings import AuditFindingStore
+from krelcode.decision.governance.audit.runtime_evidence import RuntimeSideEffectEvidenceAdapter, runtime_evidence_adapter
+from krelcode.decision.local_policy import LocalPolicy
 
 
 def _auditor(path: Path, *, capture: str = "enterprise") -> ComplianceAuditor:
@@ -241,7 +241,7 @@ def test_audit_cli_timeline_and_findings(
         timestamp=1.0,
         observed_at=1.0,
     )
-    policy = EnterprisePolicy.from_mapping({
+    policy = LocalPolicy.from_mapping({
         "enabled": True,
         "organization": "org",
         "policy_version": "v1",
@@ -253,7 +253,7 @@ def test_audit_cli_timeline_and_findings(
     })
     monkeypatch.setattr(
         entrypoint,
-        "_load_enterprise_config",
+        "_load_config_and_policy",
         lambda _args: (SimpleNamespace(), policy),
     )
 

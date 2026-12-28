@@ -22,7 +22,7 @@ from krelcode.contracts.runtime_task import ArtifactIdentity
 from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from .environment import EnvironmentContract
-from .service_ports import EnterprisePolicyPort, PrincipalPort
+from .service_ports import LocalPolicyPort, PrincipalPort
 from .agent_authority import AuthorityEnvelope
 from .agent_identity_lifecycle import AgentIdentityEvidence
 from ..contracts.security_flow import SecurityProvenance
@@ -261,7 +261,7 @@ class GovernanceRequest:
     """All inputs required for one deterministic governance evaluation."""
 
     identity: Optional[PrincipalPort] = None
-    enterprise_policy: Optional[EnterprisePolicyPort] = None
+    local_policy: Optional[LocalPolicyPort] = None
     policy_version: PolicyVersion = field(default_factory=PolicyVersion)
     runtime: RuntimeSnapshot = field(default_factory=RuntimeSnapshot)
     action: str = ""

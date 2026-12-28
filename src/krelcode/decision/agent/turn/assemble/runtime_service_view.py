@@ -78,7 +78,7 @@ if TYPE_CHECKING:
     from krelcode.core.messages import Message, SteeringInput
     from krelcode.core.redact import SecretRedactor
     from krelcode.contracts.service_ports import (
-        EnterprisePolicyPort,
+        LocalPolicyPort,
         PrincipalPort,
     )
     from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, TurnAbortSignal
@@ -519,9 +519,9 @@ class RuntimeServiceView:
         self.services.session.principal = value
 
     @property
-    def enterprise_policy(self) -> Optional[EnterprisePolicyPort]:
-        return self.services.session.enterprise_policy
+    def local_policy(self) -> Optional[LocalPolicyPort]:
+        return self.services.session.local_policy
 
-    @enterprise_policy.setter
-    def enterprise_policy(self, value: Optional[EnterprisePolicyPort]) -> None:
-        self.services.session.enterprise_policy = value
+    @local_policy.setter
+    def local_policy(self, value: Optional[LocalPolicyPort]) -> None:
+        self.services.session.local_policy = value

@@ -6,7 +6,7 @@ import collections.abc
 import typing
 
 from krelcode.contracts.service_ports import (
-    EnterprisePolicyPort,
+    LocalPolicyPort,
     PrincipalPort,
     PromptBenchmarkServicesPort,
     PromptFragmentRegistryPort,
@@ -23,7 +23,7 @@ TOOL_SERVICE_PORTS = {
     "prompt_registry": PromptFragmentRegistryPort,
     "prompt_release_pipeline": PromptReleasePipelinePort,
     "prompt_benchmark_services": PromptBenchmarkServicesPort,
-    "enterprise_policy": EnterprisePolicyPort,
+    "local_policy": LocalPolicyPort,
     "principal": PrincipalPort,
 }
 

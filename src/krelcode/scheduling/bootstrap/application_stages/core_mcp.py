@@ -14,7 +14,7 @@ from krelcode.config import load_config_layers
 from krelcode.contracts.application import RiskLevel
 from krelcode.contracts.change_admission import ChangeApproval, ChangeCandidate, ChangeType, EvaluationCheck, EvaluationReport, RollbackManifest
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.audit import ComplianceAuditor
+from krelcode.decision.governance.audit.audit import ComplianceAuditor
 from krelcode.scheduling.gateway.audit import ComplianceAuditGatewayAdapter
 from krelcode.decision.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.decision.governance.control_plane.helpers import governance_for_change
@@ -24,7 +24,7 @@ from krelcode.state.session.interactions import UserInputBroker
 from ..composition import (
     build_mcp_roots,
     build_mcp_sampler,
-    install_enterprise_mcp_gateway,
+    install_strict_mcp_gateway,
     install_mcp_gateway,
 )
 from .context import ApplicationBuildContext, RuntimeConfigComposer
@@ -64,13 +64,13 @@ async def build_core_mcp_runtime(
         redactor=redactor,
         prompt_surface_registry=loop.prompt_surface_registry,
         prompt_surface_executor=PromptSurfaceExecutor(),
-        require_http_egress_proxy=context.enterprise_policy.enabled,
+        require_http_egress_proxy=context.local_policy.enabled,
         default_egress_proxy_url=(
             mcp_egress_settings.proxy_url
             or environment_settings.egress_proxy_url),
         default_egress_allowed_domains=(
             mcp_egress_settings.allowed_domains),
-        require_secret_refs=context.enterprise_policy.enabled,
+        require_secret_refs=context.local_policy.enabled,
         call_observer=getattr(loop.llm, "metrics", None),
     )
     loop.mcp_supervisor = cast(MCPServicePort, supervisor)
@@ -79,11 +79,11 @@ async def build_core_mcp_runtime(
         await supervisor.sync(composer.merged_mcp_config())
         loop.sync_context_attachments(include_mcp=True)
     shared_quota = loop.services.core.gateway_quota
-    if context.enterprise_policy.enabled:
-        install_enterprise_mcp_gateway(
+    if context.local_policy.enabled:
+        install_strict_mcp_gateway(
             loop,
             supervisor,
-            context.enterprise_policy,
+            context.local_policy,
             quota=shared_quota,
             audit=(
                 ComplianceAuditGatewayAdapter(auditor)

@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.hooks import HookSpec, parse_hooks
 from krelcode.execution.plugins import PluginManager
 from krelcode.execution.plugins.trust import PluginTrustPolicy
@@ -52,7 +52,7 @@ def build_plugin_manager(
     config: Dict[str, Any],
     workspace_root: Path,
     *,
-    enterprise_policy: Optional[EnterprisePolicy] = None,
+    local_policy: Optional[LocalPolicy] = None,
 ) -> PluginManager:
     """按配置/CLI 构建目录插件管理器；插件代码仅从显式目录加载。"""
     section = config.get("plugins") or {}
@@ -65,7 +65,7 @@ def build_plugin_manager(
     enabled = (
         not getattr(args, "no_plugins", False)
         and bool(section.get("enabled", True))
-        and not (enterprise_policy and enterprise_policy.disable_plugins)
+        and not (local_policy and local_policy.disable_plugins)
     )
     trust_section = section.get("trust")
     if trust_section is not None and not isinstance(trust_section, dict):

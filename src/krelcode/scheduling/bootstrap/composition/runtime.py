@@ -25,7 +25,7 @@ from krelcode.decision.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.decision.agent.turn.assemble.runtime_services import BrowserRuntimeServicePort, MCPServicePort, OutputStyleServicePort, PluginServicePort, WebRuntimeServicePort
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import Tool, ToolDescriptor, ToolSource
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.execution.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.extensions import ExtensionRegistry, replace_runtime_extensions
 from krelcode.state.knowledge import KnowledgeSearchTool, LocalKnowledgeBase, openai_embedding_from_config
@@ -79,7 +79,7 @@ async def build_loop(
     log: Callable[[str], None] = _default_log,
     approver: Optional[Approver] = None,
     user_input_port: Optional[UserInputPort] = None,
-    enterprise_policy: Optional[EnterprisePolicy] = None,
+    local_policy: Optional[LocalPolicy] = None,
     principal: Optional[PrincipalPort] = None,
 ) -> Tuple[AgentLoop, _SubagentManagerPort]:
     """返回 (AgentLoop, SubagentManager)。
@@ -93,10 +93,10 @@ async def build_loop(
         log=log,
         approver=approver,
         principal=principal,
-        enterprise_policy=enterprise_policy,
+        local_policy=local_policy,
     )
     workspace_root = foundation.workspace_root
-    policy = foundation.enterprise_policy
+    policy = foundation.local_policy
     layout = WorkspaceLayout.for_workspace(workspace_root)
     artifact_store = LocalArtifactStore(
         layout.artifacts,
@@ -352,7 +352,7 @@ async def build_loop(
                     config,
                     lambda: manager.llm,
                     redactor,
-                    enterprise_policy=policy,
+                    local_policy=policy,
                 ),
                 mcp_servers_provider=lambda: tuple(
                     compose_mcp_config(config, dict(plugin_manager.mcp_servers))
@@ -484,7 +484,7 @@ async def build_loop(
         available_tools=registry.names(),
         model=str(getattr(llm, "model", "") or ""),
         principal_id=str(getattr(principal, "subject", "") or ""),
-        organization_id=foundation.enterprise_policy.organization,
+        organization_id="",
         project_id=str(workspace_root),
     )
     if context_manager is not None:
@@ -640,7 +640,7 @@ async def build_loop(
     loop.plugin_reload = reload_plugins
     services = RuntimeServices(
         redactor=redactor,
-        enterprise_policy=policy,
+        local_policy=policy,
         approval_policy=approval_policy,
         principal=principal,
         context_manager=context_manager,

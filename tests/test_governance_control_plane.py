@@ -144,7 +144,7 @@ def make_loop(
 def test_control_plane_allows_and_normalizes_all_inputs() -> None:
     request = GovernanceRequest(
         identity=Identity(),
-        enterprise_policy=Policy(),
+        local_policy=Policy(),
         runtime=RuntimeSnapshot(
             permission_mode=PermissionMode.AUTO_APPROVE,
             tool_allowlist=frozenset({"echo"}),
@@ -195,7 +195,7 @@ def test_control_plane_allows_and_normalizes_all_inputs() -> None:
 def test_control_plane_combines_all_governance_failures() -> None:
     request = GovernanceRequest(
         identity=Identity(),
-        enterprise_policy=Policy(),
+        local_policy=Policy(),
         runtime=RuntimeSnapshot(
             permission_mode=PermissionMode.DEFAULT,
             tool_allowlist=frozenset({"read_file"}),

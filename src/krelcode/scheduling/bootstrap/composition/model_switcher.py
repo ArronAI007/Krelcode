@@ -32,7 +32,7 @@ from krelcode.core.errors import ConfigError
 from krelcode.core.settings import Settings
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.model_catalog import fetch_provider_models
 from krelcode.decision.llm.registry import API_KEY_ENV, PROVIDERS, create_provider, resolve_settings
@@ -119,7 +119,7 @@ def build_model_switcher(
     usage: UsageTracker,
     subagents: Optional[SubagentManagerPort] = None,
     redactor: Optional[SecretRedactor] = None,
-    enterprise_policy: Optional[EnterprisePolicy] = None,
+    local_policy: Optional[LocalPolicy] = None,
     admission_gate: Optional[AdmissionGatePort] = None,
 ) -> Callable[[Optional[str]], str]:
     """/model 热切换：返回 callable(new_spec|None) -> 结果描述文本。"""
@@ -142,8 +142,8 @@ def build_model_switcher(
         if provider_name == "mock":
             return "mock 模式请显式指定目标 provider，如: /model openai/gpt-4o-mini"
         try:
-            if enterprise_policy is not None:
-                enterprise_policy.validate_provider(provider_name)
+            if local_policy is not None:
+                local_policy.validate_provider(provider_name)
             settings = resolve_settings(
                 provider=provider_name,
                 model=model_name,
@@ -305,7 +305,7 @@ def build_model_switcher(
                 instructions="通过 /model 恢复到 before 中的 provider/model",
             ),
             policy_version=str(getattr(
-                enterprise_policy, "policy_version", "") or "local"),
+                local_policy, "policy_version", "") or "local"),
             audit={
                 "session_id": loop.tool_context.runtime.session_id or "",
                 "entrypoint": "/model",

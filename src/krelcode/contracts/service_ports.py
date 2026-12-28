@@ -150,21 +150,15 @@ class PromptBenchmarkServicesPort(Protocol):
 
 
 @runtime_checkable
-class EnterprisePolicyPort(Protocol):
+class LocalPolicyPort(Protocol):
     @property
     def enabled(self) -> bool: ...
-
-    @property
-    def organization(self) -> str: ...
 
     @property
     def policy_version(self) -> str: ...
 
     @property
     def source(self) -> str: ...
-
-    @property
-    def require_sso(self) -> bool: ...
 
     @property
     def max_permission_mode(self) -> PermissionMode: ...
@@ -224,7 +218,7 @@ class PrincipalPort(Protocol):
 
 
 __all__ = [
-    "EnterprisePolicyPort",
+    "LocalPolicyPort",
     "PrincipalPort",
     "PromptBenchmarkServicesPort",
     "PromptFragmentPort",

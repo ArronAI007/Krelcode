@@ -62,7 +62,7 @@ async def start_core_lifecycle(
             workspace_id=str(getattr(record_scope, "project_id", "") or ""),
             session_id=str(getattr(record_scope, "session_id", "") or ""),
             task_id=str(getattr(record_scope, "task_id", "") or ""),
-            strict=context.enterprise_policy.enabled,
+            strict=context.local_policy.enabled,
         )
         if action is StorageLifecycleAction.DELETE:
             return artifact_store.delete(object_id, scope=scope)

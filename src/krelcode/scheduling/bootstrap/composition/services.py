@@ -27,7 +27,7 @@ from krelcode.decision.agent.rules import RuleLoader
 from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.service_ports import PrincipalPort, ShellJobManagerPort
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.policy import EnterprisePolicy
+from krelcode.decision.local_policy import LocalPolicy
 from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.state.session.memory import MemoryStore, sync_memory_fragment
 from krelcode.state.session.memory_candidate_coordinator import AutoMemoryCoordinator
@@ -53,7 +53,7 @@ class RuntimeServices:
     """Cross-cutting services owned by one bootstrapped runtime."""
 
     redactor: SecretRedactor
-    enterprise_policy: EnterprisePolicy
+    local_policy: LocalPolicy
     approval_policy: ApprovalPolicy
     principal: Optional[PrincipalPort]
     context_manager: Optional[ContextManager]
@@ -144,18 +144,18 @@ class RuntimeServiceBinder:
         loop: AgentLoop,
         subagents: Optional[object],
     ) -> None:
-        enterprise_policy = self.services.enterprise_policy
+        local_policy = self.services.local_policy
         principal = self.services.principal
         loop.policy = self.services.approval_policy
-        loop.enterprise_policy = enterprise_policy
+        loop.local_policy = local_policy
         loop.principal = principal
-        loop.tool_context.enterprise_policy = enterprise_policy
+        loop.tool_context.local_policy = local_policy
         loop.tool_context.principal = principal
         if subagents is None:
             return
         if hasattr(subagents, "policy"):
             setattr(subagents, "policy", self.services.approval_policy)
-        setattr(subagents, "enterprise_policy", enterprise_policy)
+        setattr(subagents, "local_policy", local_policy)
         setattr(subagents, "principal", principal)
 
 

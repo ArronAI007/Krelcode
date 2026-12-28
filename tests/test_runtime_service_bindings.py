@@ -92,11 +92,11 @@ def test_runtime_service_binder_is_idempotent_and_binds_policies(tmp_path):
             assert binder.redactor.secrets.count(secret) == 1
             assert loop.policy is binder.services.approval_policy
             assert manager.policy is binder.services.approval_policy
-            assert loop.enterprise_policy is binder.services.enterprise_policy
-            assert loop.tool_context.enterprise_policy is (
-                binder.services.enterprise_policy)
-            assert manager.enterprise_policy is (
-                binder.services.enterprise_policy)
+            assert loop.local_policy is binder.services.local_policy
+            assert loop.tool_context.local_policy is (
+                binder.services.local_policy)
+            assert manager.local_policy is (
+                binder.services.local_policy)
             assert loop.principal is binder.services.principal
             assert loop.tool_context.principal is binder.services.principal
         finally:

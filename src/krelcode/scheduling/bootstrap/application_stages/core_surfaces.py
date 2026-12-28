@@ -11,8 +11,8 @@ from krelcode.execution.capabilities import CapabilityRegistry
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.contracts.runtime_task import RunMode
 from krelcode.core.redact import SecretRedactor
-from krelcode.decision.enterprise.audit import ComplianceAuditor
-from krelcode.decision.enterprise.audit_archive import AuditArchive
+from krelcode.decision.governance.audit.audit import ComplianceAuditor
+from krelcode.decision.governance.audit.audit_archive import AuditArchive
 from krelcode.execution.mcp.supervisor import MCPSupervisor
 from krelcode.observability import ObservabilitySink
 from krelcode.execution.skills import SkillManager

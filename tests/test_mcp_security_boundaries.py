@@ -13,9 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
-from krelcode.scheduling.bootstrap.composition.gateways import install_enterprise_mcp_gateway
+from krelcode.scheduling.bootstrap.composition.gateways import install_strict_mcp_gateway
 from krelcode.contracts.gateway_decision import GatewayDependencyMode
-from krelcode.decision.enterprise.policy import EnterprisePolicy, PolicyViolation
+from krelcode.decision.local_policy import LocalPolicy, PolicyViolation
 from krelcode.scheduling.gateway.mcp_auth import MCPCallerAuthConfig, MCPCallerAuthError, MCPCallerTokenAuthenticator
 from krelcode.scheduling.gateway.mcp_policy import MCPParameterPolicy
 from krelcode.execution.mcp.http_connector import BytesHTTPResponse
@@ -233,22 +233,21 @@ def test_enterprise_install_uses_strict_gateway_and_execution_lease(
             core=SimpleNamespace(execution_runtime=None)),
         dependencies=SimpleNamespace(execution_runtime=None),
     )
-    gateway = install_enterprise_mcp_gateway(
+    gateway = install_strict_mcp_gateway(
         loop,
         supervisor,
-        EnterprisePolicy(
+        LocalPolicy(
             enabled=True,
-            organization="acme",
             allowed_tools=("srv__read",),
         ),
     )
     assert gateway.dependency_mode is GatewayDependencyMode.STRICT
     assert supervisor.lease_requested
     with pytest.raises(PolicyViolation, match="bridge adapter"):
-        install_enterprise_mcp_gateway(
+        install_strict_mcp_gateway(
             loop,
             supervisor,
-            EnterprisePolicy.from_mapping({
+            LocalPolicy.from_mapping({
                 "enabled": True,
                 "organization": "acme",
                 "mcp_gateway": {"bridge": {"enabled": True}},

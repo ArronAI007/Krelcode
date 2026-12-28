@@ -20,13 +20,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("command", nargs="?",
                    choices=("doctor", "init", "review", "security-review", "benchmark",
-                            "daemon", "jobs", "agents", "enterprise", "audit", "auth",
+                            "daemon", "jobs", "agents", "audit",
                             "telemetry", "channel"),
                    default=None,
                    help="子命令：doctor=环境自检；init=生成配置/规则模板；"
                         "review=评审当前 git 变更；security-review=只读安全审查；"
                         "benchmark=真实模型 Prompt 行为评测；daemon/jobs/agents="
-                        "持久化后台任务与子代理；enterprise/audit/auth=企业策略、审计与 SSO；"
+                        "持久化后台任务与子代理；audit=本地审计；"
                         "telemetry=匿名遥测状态与显式启停；channel=外部消息渠道网关；"
                         "缺省进入对话")
     p.add_argument("action", nargs="?", default=None,
@@ -102,18 +102,6 @@ def build_parser() -> argparse.ArgumentParser:
                    help="telemetry enable remote：HTTPS 接收端点")
     p.add_argument("--telemetry-sample-rate", type=float, default=None,
                    help="telemetry enable：会话级采样率 0..1")
-    p.add_argument("--issuer", default=None,
-                   help="auth：临时覆盖 OIDC issuer（默认使用 managed SSO 配置）")
-    p.add_argument("--client-id", default=None,
-                   help="auth：临时覆盖 OIDC client_id")
-    p.add_argument("--redirect-uri", default=None,
-                   help="auth：覆盖 OIDC redirect_uri（默认本机随机 loopback）")
-    p.add_argument("--token-dir", default=None,
-                   help="auth：覆盖私有 token store 目录")
-    p.add_argument("--no-open-browser", action="store_true",
-                   help="auth login：只打印授权 URL，不自动打开浏览器")
-    p.add_argument("--allow-http-issuer", action="store_true",
-                   help="auth：允许 HTTP issuer（仅限本地测试）")
     p.add_argument(
         "--max-steps", type=int, default=DEFAULT_MAX_STEPS,
         help=f"单轮任务的最大 LLM 迭代步数（默认 {DEFAULT_MAX_STEPS}）",
