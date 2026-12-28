@@ -14,6 +14,11 @@ from typing import (
 )
 
 
+DEFAULT_MAX_STEPS = 64
+DEFAULT_CONTEXT_MAX_TOKENS = 100_000
+DEFAULT_MAX_TOKENS = DEFAULT_CONTEXT_MAX_TOKENS
+
+
 @dataclass(frozen=True)
 class SettingsIssue:
     """One tolerated configuration problem, reported instead of raised."""

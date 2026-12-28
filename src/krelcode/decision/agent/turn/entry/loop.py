@@ -78,7 +78,7 @@ from krelcode.contracts.tool_catalog_control import ToolRegistryPort
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.knowledge_index import KnowledgeServicePort
 
-from krelcode.core.defaults import DEFAULT_MAX_STEPS as DEFAULT_MAX_STEPS
+from krelcode.core.settings_reader import DEFAULT_MAX_STEPS as DEFAULT_MAX_STEPS
 INTERRUPTED_NOTE = "[已被用户中止]"
 
 class _AsyncClosePort(Protocol):

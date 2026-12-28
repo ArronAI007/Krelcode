@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 
 from krelcode import __version__
-from krelcode.core.defaults import DEFAULT_CONTEXT_MAX_TOKENS, DEFAULT_MAX_STEPS
+from krelcode.core.settings_reader import DEFAULT_CONTEXT_MAX_TOKENS, DEFAULT_MAX_STEPS
 
 DEFAULT_CONTEXT_BUDGET = DEFAULT_CONTEXT_MAX_TOKENS
 

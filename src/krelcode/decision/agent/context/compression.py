@@ -34,7 +34,7 @@ from krelcode.decision.agent.context.compact_render import render_messages, spli
 from krelcode.decision.agent.context.tool_microcompact import EvictionPlan, DEFAULT_KEEP_RECENT_TOOLS as MICROCOMPACT_KEEP_RECENT_TOOLS, MicrocompactReport, ToolMicrocompactor
 from krelcode.decision.agent.context.compaction_lifecycle import apply_compaction_coverage, merge_compaction_summaries
 from krelcode.decision.agent.context.compact_savings import TokenMeter, source_savings_from_counts
-from krelcode.core.defaults import DEFAULT_MAX_TOKENS as DEFAULT_MAX_TOKENS
+from krelcode.core.settings_reader import DEFAULT_MAX_TOKENS as DEFAULT_MAX_TOKENS
 SUMMARY_PREFIX = "[上下文摘要] "
 DEFAULT_KEEP_RECENT = 10
 DEFAULT_KEEP_RECENT_TOKENS = 0

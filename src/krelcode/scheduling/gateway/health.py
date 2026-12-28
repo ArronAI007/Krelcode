@@ -1,24 +1,25 @@
-"""Local provider health state for health-aware gateway fallback."""
+"""Provider health adapter backed by the generic circuit breaker."""
 
 from __future__ import annotations
 
-import threading
-from dataclasses import dataclass
+from collections.abc import Callable
 
 from krelcode.contracts.gateway_ports import ProviderHealthPort
-
-
-@dataclass
-class _ProviderState:
-    consecutive_failures: int = 0
-    attempts: int = 0
-    successes: int = 0
-    total_latency_ms: float = 0.0
-    unavailable_until: float = 0.0
-    last_observed_at: float = 0.0
+from krelcode.core.circuit_breaker import (
+    CircuitBreaker,
+    CircuitBreakerConfig,
+    CircuitBreakerSnapshot,
+    CircuitState,
+)
 
 
 class LocalProviderHealth(ProviderHealthPort):
+    """Per-provider circuit breaker with routing statistics.
+
+    Keeps the gateway-facing ``ProviderHealthPort`` API while delegating the
+    CLOSED/OPEN/HALF_OPEN transition logic to ``core.circuit_breaker``.
+    """
+
     def __init__(
         self,
         *,
@@ -26,21 +27,31 @@ class LocalProviderHealth(ProviderHealthPort):
         cooldown_seconds: float = 30.0,
         latency_threshold_ms: float = 0.0,
         clock: object | None = None,
+        success_threshold: int = 1,
+        half_open_max_calls: int = 1,
+        failure_rate_threshold: float = 0.0,
+        window_size: int = 0,
+        minimum_calls: int = 5,
     ) -> None:
         self.failure_threshold = max(1, int(failure_threshold))
         self.cooldown_seconds = max(0.0, float(cooldown_seconds))
         self.latency_threshold_ms = max(0.0, float(latency_threshold_ms))
-        self._clock = clock
-        self._states: dict[str, _ProviderState] = {}
-        self._lock = threading.RLock()
+        self._breaker = CircuitBreaker(
+            CircuitBreakerConfig(
+                failure_threshold=self.failure_threshold,
+                recovery_timeout=self.cooldown_seconds,
+                success_threshold=success_threshold,
+                half_open_max_calls=half_open_max_calls,
+                latency_threshold_ms=self.latency_threshold_ms,
+                failure_rate_threshold=failure_rate_threshold,
+                window_size=window_size,
+                minimum_calls=minimum_calls,
+            ),
+            clock=_coerce_clock(clock),
+        )
 
     def is_available(self, provider: str) -> bool:
-        name = str(provider or "").strip()
-        with self._lock:
-            state = self._states.get(name)
-            if state is None:
-                return True
-            return self._now() >= state.unavailable_until
+        return self._breaker.is_available(_name(provider))
 
     def record_success(
         self,
@@ -48,70 +59,58 @@ class LocalProviderHealth(ProviderHealthPort):
         *,
         latency_ms: float = 0.0,
     ) -> None:
-        with self._lock:
-            state = self._states.setdefault(
-                str(provider or "").strip(), _ProviderState())
-            state.attempts += 1
-            state.successes += 1
-            state.total_latency_ms += max(0.0, float(latency_ms))
-            slow = (
-                self.latency_threshold_ms > 0
-                and float(latency_ms) > self.latency_threshold_ms
-            )
-            if slow:
-                state.consecutive_failures += 1
-                if state.consecutive_failures >= self.failure_threshold:
-                    state.unavailable_until = (
-                        self._now() + self.cooldown_seconds)
-            else:
-                state.consecutive_failures = 0
-                state.unavailable_until = 0.0
-            state.last_observed_at = self._now()
+        self._breaker.record_success(
+            _name(provider), latency_ms=latency_ms)
 
     def record_failure(
         self,
         provider: str,
         error: BaseException,
     ) -> None:
-        name = str(provider or "").strip()
-        with self._lock:
-            state = self._states.setdefault(name, _ProviderState())
-            state.consecutive_failures += 1
-            state.attempts += 1
-            state.last_observed_at = self._now()
-            if state.consecutive_failures >= self.failure_threshold:
-                state.unavailable_until = (
-                    self._now() + self.cooldown_seconds)
+        self._breaker.record_failure(_name(provider), error)
 
     def routing_score(self, provider: str) -> tuple[float, float, float]:
-        name = str(provider or "").strip()
-        with self._lock:
-            state = self._states.get(name)
-            if state is None or state.attempts <= 0:
-                return (1.0, 0.0, 0.0)
-            success_rate = state.successes / state.attempts
-            latency = (
-                state.total_latency_ms / state.successes
-                if state.successes else 0.0
-            )
-            failures = float(state.attempts - state.successes)
-            return (success_rate, latency, failures)
+        snap = self._breaker.snapshot(_name(provider))
+        if snap.attempts <= 0:
+            return (1.0, 0.0, 0.0)
+        success_rate = snap.successes / snap.attempts
+        latency = (
+            snap.total_latency_ms / snap.successes
+            if snap.successes else 0.0
+        )
+        failures = float(snap.attempts - snap.successes)
+        return (success_rate, latency, failures)
 
     def routing_signal_at(self, provider: str) -> float:
-        name = str(provider or "").strip()
-        with self._lock:
-            state = self._states.get(name)
-            return state.last_observed_at if state is not None else 0.0
+        return self._breaker.snapshot(_name(provider)).last_observed_at
 
-    def _now(self) -> float:
-        if callable(self._clock):
-            value = self._clock()
-            try:
-                return float(value)
-            except (TypeError, ValueError):
-                pass
-        import time
-        return time.monotonic()
+    def circuit_state(self, provider: str) -> CircuitState:
+        return self._breaker.state(_name(provider))
+
+    def circuit_snapshot(self, provider: str) -> CircuitBreakerSnapshot:
+        return self._breaker.snapshot(_name(provider))
+
+
+def _name(provider: str) -> str:
+    return str(provider or "").strip()
+
+
+def _coerce_clock(
+    clock: object | None,
+) -> Callable[[], float] | None:
+    if not callable(clock):
+        return None
+
+    def read() -> float:
+        value = clock()
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            import time
+
+            return time.monotonic()
+
+    return read
 
 
 __all__ = ["LocalProviderHealth"]

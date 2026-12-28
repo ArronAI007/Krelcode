@@ -8,7 +8,7 @@ Krelcode 的顶层脚手架收敛为 **五层业务架构 + 两个基础设施�
 
 ```text
 src/krelcode/
-  core/                       # 零上行依赖的内核（事件、消息、token、布局、设置、命令分级等）
+  core/                       # 零上行依赖的内核（事件、消息、token、布局、设置、命令分级、通用熔断器等）
   contracts/                  # 纯 DTO + 纯函数；只允许依赖 core；无 IO/时钟/随机
   decision/                   # 决策层
     agent/                    #   turn loop、prompt、context、rules、planner、memory
