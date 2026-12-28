@@ -88,6 +88,7 @@ def install_enterprise_mcp_gateway(
     supervisor: MCPSupervisor,
     policy: EnterprisePolicy,
     *,
+    quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
     caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
 ) -> MCPGateway:
@@ -151,7 +152,7 @@ def install_enterprise_mcp_gateway(
     return install_mcp_gateway(
         loop,
         supervisor,
-        quota=InMemoryTenantQuota(),
+        quota=quota or InMemoryTenantQuota(),
         audit=audit,
         caller_authenticator=resolved_authenticator,
         require_caller_auth=resolved_authenticator is not None,

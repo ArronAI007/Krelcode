@@ -538,7 +538,8 @@ async def build_core_execution(
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
-            enterprise_enabled=context.enterprise_policy.enabled),
+            enterprise_enabled=context.enterprise_policy.enabled,
+            quota=loop.services.core.gateway_quota),
         release_control=release_control,
         enterprise_mode=context.enterprise_policy.enabled,
     )

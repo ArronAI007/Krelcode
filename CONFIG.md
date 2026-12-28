@@ -446,6 +446,16 @@ stale_cache_fallback = false         # L4：所有模型不可用时返回只读
 # progress_stagnant_plan_threshold = 4    # 计划不变 N 步判定无进展
 # progress_max_replans = 1          # 允许的 REPLAN 次数（缺省用 agent contract）
 
+[gateway.quota]                       # 单用户进程级配额：LLM/MCP/Agent Gateway 共享
+enabled = true                       # false 关闭限流/配额（保留其他预算与重试）
+max_concurrent = 2                   # 全局并发中的同层预留上限
+max_requests_per_minute = 120        # 单用户全局请求速率上限
+max_tokens_per_minute = 400000       # 单用户全局 token 速率上限
+max_cost_usd_per_task = 0            # 0 表示不限制单任务成本
+window_seconds = 60                  # 滑动窗口秒数
+provider_max_requests_per_minute = 60     # 每个 provider 独立请求速率上限（0 关闭）
+provider_max_tokens_per_minute = 200000   # 每个 provider 独立 token 速率上限（0 关闭）
+
 [environment]
 strict_contract = true               # Contract 能力不满足时 fail-closed
 template = "local"                   # local | shell | code | aio

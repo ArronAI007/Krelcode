@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any, Callable, Dict, cast
+from typing import Any, Callable, Dict, Optional, cast
 
+from krelcode.contracts.gateway_decision import TenantQuota
+from krelcode.contracts.gateway_ports import GatewayMetricsPort, TenantQuotaPort
 from krelcode.contracts.gateway_routing_policy import ModelRoutingMode
 from krelcode.core.errors import ConfigError
 from krelcode.core.settings import Settings
@@ -12,11 +14,12 @@ from krelcode.core.messages import Message, ToolCall
 from krelcode.scheduling.gateway.health import LocalProviderHealth
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
+from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
 from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.decision.llm.registry import ProviderSettings, create_provider, resolve_settings
 from krelcode.decision.llm.cache import ResponseCache
-from krelcode.decision.llm.retry import RetryingProvider, RetryPolicy, StaleCacheProvider
+from krelcode.decision.llm.retry import StaleCacheProvider
 from .model_routing import (
     build_model_aliases,
     build_model_routing_plans,
@@ -27,6 +30,62 @@ from .model_routing import (
 
 def _default_log(message: str) -> None:
     print(message)
+
+
+def build_gateway_quota(
+    config: Dict[str, Any],
+) -> Optional[TenantQuotaPort]:
+    """Build the shared single-user gateway quota from typed settings."""
+    quota_settings = Settings.from_config(config).gateway.quota
+    if not quota_settings.enabled:
+        return None
+    policy = TenantQuota(
+        max_concurrent=quota_settings.max_concurrent,
+        max_requests_per_minute=quota_settings.max_requests_per_minute,
+        max_tokens_per_minute=quota_settings.max_tokens_per_minute,
+        max_cost_usd_per_task=(
+            quota_settings.max_cost_usd_per_task
+            if quota_settings.max_cost_usd_per_task > 0 else None
+        ),
+    )
+    return InMemoryTenantQuota(
+        policy,
+        window_seconds=quota_settings.window_seconds,
+        provider_max_requests_per_minute=(
+            quota_settings.provider_max_requests_per_minute),
+        provider_max_tokens_per_minute=(
+            quota_settings.provider_max_tokens_per_minute),
+    )
+
+
+def gateway_quota_of(
+    provider: LLMProvider,
+) -> Optional[TenantQuotaPort]:
+    """Return the shared gateway quota carried by a built LLM provider."""
+    value = getattr(provider, "quota", None)
+    return value if isinstance(value, InMemoryTenantQuota) else None
+
+
+def build_scoped_llm_gateway(
+    provider_name: str,
+    provider: LLMProvider,
+    *,
+    quota: TenantQuotaPort,
+    metrics: Optional[GatewayMetricsPort] = None,
+    retries: int = 0,
+) -> LLMProvider:
+    """Wrap a per-agent/switch provider while sharing process quota."""
+    return cast(LLMProvider, LLMGateway(
+        {provider_name: provider},
+        default_provider=provider_name,
+        routing_mode=ModelRoutingMode.OFF,
+        metrics=metrics,
+        quota=quota,
+        max_total_attempts=max(1, int(retries) + 1),
+        max_attempts_per_target=max(1, int(retries) + 1),
+        retry_base_delay_seconds=1.0,
+        retry_max_delay_seconds=30.0,
+    ))
 
 
 def build_llm(
@@ -76,10 +135,10 @@ def build_llm(
         config=config,
     )
     provider = provider_factory(settings)
+    providers: dict[str, LLMProvider] = {
+        str(settings.provider): provider,
+    }
     if mode is not ModelRoutingMode.OFF:
-        providers: dict[str, LLMProvider] = {
-            str(settings.provider): provider,
-        }
         provider_models = routing_provider_targets(aliases)
         for provider_name, model in provider_models.items():
             if provider_name == settings.provider:
@@ -99,32 +158,27 @@ def build_llm(
                 config=config,
             )
             providers[provider_name] = provider_factory(target_settings)
-        metrics = InMemoryGatewayMetrics()
-        health = LocalProviderHealth()
-        gateway = gateway_factory(
-            providers,
-            default_provider=str(settings.provider),
-            model_aliases=aliases,
-            model_routing_plans=plans,
-            routing_mode=mode,
-            metrics=metrics,
-            health=health,
-            max_total_attempts=max(1, int(args.retries) + 1),
-            max_attempts_per_target=1,
-        )
-        return _with_stale_cache(gateway, config)
-    if args.retries > 0:
-
-        def on_retry(attempt: int, delay: float, error: BaseException) -> None:
-            log(
-                f"[retry] LLM 调用失败（{type(error).__name__}: {error}），"
-                f"第 {attempt} 次重试，{delay:g}s 后…"
-            )
-
-        provider = RetryingProvider(
-            provider, RetryPolicy(max_retries=args.retries), on_retry=on_retry
-        )
-    return _with_stale_cache(provider, config)
+    quota = build_gateway_quota(config)
+    metrics = InMemoryGatewayMetrics()
+    health = LocalProviderHealth()
+    gateway = gateway_factory(
+        providers,
+        default_provider=str(settings.provider),
+        model_aliases=aliases,
+        model_routing_plans=plans,
+        routing_mode=mode,
+        metrics=metrics,
+        health=health,
+        quota=quota,
+        max_total_attempts=max(1, int(args.retries) + 1),
+        max_attempts_per_target=(
+            1 if mode is not ModelRoutingMode.OFF
+            else max(1, int(args.retries) + 1)
+        ),
+        retry_base_delay_seconds=1.0,
+        retry_max_delay_seconds=30.0,
+    )
+    return _with_stale_cache(gateway, config)
 
 
 def _with_stale_cache(provider: LLMProvider, config: Dict[str, Any]) -> LLMProvider:

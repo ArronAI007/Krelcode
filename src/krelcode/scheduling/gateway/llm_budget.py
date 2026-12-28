@@ -132,6 +132,8 @@ class LLMGatewayBudgetMixin:
             self,
             context: GatewayContext,
             request: LLMGatewayRequest,
+            *,
+            provider: str = "",
         ) -> GatewayDecision:
             begin_request = getattr(self.quota, "begin_request", None)
             if self.quota is None or not callable(begin_request):
@@ -148,24 +150,29 @@ class LLMGatewayBudgetMixin:
                     )
                 return self._reserve(context, request)
             try:
-                reservation = begin_request(
-                    context.tenant_id,
-                    request_id=context.request_id,
-                    task_id=context.task_id,
-                    estimated_tokens=(
+                kwargs: dict[str, object] = {
+                    "request_id": context.request_id,
+                    "task_id": context.task_id,
+                    "estimated_tokens": (
                         request.estimated_input_tokens
                         + request.estimated_output_tokens
                     ),
-                    estimated_cost_usd=request.estimated_cost_usd,
-                    max_billable_tokens=request.max_billable_tokens,
-                    max_billable_cost_usd=request.max_billable_cost_usd,
-                    guarantee=request.budget_guarantee,
-                    scopes=request.budget_scopes,
-                    price_version=(
+                    "estimated_cost_usd": request.estimated_cost_usd,
+                    "max_billable_tokens": request.max_billable_tokens,
+                    "max_billable_cost_usd": request.max_billable_cost_usd,
+                    "guarantee": request.budget_guarantee,
+                    "scopes": request.budget_scopes,
+                    "price_version": (
                         request.billing_estimate.price_version
                         if request.billing_estimate is not None else None
                     ),
-                    attribution=context.usage_attribution(),
+                    "attribution": context.usage_attribution(),
+                }
+                if supports_keyword_argument(begin_request, "provider"):
+                    kwargs["provider"] = provider
+                reservation = begin_request(
+                    context.tenant_id,
+                    **kwargs,
                 )
             except QuotaReservationDenied as exc:
                 return normalize_quota_decision(

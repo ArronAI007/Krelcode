@@ -78,18 +78,20 @@ async def build_core_mcp_runtime(
     if not context.args.no_mcp:
         await supervisor.sync(composer.merged_mcp_config())
         loop.sync_context_attachments(include_mcp=True)
+    shared_quota = loop.services.core.gateway_quota
     if context.enterprise_policy.enabled:
         install_enterprise_mcp_gateway(
             loop,
             supervisor,
             context.enterprise_policy,
+            quota=shared_quota,
             audit=(
                 ComplianceAuditGatewayAdapter(auditor)
                 if auditor is not None else None
             ),
         )
     else:
-        install_mcp_gateway(loop, supervisor)
+        install_mcp_gateway(loop, supervisor, quota=shared_quota)
 
     async def reload_mcp() -> Sequence[str]:
         """Reload layered MCP config, synchronize servers, then refresh prompts."""

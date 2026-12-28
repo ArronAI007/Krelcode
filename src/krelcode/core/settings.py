@@ -46,7 +46,6 @@ __all__ = [
     "WorkspaceStorageSettings",
 ]
 
-
 # ---------------------------------------------------------------------------
 # coercion helpers
 # ---------------------------------------------------------------------------
@@ -61,7 +60,6 @@ class ContextModelOverride:
     recent_window_messages: int = 0
     recent_window_tokens: int = 0
     max_tokens: int = 0
-
 
 @dataclass(frozen=True)
 class ContextSettings:
@@ -126,6 +124,7 @@ class ContextSettings:
         return selected
 
 from .settings_reader import (  # noqa: F401 - 对外保持原有导入路径
+    GatewayQuotaSettings,
     SettingsIssue,
     _Reader,
     _bool,
@@ -136,7 +135,6 @@ from .settings_reader import (  # noqa: F401 - 对外保持原有导入路径
     _text,
     _texts,
 )
-
 
 @dataclass(frozen=True)
 class MemorySettings:
@@ -344,6 +342,7 @@ class GatewaySettings:
     caller_auth: Mapping[str, object] = field(default_factory=dict)
     bridge: Mapping[str, object] = field(default_factory=dict)
     budget_section: Mapping[str, object] = field(default_factory=dict)
+    quota: GatewayQuotaSettings = field(default_factory=GatewayQuotaSettings)
 
     @classmethod
     def from_config(
@@ -364,6 +363,7 @@ class GatewaySettings:
             caller_auth=_mapping(r.raw("caller_auth")),
             bridge=_mapping(r.raw("bridge")),
             budget_section=_mapping(r.raw("gateway_budget")),
+            quota=GatewayQuotaSettings.from_config(r.raw("quota"), issues),
         )
 
 

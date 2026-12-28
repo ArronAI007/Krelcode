@@ -157,6 +157,7 @@ def test_on_retry_callback_invoked():
 
 def test_app_retries_flag_and_wrapping(monkeypatch):
     from krelcode.scheduling.bootstrap.composition import build_llm, build_parser
+    from krelcode.scheduling.gateway.llm import LLMGateway
 
     parser = build_parser()
     assert parser.parse_args([]).retries == 2          # 默认开
@@ -164,11 +165,13 @@ def test_app_retries_flag_and_wrapping(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     args = parser.parse_args(["--provider", "openai"])
     llm = build_llm(args, {})
-    assert isinstance(llm, RetryingProvider)
+    assert isinstance(llm, LLMGateway)
+    assert llm.max_total_attempts == 3
 
     args0 = parser.parse_args(["--provider", "openai", "--retries", "0"])
     llm0 = build_llm(args0, {})
-    assert not isinstance(llm0, RetryingProvider)
+    assert isinstance(llm0, LLMGateway)
+    assert llm0.max_total_attempts == 1
 
     args_mock = parser.parse_args(["--mock"])
     assert isinstance(build_llm(args_mock, {}), MockProvider)  # mock 不包装

@@ -37,6 +37,7 @@ from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.model_catalog import fetch_provider_models
 from krelcode.decision.llm.registry import API_KEY_ENV, PROVIDERS, create_provider, resolve_settings
 from krelcode.decision.llm.retry import RetryingProvider, RetryPolicy
+from .providers import build_scoped_llm_gateway
 from krelcode.decision.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.decision.governance.control_plane.helpers import governance_for_change
 
@@ -155,7 +156,16 @@ def build_model_switcher(
                     f"切换失败: {provider_name} 缺少 API key（设置对应环境变量后重试）"
                 )
             provider: LLMProvider = inner
-            if args.retries > 0:
+            shared_quota = getattr(loop.llm, "quota", None)
+            if shared_quota is not None:
+                provider = build_scoped_llm_gateway(
+                    provider_name,
+                    inner,
+                    quota=shared_quota,
+                    metrics=getattr(loop.llm, "metrics", None),
+                    retries=int(args.retries),
+                )
+            elif args.retries > 0:
                 provider = RetryingProvider(
                     inner,
                     RetryPolicy(max_retries=args.retries),

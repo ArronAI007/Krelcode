@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from collections.abc import Mapping
 
 from krelcode.contracts.budget import (
     BudgetGrant,
@@ -19,6 +20,7 @@ from krelcode.contracts.concurrency import ConcurrencySnapshot
 from krelcode.contracts.gateway_decision import QuotaReservationDenied, QuotaReservationScope, QuotaReservationStatus, TenantQuota, GatewayDecision, GatewayLayer, QuotaReservation
 from krelcode.contracts.gateway_ports import TenantQuotaPort
 from .quota_models import (
+    ProviderRateLimiter,
     _TenantWindow,
     _UsageSample,
     _WindowSnapshot,
@@ -38,7 +40,6 @@ class InMemoryTenantQuota(
     gateway instances should receive separate quota instances so a tool call
     cannot consume a model-token budget.
     """
-
     def __init__(
         self,
         quota: TenantQuota | None = None,
@@ -46,6 +47,9 @@ class InMemoryTenantQuota(
         grants: tuple[BudgetGrant, ...] | list[BudgetGrant] = (),
         window_seconds: float = 60.0,
         clock: object | None = None,
+        provider_max_requests_per_minute: int = 0,
+        provider_max_tokens_per_minute: int = 0,
+        provider_limits: Mapping[str, tuple[int, int]] | None = None,
     ) -> None:
         self.quota = quota or TenantQuota()
         self.window_seconds = max(1.0, float(window_seconds))
@@ -57,7 +61,13 @@ class InMemoryTenantQuota(
         }
         self._scope_totals: dict[str, tuple[int, float]] = {}
         self._lock = threading.RLock()
-
+        self._provider_limiter = ProviderRateLimiter(
+            max_requests_per_minute=provider_max_requests_per_minute,
+            max_tokens_per_minute=provider_max_tokens_per_minute,
+            window_seconds=self.window_seconds,
+            limits=provider_limits,
+            clock=self._now,
+        )
     def concurrency_snapshot(self) -> ConcurrencySnapshot:
         """Report Gateway admission concurrency without Runtime task counts."""
         with self._lock:
@@ -74,7 +84,6 @@ class InMemoryTenantQuota(
                 "by_tenant_layer": by_layer,
             },
         )
-
     def reserve(
         self,
         tenant_id: str,
@@ -301,7 +310,6 @@ class InMemoryTenantQuota(
                     "usage_attribution": resolved_attribution.to_dict(),
                 },
             )
-
     def settle(
         self,
         reservation_id: str,
@@ -356,7 +364,6 @@ class InMemoryTenantQuota(
                     allow_reconcile=False,
                 )
         raise KeyError(f"未知 quota reservation: {target}")
-
     def begin_request(
         self,
         tenant_id: str,
@@ -371,6 +378,7 @@ class InMemoryTenantQuota(
         scopes: tuple[BudgetScopeRef, ...] = (),
         price_version: PriceVersion | None = None,
         attribution: UsageAttribution | None = None,
+        provider: str = "",
     ) -> QuotaReservation:
         tenant = str(tenant_id or "local").strip() or "local"
         resolved_guarantee = BudgetGuarantee(guarantee)
@@ -453,6 +461,8 @@ class InMemoryTenantQuota(
                         ],
                     },
                 ))
+            self._check_provider_rate_locked(
+                provider, reserved_tokens, guarantee=resolved_guarantee)
             try:
                 decision = self.reserve(
                     tenant,
@@ -499,6 +509,7 @@ class InMemoryTenantQuota(
                     guarantee_after=resolved_guarantee,
                     status=current.status,
                     scope=QuotaReservationScope.REQUEST,
+                    provider=str(provider or "").strip(),
                     started_at=current.started_at,
                     scopes=normalized_scopes,
                     price_version=price_version,
@@ -527,6 +538,8 @@ class InMemoryTenantQuota(
                     tokens=reserved_tokens,
                     cost_usd=reserved_cost,
                 )
+                self._record_provider_rate_locked(
+                    provider, reserved_tokens, reservation_id)
                 return request
             except BaseException:
                 if window_state is None:
@@ -540,7 +553,6 @@ class InMemoryTenantQuota(
                 self._task_costs = task_costs
                 self._scope_totals = scope_totals
                 raise
-
     def begin_attempt(
         self,
         parent_reservation_id: str,
@@ -724,7 +736,6 @@ class InMemoryTenantQuota(
                         parent.guarantee).value,
                 },
             )
-
     def _find_locked(
         self,
         reservation_id: str,
@@ -735,7 +746,6 @@ class InMemoryTenantQuota(
             if found is not None:
                 return found, window
         return None, None
-
     def reservation(
         self,
         reservation_id: str,
@@ -747,7 +757,6 @@ class InMemoryTenantQuota(
                 if found is not None:
                     return found
         return None
-
     def release(
         self,
         tenant_id: str,
@@ -760,7 +769,6 @@ class InMemoryTenantQuota(
             window = self._windows.get((tenant, resolved_layer))
             if window is not None and window.active > 0:
                 window.active -= 1
-
     def snapshot(
         self,
         tenant_id: str,
@@ -785,7 +793,6 @@ class InMemoryTenantQuota(
                 "tokens_in_window": sum(item.tokens for item in samples),
                 "cost_in_window": sum(item.cost_usd for item in samples),
             }
-
     def _prune(
         self,
         samples: deque[_UsageSample],
@@ -794,7 +801,6 @@ class InMemoryTenantQuota(
         cutoff = now - self.window_seconds
         while samples and samples[0].at < cutoff:
             samples.popleft()
-
     def _now(self) -> float:
         if callable(self._clock):
             value = self._clock()
@@ -803,7 +809,6 @@ class InMemoryTenantQuota(
             except (TypeError, ValueError):
                 pass
         return time.monotonic()
-
     def _budget_pressure_signals(
         self,
         *,
@@ -857,7 +862,6 @@ class InMemoryTenantQuota(
                 guarantee=guarantee,
             ))
         return tuple(signals)
-
     @staticmethod
     def _deny(
         layer: GatewayLayer,
@@ -876,8 +880,6 @@ class InMemoryTenantQuota(
             budget_guarantee=guarantee,
             metadata={"tenant_id": tenant},
         )
-
-
 def normalize_quota_decision(
     decision: object,
     layer: GatewayLayer,
@@ -897,6 +899,4 @@ def normalize_quota_decision(
         metadata=decision.metadata,
         budget_guarantee=decision.budget_guarantee,
     )
-
-
 __all__ = ["InMemoryTenantQuota", "normalize_quota_decision"]

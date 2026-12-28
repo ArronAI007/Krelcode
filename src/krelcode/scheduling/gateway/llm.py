@@ -1312,7 +1312,8 @@ class LLMGateway(
         )
         if not decision.allowed:
             raise LLMGatewayDenied(decision.reason or "LLM gateway 拒绝请求")
-        reserved = self._reserve_request(resolved_context, request)
+        reserved = self._reserve_request(
+            resolved_context, request, provider=route.provider_name)
         if reserved.allowed:
             record_gateway_decision(
                 self.metrics,
@@ -1323,6 +1324,14 @@ class LLMGateway(
                 model=route.model,
             )
         if not reserved.allowed:
+            record_gateway_decision(
+                self.metrics,
+                GatewayLayer.LLM,
+                "llm.quota.deny",
+                reserved,
+                provider=route.provider_name,
+                model=route.model,
+            )
             self._audit(
                 resolved_context,
                 "llm.admit",
@@ -1749,8 +1758,6 @@ class LLMGateway(
         record = getattr(self.metrics, "record_outcome", None)
         if callable(record):
             record(outcome)
-
-
     def _resolve_context_principal(
         self,
         context: GatewayContext,
@@ -1787,7 +1794,6 @@ class LLMGateway(
                     getattr(principal.source, "value", principal.source)),
             },
         )
-
     def _require_strict_dependencies(
         self,
         request: LLMGatewayRequest,
@@ -1827,7 +1833,6 @@ class LLMGateway(
                 {},
             )
             raise LLMGatewayDenied(reason)
-
     def _policy_decision(
         self,
         request: LLMGatewayRequest,
@@ -1850,7 +1855,6 @@ class LLMGateway(
                     f"{type(exc).__name__}")
             return True, ""
         return bool(allowed), str(reason or "LLM gateway policy denied")
-
     def _eligible_candidates(
         self,
         route: LLMGatewayRoute,
@@ -1875,7 +1879,6 @@ class LLMGateway(
                 else None
             ),
         )
-
     def _audit(
         self,
         context: GatewayContext,
@@ -1899,7 +1902,6 @@ class LLMGateway(
             metadata,
             correlation=context.correlation(),
         )
-
     def _audit_after_execution(
         self,
         context: GatewayContext,
@@ -1915,8 +1917,6 @@ class LLMGateway(
             self.last_execution_audit_error = (
                 f"{type(exc).__name__}: {exc}")
             return
-
-
 __all__ = [
     "LLMGateway",
     "LLMGatewayDenied",

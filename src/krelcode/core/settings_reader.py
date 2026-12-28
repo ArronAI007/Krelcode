@@ -20,6 +20,43 @@ DEFAULT_MAX_TOKENS = DEFAULT_CONTEXT_MAX_TOKENS
 
 
 @dataclass(frozen=True)
+class GatewayQuotaSettings:
+    """Single-user process-wide gateway quota policy."""
+
+    enabled: bool = True
+    max_concurrent: int = 2
+    max_requests_per_minute: int = 120
+    max_tokens_per_minute: int = 400_000
+    max_cost_usd_per_task: float = 0.0
+    window_seconds: float = 60.0
+    provider_max_requests_per_minute: int = 60
+    provider_max_tokens_per_minute: int = 200_000
+
+    @classmethod
+    def from_config(
+        cls,
+        data: object,
+        issues: list[SettingsIssue],
+    ) -> "GatewayQuotaSettings":
+        r = _Reader("gateway.quota", data, issues)
+        return cls(
+            enabled=r.flag("enabled", True),
+            max_concurrent=max(1, r.number("max_concurrent", 2)),
+            max_requests_per_minute=max(
+                1, r.number("max_requests_per_minute", 120)),
+            max_tokens_per_minute=max(
+                1, r.number("max_tokens_per_minute", 400_000)),
+            max_cost_usd_per_task=max(
+                0.0, r.real("max_cost_usd_per_task", 0.0)),
+            window_seconds=max(1.0, r.real("window_seconds", 60.0)),
+            provider_max_requests_per_minute=max(
+                0, r.number("provider_max_requests_per_minute", 60)),
+            provider_max_tokens_per_minute=max(
+                0, r.number("provider_max_tokens_per_minute", 200_000)),
+        )
+
+
+@dataclass(frozen=True)
 class SettingsIssue:
     """One tolerated configuration problem, reported instead of raised."""
 

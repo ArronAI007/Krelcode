@@ -58,6 +58,7 @@ from krelcode.extensions import ExtensionRecord
 from krelcode.execution.plugins import PluginRecord
 from krelcode.scheduling.subagent.sidechain import SidechainStore
 from .foundation import build_runtime_foundation
+from .providers import gateway_quota_of
 from .mcp import compose_mcp_config
 from .memory import resolve_auto_memory_mode, resolve_auto_memory_thresholds
 from .model_switcher import SubagentManagerPort as _SubagentManagerPort
@@ -441,6 +442,7 @@ async def build_loop(
         tool_definition_trust=ToolDefinitionTrustStore(
             layout.tool_definition_trust),
     )
+    loop.services.core.gateway_quota = gateway_quota_of(llm)
     loop.services.core.progress_config = {
         key: getattr(Settings.from_config(config).runtime, key)
         for key in (

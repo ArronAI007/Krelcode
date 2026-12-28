@@ -15,12 +15,14 @@ from krelcode.contracts.budget import (
     PriceVersion,
 )
 from krelcode.contracts.gateway_decision import (
+    GatewayDecision,
+    QuotaReservationDenied,
     QuotaReservationScope,
     QuotaReservationStatus,
     TenantQuota,
 )
 from krelcode.contracts.gateway_decision import GatewayLayer, QuotaReservation
-from .quota_models import _TenantWindow
+from .quota_models import ProviderRateLimiter, _TenantWindow
 
 class _QuotaScopeMixin:
     quota: TenantQuota
@@ -28,6 +30,7 @@ class _QuotaScopeMixin:
     _windows: dict[tuple[str, GatewayLayer], _TenantWindow]
     _grants: dict[str, BudgetGrant]
     _scope_totals: dict[str, tuple[int, float]]
+    _provider_limiter: ProviderRateLimiter
 
     if TYPE_CHECKING:
         def _find_locked(
@@ -48,6 +51,8 @@ class _QuotaScopeMixin:
             observed_at: float = 0.0,
         ) -> QuotaReservation: ...
 
+        def _now(self) -> float: ...
+
         def _settle_request_locked(
             self,
             window: _TenantWindow,
@@ -62,6 +67,46 @@ class _QuotaScopeMixin:
             source: str = "gateway",
             observed_at: float = 0.0,
         ) -> QuotaReservation: ...
+
+    def _check_provider_rate_locked(
+        self,
+        provider: str,
+        tokens: int,
+        *,
+        guarantee: BudgetGuarantee,
+    ) -> None:
+        name = str(provider or "").strip()
+        if not name:
+            return
+        allowed, remaining, reason = self._provider_limiter.check(
+            name, tokens, now=self._now())
+        if allowed:
+            return
+        raise QuotaReservationDenied(GatewayDecision(
+            layer=GatewayLayer.LLM,
+            allowed=False,
+            reason=reason,
+            route="quota:provider_rate",
+            quota_remaining=remaining,
+            budget_guarantee=guarantee,
+            metadata={"provider": name},
+        ))
+
+    def _record_provider_rate_locked(
+        self,
+        provider: str,
+        tokens: int,
+        reservation_id: str,
+    ) -> None:
+        name = str(provider or "").strip()
+        if not name:
+            return
+        self._provider_limiter.record(
+            name, tokens, reservation_id, now=self._now())
+
+    def provider_quota_snapshot(self, provider: str) -> dict[str, object]:
+        with self._lock:
+            return self._provider_limiter.snapshot(provider)
 
     def scopes_snapshot(self) -> dict[str, dict[str, object]]:
         with self._lock:

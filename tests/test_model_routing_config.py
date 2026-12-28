@@ -159,7 +159,9 @@ def test_build_llm_off_shadow_and_enabled_modes() -> None:
         provider_factory=_provider,
     )
 
-    assert isinstance(off, FakeProvider)
+    assert isinstance(off, LLMGateway)
+    assert off.routing_mode is ModelRoutingMode.OFF
+    assert set(off.providers) == {"openai"}
     assert isinstance(shadow, LLMGateway)
     assert shadow.routing_mode is ModelRoutingMode.SHADOW
     assert isinstance(enabled, LLMGateway)

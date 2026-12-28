@@ -118,14 +118,16 @@ async def build_daemon_agent_runtime(
         )
         loop.mcp_supervisor = cast(MCPServicePort, supervisor)
         loop.sync_context_attachments(include_mcp=True)
+        shared_quota = loop.services.core.gateway_quota
         if enterprise_policy.enabled:
             install_enterprise_mcp_gateway(
                 loop,
                 supervisor,
                 enterprise_policy,
+                quota=shared_quota,
             )
         else:
-            install_mcp_gateway(loop, supervisor)
+            install_mcp_gateway(loop, supervisor, quota=shared_quota)
     resources = LocalRuntimeResourceRegistry()
     resources.register(RuntimeResourceAdapter(
         "subagents",
@@ -259,7 +261,8 @@ async def build_daemon_agent_runtime(
         task_runtime,
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
-            enterprise_enabled=enterprise_policy.enabled),
+            enterprise_enabled=enterprise_policy.enabled,
+            quota=loop.services.core.gateway_quota),
         enterprise_mode=enterprise_policy.enabled,
     )
     skill_manager = cast(SkillManager, loop.skill_manager)
