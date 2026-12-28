@@ -99,11 +99,10 @@ def test_task_submission_uses_existing_acceptance_contract() -> None:
         )
 
 
-def test_queue_orders_priority_then_fifo_with_tenant_isolation() -> None:
+def test_queue_orders_priority_then_fifo() -> None:
     async def scenario() -> None:
         scheduler = LocalFairTaskScheduler(
             max_active=1,
-            max_active_per_tenant=1,
             background_reserved_slots=0,
         )
         order: list[str] = []
@@ -116,7 +115,6 @@ def test_queue_orders_priority_then_fifo_with_tenant_isolation() -> None:
         ) -> None:
             await scheduler.acquire(
                 name,
-                tenant_id="tenant-a",
                 scheduling_class=TaskSchedulingClass.NORMAL,
                 priority=priority,
             )
@@ -125,7 +123,6 @@ def test_queue_orders_priority_then_fifo_with_tenant_isolation() -> None:
                 await hold_gate.wait()
             await scheduler.release(
                 name,
-                tenant_id="tenant-a",
                 scheduling_class=TaskSchedulingClass.NORMAL,
                 priority=priority,
             )
@@ -143,34 +140,6 @@ def test_queue_orders_priority_then_fifo_with_tenant_isolation() -> None:
             holder, low, normal_a, normal_b, high)
         assert order == ["holder", "high", "normal-a", "normal-b", "low"]
 
-        scheduler = LocalFairTaskScheduler(
-            max_active=2,
-            max_active_per_tenant=1,
-            background_reserved_slots=0,
-        )
-        tenant_gate = asyncio.Event()
-
-        async def tenant_task(name: str, tenant: str) -> None:
-            await scheduler.acquire(
-                name,
-                tenant_id=tenant,
-                scheduling_class=TaskSchedulingClass.NORMAL,
-            )
-            await tenant_gate.wait()
-            await scheduler.release(
-                name,
-                tenant_id=tenant,
-                scheduling_class=TaskSchedulingClass.NORMAL,
-            )
-
-        a1 = asyncio.create_task(tenant_task("a1", "tenant-a"))
-        a2 = asyncio.create_task(tenant_task("a2", "tenant-a"))
-        b1 = asyncio.create_task(tenant_task("b1", "tenant-b"))
-        await asyncio.sleep(0)
-        assert scheduler.snapshot()["active"] == 2.0
-        assert not a2.done()
-        tenant_gate.set()
-        await asyncio.gather(a1, a2, b1)
 
     asyncio.run(scenario())
 
@@ -179,7 +148,6 @@ def test_low_priority_ages_to_avoid_starvation() -> None:
     async def scenario() -> None:
         scheduler = LocalFairTaskScheduler(
             max_active=1,
-            max_active_per_tenant=1,
             background_reserved_slots=0,
             priority_aging_interval_seconds=0.001,
             max_priority_boost=3,
@@ -189,14 +157,12 @@ def test_low_priority_ages_to_avoid_starvation() -> None:
         async def run(name: str, priority: TaskPriority) -> None:
             await scheduler.acquire(
                 name,
-                tenant_id="tenant-a",
                 scheduling_class=TaskSchedulingClass.NORMAL,
                 priority=priority,
             )
             order.append(name)
             await scheduler.release(
                 name,
-                tenant_id="tenant-a",
                 scheduling_class=TaskSchedulingClass.NORMAL,
             )
 
@@ -393,13 +359,11 @@ def test_adaptive_backpressure_sheds_low_priority_before_full() -> None:
     controller = LocalCapacityController(CapacityLimits(
         max_active_tasks=2,
         max_queued_tasks=10,
-        max_active_per_tenant=2,
-        max_queued_per_tenant=10,
         shed_low_priority_queue_ratio=0.9,
         backpressure_wait_p99_ms=100,
         minimum_completion_rate_per_second=0.1,
     ))
-    controller.task_terminal("previous-task", "tenant-1")
+    controller.task_terminal("previous-task")
     state = controller.backpressure_snapshot(
         task_queued=9,
         queue_wait_p95_ms=80,
@@ -408,7 +372,6 @@ def test_adaptive_backpressure_sheds_low_priority_before_full() -> None:
     assert state.mode is BackpressureMode.SHED_LOW_PRIORITY
     decision = controller.admit(
         task_id="background-task",
-        tenant_id="tenant-1",
         active=1,
         queued=9,
         ready=0,

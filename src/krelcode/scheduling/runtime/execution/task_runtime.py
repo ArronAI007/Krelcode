@@ -213,8 +213,6 @@ class LocalTaskRuntime(
             ))
         self._fair_scheduler = LocalFairTaskScheduler(
             max_active=self.max_concurrency,
-            max_active_per_tenant=(
-                self.capacity.limits.max_active_per_tenant),
             background_reserved_slots=(
                 1 if self.max_concurrency > 1 else 0),
             class_limits=class_limits,
@@ -500,7 +498,6 @@ class LocalTaskRuntime(
         try:
             await self._fair_scheduler.acquire(
                 task_id,
-                tenant_id=task.identity.tenant_id,
                 scheduling_class=self._scheduling_class(task),
                 attribution=task.attribution,
                 priority=task.priority,
@@ -676,7 +673,6 @@ class LocalTaskRuntime(
             if acquired:
                 await self._fair_scheduler.release(
                     task_id,
-                    tenant_id=task.identity.tenant_id,
                     scheduling_class=self._scheduling_class(task),
                     attribution=task.attribution,
                     priority=task.priority,

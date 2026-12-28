@@ -50,7 +50,6 @@ def test_capacity_decision_maps_to_unified_control_decision() -> None:
         allowed=False,
         reason_code=CapacityReasonCode.ADMISSION_QUEUE_FULL,
         task_id="task-1",
-        tenant_id="tenant-1",
         queue_position=3,
         retry_after_seconds=2,
         active=2,

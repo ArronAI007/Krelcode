@@ -258,10 +258,10 @@ def test_capacity_report_uses_settings_subagent_slots() -> None:
 def test_scheduler_rejects_when_class_full() -> None:
     async def scenario() -> bool:
         scheduler = LocalFairTaskScheduler(
-            max_active=8, max_active_per_tenant=8,
+            max_active=8,
             class_limits=_limits(0, 0, None))
         task = asyncio.create_task(scheduler.acquire(
-            "t1", tenant_id="t", scheduling_class="normal"))
+            "t1", scheduling_class="normal"))
         await asyncio.sleep(0.02)
         blocked = not task.done()
         task.cancel()

@@ -39,7 +39,6 @@ __all__ = [
     "SubagentSection",
     "SubscriberHealth",
     "TaskSection",
-    "TenantQueue",
     "ensure_compatible",
 ]
 
@@ -85,14 +84,6 @@ def ensure_compatible(schema_version: int, *, expected: int = SCHEMA_VERSION) ->
 
 
 @dataclass(frozen=True)
-class TenantQueue:
-    tenant_id: str = ""
-    queued: int = 0
-    active: int = 0
-    last_served_age_ms: int | None = None
-
-
-@dataclass(frozen=True)
 class TaskSection:
     active: int = 0
     queued: int = 0
@@ -117,7 +108,6 @@ class LeaseSection:
 
 @dataclass(frozen=True)
 class FairnessSection:
-    tenants: Sequence[TenantQueue] = ()
     priority_aging_seconds: float = 0.0
     background_reserved_slots: int = 0
 
@@ -325,15 +315,6 @@ def _fairness_dict(section: FairnessSection | None) -> dict[str, object] | None:
     if section is None:
         return None
     return {
-        "tenants": [
-            {
-                "tenant_id": str(item.tenant_id),
-                "queued": int(item.queued),
-                "active": int(item.active),
-                "last_served_age_ms": _opt_int(item.last_served_age_ms),
-            }
-            for item in section.tenants
-        ],
         "priority_aging_seconds": float(section.priority_aging_seconds),
         "background_reserved_slots": int(section.background_reserved_slots),
     }

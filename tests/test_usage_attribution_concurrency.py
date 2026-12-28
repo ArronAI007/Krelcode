@@ -31,7 +31,7 @@ def test_usage_attribution_keeps_auth_and_finance_dimensions_separate(
 ) -> None:
     attribution = UsageAttribution(
         principal_id="alice",
-        tenant_id="tenant-a",
+        tenant_id="local",
         organization_id="org-a",
         project_id="project-stable",
         workspace_id="workspace-a",
@@ -43,7 +43,6 @@ def test_usage_attribution_keeps_auth_and_finance_dimensions_separate(
     dimensions = CostDimensions.from_attribution(attribution)
     context = GatewayContext(
         request_id="request-a",
-        tenant_id="tenant-a",
         principal_id="alice",
         project_id="project-stable",
         workspace_id="workspace-a",
@@ -81,7 +80,6 @@ def test_gateway_inflight_and_budget_pressure_are_explicit() -> None:
         max_cost_usd_per_task=1.0,
     ))
     attribution = UsageAttribution(
-        tenant_id="tenant-a",
         principal_id="alice",
         project_id="project-a",
         workspace_id="workspace-a",
@@ -134,30 +132,25 @@ def test_fairness_metrics_cover_project_agent_and_task_type() -> None:
     async def scenario() -> None:
         scheduler = LocalFairTaskScheduler(
             max_active=1,
-            max_active_per_tenant=2,
             background_reserved_slots=0,
         )
         first = UsageAttribution(
-            tenant_id="tenant-a",
             project_id="project-a",
             agent_id="agent-a",
             task_type="coding",
         )
         second = UsageAttribution(
-            tenant_id="tenant-a",
             project_id="project-b",
             agent_id="agent-b",
             task_type="review",
         )
         await scheduler.acquire(
             "task-a",
-            tenant_id="tenant-a",
             scheduling_class="interactive",
             attribution=first,
         )
         waiter = asyncio.create_task(scheduler.acquire(
             "task-b",
-            tenant_id="tenant-a",
             scheduling_class="normal",
             attribution=second,
         ))
@@ -170,14 +163,12 @@ def test_fairness_metrics_cover_project_agent_and_task_type() -> None:
 
         await scheduler.release(
             "task-a",
-            tenant_id="tenant-a",
             scheduling_class="interactive",
             attribution=first,
         )
         await waiter
         await scheduler.release(
             "task-b",
-            tenant_id="tenant-a",
             scheduling_class="normal",
             attribution=second,
         )
@@ -198,7 +189,7 @@ def test_usage_attribution_survives_runtime_state_round_trip() -> None:
         "sdk", goal="implement")
     attribution = UsageAttribution(
         principal_id="alice",
-        tenant_id="tenant-a",
+        tenant_id="local",
         organization_id="org-a",
         project_id="project-a",
         workspace_id="workspace-a",
@@ -213,7 +204,6 @@ def test_usage_attribution_survives_runtime_state_round_trip() -> None:
         application=request,
         identity=RuntimeIdentity(
             principal_id="alice",
-            tenant_id="tenant-a",
             organization_id="org-a",
         ),
         attribution=attribution,
@@ -252,7 +242,6 @@ def test_harness_budget_snapshot_emits_unified_pressure_shape() -> None:
     pressure = snapshot.pressure_signals(
         attribution=UsageAttribution(
             principal_id="alice",
-            tenant_id="tenant-a",
             project_id="project-a",
             workspace_id="workspace-a",
             agent_id="agent-a",

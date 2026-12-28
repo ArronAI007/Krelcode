@@ -36,7 +36,6 @@ from krelcode.contracts.runtime_snapshot import (
     SubagentSection,
     SubscriberHealth,
     TaskSection,
-    TenantQueue,
 )
 
 __all__ = ["TaskRuntimeSnapshot", "persisted_snapshot"]
@@ -220,27 +219,10 @@ class TaskRuntimeSnapshot:
             side_effects_unknown=effects_unknown,
         )
         fairness = FairnessSection(
-            tenants=self._tenant_queues(
-                tuple(getattr(concurrency, "fairness", ()) or ())),
             priority_aging_seconds=self._aging_seconds(),
             background_reserved_slots=self._background_slots(),
         )
         return tasks, leases, fairness, capacity
-
-    def _tenant_queues(
-        self, fairness: Sequence[FairnessMetrics],
-    ) -> Tuple[TenantQueue, ...]:
-        now = float(self._clock())
-        queues: list[TenantQueue] = []
-        for item in fairness:
-            queues.append(TenantQueue(
-                tenant_id=str(item.tenant_id),
-                queued=int(item.queued_tasks),
-                active=int(item.active_slots),
-                last_served_age_ms=None,
-            ))
-        del now  # 时间留给未来扩展（last_served 目前不提供），保持接口稳定
-        return tuple(queues)
 
     def _aging_seconds(self) -> float:
         scheduler = getattr(self.runtime, "_fair_scheduler", None)

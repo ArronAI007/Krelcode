@@ -200,7 +200,6 @@ class TaskSubmissionMixin:
                 allowed=False,
                 reason_code=CapacityReasonCode.CLOSED,
                 task_id=task.task_id,
-                tenant_id=task.identity.tenant_id,
                 limiting_resource="runtime",
             ))
         counts = count_states(self._states.values(), self._task_specs)
@@ -244,7 +243,6 @@ class TaskSubmissionMixin:
             self._fair_scheduler.wait_percentiles())
         decision = self.capacity.admit(
             task_id=task_id,
-            tenant_id=task.identity.tenant_id,
             active=active,
             queued=queued,
             ready=0,
@@ -657,10 +655,7 @@ class TaskLifecycleMixin:
         if task_id not in self._capacity_finalized:
             self._capacity_finalized.add(task_id)
             task = self._task_specs.get(task_id)
-            self.capacity.task_terminal(
-                task_id,
-                task.identity.tenant_id if task is not None else "",
-            )
+            self.capacity.task_terminal(task_id)
         if self.commit_coordinator is not None and self.state_pointer_store is not None:
             previous_pointer = None
             get_pointer = getattr(self.state_pointer_store, "get", None)

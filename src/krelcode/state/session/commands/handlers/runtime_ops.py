@@ -94,8 +94,7 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
     fairness = snapshot.fairness
     if fairness is not None:
         lines.append(
-            f"  公平性: {len(fairness.tenants)} 个租户"
-            f" · 老化 {fairness.priority_aging_seconds:g}s"
+            f"  公平性: 老化 {fairness.priority_aging_seconds:g}s"
             f" · background 预留 {fairness.background_reserved_slots}"
         )
     limit = _snapshot_orchestration(snapshot) or _limit_view()

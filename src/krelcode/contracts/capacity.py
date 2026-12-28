@@ -223,7 +223,6 @@ class CapacityReasonCode(str, Enum):
     ADMISSION_QUEUE_FULL = "admission_queue_full"
     TASK_CONCURRENCY_FULL = "task_concurrency_full"
     ENVIRONMENT_CAPACITY_FULL = "environment_capacity_full"
-    TENANT_QUOTA_EXHAUSTED = "tenant_quota_exhausted"
     STORAGE_PRESSURE = "storage_pressure"
     CONTROL_PLANE_PRESSURE = "control_plane_pressure"
     BACKPRESSURE = "backpressure"
@@ -237,13 +236,11 @@ class CapacityDecision:
     allowed: bool
     reason_code: CapacityReasonCode | str
     task_id: str = ""
-    tenant_id: str = ""
     queue_position: int = 0
     retry_after_seconds: float = 0.0
     active: int = 0
     queued: int = 0
     ready: int = 0
-    tenant_quota_remaining: int | None = None
     limiting_resource: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -256,7 +253,7 @@ class CapacityDecision:
         object.__setattr__(self, "allowed", bool(self.allowed))
         object.__setattr__(
             self, "reason_code", CapacityReasonCode(self.reason_code))
-        for name in ("task_id", "tenant_id", "limiting_resource"):
+        for name in ("task_id", "limiting_resource"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         for name in ("active", "queued", "ready"):
@@ -269,12 +266,6 @@ class CapacityDecision:
             "retry_after_seconds",
             max(0.0, float(self.retry_after_seconds)),
         )
-        if self.tenant_quota_remaining is not None:
-            object.__setattr__(
-                self,
-                "tenant_quota_remaining",
-                max(0, int(self.tenant_quota_remaining)),
-            )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -284,13 +275,11 @@ class CapacityDecision:
             "allowed": self.allowed,
             "reason_code": CapacityReasonCode(self.reason_code).value,
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "queue_position": self.queue_position,
             "retry_after_seconds": self.retry_after_seconds,
             "active": self.active,
             "queued": self.queued,
             "ready": self.ready,
-            "tenant_quota_remaining": self.tenant_quota_remaining,
             "limiting_resource": self.limiting_resource,
             "metadata": dict(self.metadata),
             "control_decision": self.as_control_decision().to_dict(),
@@ -303,11 +292,11 @@ class CapacityDecision:
             component=(
                 ComponentRole.AGENT_RUNTIME
                 if self.limiting_resource in {
-                    "runtime", "task_queue", "tenant_quota",
+                    "runtime", "task_queue",
                 }
                 else ComponentRole.POLICY
             ),
-            subject=self.tenant_id or self.task_id,
+            subject=self.task_id,
             action="task.admit",
             decision=(
                 ControlDecisionValue.ALLOW
@@ -318,7 +307,6 @@ class CapacityDecision:
                 "active": self.active,
                 "queued": self.queued,
                 "ready": self.ready,
-                "tenant_quota_remaining": self.tenant_quota_remaining,
             },
             evidence={
                 "limiting_resource": self.limiting_resource,
@@ -468,7 +456,6 @@ class CapacitySnapshot:
     oldest_queue_wait_ms: int = 0
     metrics: Mapping[str, float] = field(default_factory=dict)
     per_template_ready: Mapping[str, int] = field(default_factory=dict)
-    tenant_reservations: Mapping[str, int] = field(default_factory=dict)
     bottlenecks: tuple[str, ...] = ()
     fairness: tuple[FairnessMetrics, ...] = ()
     created_at: float = field(default_factory=time.time)
@@ -510,14 +497,6 @@ class CapacitySnapshot:
         )
         object.__setattr__(
             self,
-            "tenant_reservations",
-            MappingProxyType({
-                str(key): max(0, int(value))
-                for key, value in self.tenant_reservations.items()
-            }),
-        )
-        object.__setattr__(
-            self,
             "bottlenecks",
             tuple(dict.fromkeys(
                 str(item).strip()
@@ -545,7 +524,6 @@ class CapacitySnapshot:
             "oldest_queue_wait_ms": self.oldest_queue_wait_ms,
             "metrics": dict(self.metrics),
             "per_template_ready": dict(self.per_template_ready),
-            "tenant_reservations": dict(self.tenant_reservations),
             "bottlenecks": list(self.bottlenecks),
             "fairness": [item.to_dict() for item in self.fairness],
             "backpressure": (

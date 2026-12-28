@@ -145,13 +145,10 @@ def test_storage_pressure_blocks_capacity_admission() -> None:
     controller = LocalCapacityController(CapacityLimits(
         max_active_tasks=2,
         max_queued_tasks=2,
-        max_active_per_tenant=2,
-        max_queued_per_tenant=2,
     ))
     controller.update_storage_pressure(0.96)
     decision = controller.admit(
         task_id="task-1",
-        tenant_id="tenant-1",
         active=0,
         queued=0,
         ready=0,
@@ -160,60 +157,29 @@ def test_storage_pressure_blocks_capacity_admission() -> None:
     assert decision.reason_code is CapacityReasonCode.STORAGE_PRESSURE
 
 
-def test_tenant_quota_prevents_single_tenant_burst() -> None:
-    controller = LocalCapacityController(CapacityLimits(
-        max_active_tasks=4,
-        max_queued_tasks=4,
-        max_active_per_tenant=1,
-        max_queued_per_tenant=0,
-    ))
-    first = controller.admit(
-        task_id="task-1",
-        tenant_id="tenant-1",
-        active=0,
-        queued=0,
-        ready=0,
-    )
-    second = controller.admit(
-        task_id="task-2",
-        tenant_id="tenant-1",
-        active=0,
-        queued=1,
-        ready=0,
-    )
-    assert first.allowed
-    assert not second.allowed
-    assert second.reason_code is CapacityReasonCode.TENANT_QUOTA_EXHAUSTED
-
-
-def test_fair_scheduler_runs_other_tenant_after_release() -> None:
+def test_fair_scheduler_runs_waiting_task_after_release() -> None:
     async def scenario() -> None:
         scheduler = LocalFairTaskScheduler(
             max_active=1,
-            max_active_per_tenant=1,
             background_reserved_slots=0,
         )
         await scheduler.acquire(
             "task-a",
-            tenant_id="tenant-a",
             scheduling_class="interactive",
         )
         waiting = asyncio.create_task(scheduler.acquire(
             "task-b",
-            tenant_id="tenant-b",
             scheduling_class="background",
         ))
         await asyncio.sleep(0)
         assert not waiting.done()
         await scheduler.release(
             "task-a",
-            tenant_id="tenant-a",
             scheduling_class="interactive",
         )
         await waiting
         await scheduler.release(
             "task-b",
-            tenant_id="tenant-b",
             scheduling_class="background",
         )
 

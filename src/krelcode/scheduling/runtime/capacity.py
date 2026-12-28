@@ -21,8 +21,6 @@ class CapacityLimits:
     max_mcp_connections: int = 32
     max_browser_sessions: int = 4
     max_shell_jobs: int = 16
-    max_active_per_tenant: int = 8
-    max_queued_per_tenant: int = 32
     storage_pressure: float = 0.0
     control_plane_pressure: float = 0.0
     backpressure_queue_ratio: float = 0.8
@@ -38,7 +36,6 @@ class CapacityLimits:
             "max_ready_environments", "max_subagents",
             "max_mcp_connections", "max_browser_sessions",
             "max_shell_jobs",
-            "max_active_per_tenant", "max_queued_per_tenant",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -84,7 +81,6 @@ class LocalCapacityController:
         self._lock = threading.RLock()
         self._drain_state = "serving"
         self._timelines: dict[str, TaskReadyTimeline] = {}
-        self._tenant_active: dict[str, int] = {}
         self._admitted = 0
         self._rejected = 0
         self._completed = 0
@@ -123,11 +119,9 @@ class LocalCapacityController:
         self,
         *,
         task_id: str,
-        tenant_id: str,
         active: int,
         queued: int,
         ready: int,
-        tenant_quota_remaining: int | None = None,
         submitted_at: float | None = None,
         scheduling_class: TaskSchedulingClass | str = (
             TaskSchedulingClass.NORMAL),
@@ -138,57 +132,38 @@ class LocalCapacityController:
             if self._drain_state == "draining":
                 return self._reject(
                     task_id,
-                    tenant_id,
                     CapacityReasonCode.DRAINING,
                     "drain",
                     active,
                     queued,
                     ready,
-                    tenant_quota_remaining,
                 )
             if self._drain_state == "closed":
                 return self._reject(
                     task_id,
-                    tenant_id,
                     CapacityReasonCode.CLOSED,
                     "runtime",
                     active,
                     queued,
                     ready,
-                    tenant_quota_remaining,
                 )
             if self._storage_pressure >= 0.95:
                 return self._reject(
                     task_id,
-                    tenant_id,
                     CapacityReasonCode.STORAGE_PRESSURE,
                     "storage",
                     active,
                     queued,
                     ready,
-                    tenant_quota_remaining,
                 )
             if self.limits.control_plane_pressure >= 0.95:
                 return self._reject(
                     task_id,
-                    tenant_id,
                     CapacityReasonCode.CONTROL_PLANE_PRESSURE,
                     "control_plane",
                     active,
                     queued,
                     ready,
-                    tenant_quota_remaining,
-                )
-            if tenant_quota_remaining is not None and tenant_quota_remaining <= 0:
-                return self._reject(
-                    task_id,
-                    tenant_id,
-                    CapacityReasonCode.TENANT_QUOTA_EXHAUSTED,
-                    "tenant_quota",
-                    active,
-                    queued,
-                    ready,
-                    tenant_quota_remaining,
                 )
             resolved_class = TaskSchedulingClass(scheduling_class)
             backpressure = self.backpressure_snapshot(
@@ -202,29 +177,11 @@ class LocalCapacityController:
             ):
                 return self._reject(
                     task_id,
-                    tenant_id,
                     CapacityReasonCode.BACKPRESSURE,
                     "backpressure",
                     active,
                     queued,
                     ready,
-                    tenant_quota_remaining,
-                )
-            tenant_load = self._tenant_active.get(tenant_id, 0)
-            tenant_limit = (
-                self.limits.max_active_per_tenant
-                + self.limits.max_queued_per_tenant
-            )
-            if tenant_load >= tenant_limit:
-                return self._reject(
-                    task_id,
-                    tenant_id,
-                    CapacityReasonCode.TENANT_QUOTA_EXHAUSTED,
-                    "tenant_task_queue",
-                    active,
-                    queued,
-                    ready,
-                    tenant_quota_remaining,
                 )
             capacity = (
                 self.limits.max_active_tasks
@@ -233,17 +190,13 @@ class LocalCapacityController:
             if active + queued >= capacity:
                 return self._reject(
                     task_id,
-                    tenant_id,
                     CapacityReasonCode.ADMISSION_QUEUE_FULL,
                     "task_queue",
                     active,
                     queued,
                     ready,
-                    tenant_quota_remaining,
                 )
             self._admitted += 1
-            self._tenant_active[tenant_id] = (
-                self._tenant_active.get(tenant_id, 0) + 1)
             self._timelines[task_id] = TaskReadyTimeline(
                 task_id=task_id,
                 stages={
@@ -262,12 +215,10 @@ class LocalCapacityController:
                 allowed=True,
                 reason_code=CapacityReasonCode.ALLOWED,
                 task_id=task_id,
-                tenant_id=tenant_id,
                 queue_position=max(0, queued),
                 active=active,
                 queued=queued,
                 ready=ready,
-                tenant_quota_remaining=tenant_quota_remaining,
                 limiting_resource="",
                 metadata={
                     "scheduling_class": resolved_class.value,
@@ -305,7 +256,7 @@ class LocalCapacityController:
         with self._lock:
             return self._timelines.get(task_id)
 
-    def task_terminal(self, task_id: str, tenant_id: str = "") -> None:
+    def task_terminal(self, task_id: str) -> None:
         with self._lock:
             timeline = self._timelines.get(task_id)
             if timeline is not None:
@@ -317,12 +268,6 @@ class LocalCapacityController:
                     self._cold_start_samples.append(timeline.cold_start_ms)
             self._completed += 1
             self._completion_times.append(time.time())
-            if tenant_id:
-                active = self._tenant_active.get(tenant_id, 0)
-                if active <= 1:
-                    self._tenant_active.pop(tenant_id, None)
-                else:
-                    self._tenant_active[tenant_id] = active - 1
 
     def recommend_target(
         self,
@@ -421,7 +366,6 @@ class LocalCapacityController:
                 ),
                 metrics=metrics,
                 per_template_ready=dict(per_template_ready or {}),
-                tenant_reservations=dict(self._tenant_active),
                 fairness=tuple(fairness),
                 backpressure=self.backpressure_snapshot(
                     task_queued=task_queued,
@@ -503,13 +447,11 @@ class LocalCapacityController:
     def _reject(
         self,
         task_id: str,
-        tenant_id: str,
         reason: CapacityReasonCode,
         limiting_resource: str,
         active: int,
         queued: int,
         ready: int,
-        tenant_quota_remaining: int | None,
     ) -> CapacityDecision:
         self._rejected += 1
         decision = CapacityDecision(
@@ -517,13 +459,11 @@ class LocalCapacityController:
             allowed=False,
             reason_code=reason,
             task_id=task_id,
-            tenant_id=tenant_id,
             queue_position=queued,
             retry_after_seconds=1.0,
             active=active,
             queued=queued,
             ready=ready,
-            tenant_quota_remaining=tenant_quota_remaining,
             limiting_resource=limiting_resource,
         )
         self._last_rejection = decision

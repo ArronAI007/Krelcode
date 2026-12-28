@@ -9,7 +9,6 @@ from typing import Mapping
 
 @dataclass(frozen=True)
 class FairnessMetrics:
-    tenant_id: str = ""
     project_id: str = ""
     agent_id: str = ""
     task_type: str = ""
@@ -20,7 +19,7 @@ class FairnessMetrics:
     queue_wait_p99_ms: float = 0.0
 
     def __post_init__(self) -> None:
-        for name in ("tenant_id", "project_id", "agent_id", "task_type"):
+        for name in ("project_id", "agent_id", "task_type"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         for name in (
@@ -34,7 +33,6 @@ class FairnessMetrics:
 
     def to_dict(self) -> dict[str, object]:
         return {
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "agent_id": self.agent_id,
             "task_type": self.task_type,
