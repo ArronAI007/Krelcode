@@ -15,7 +15,8 @@ from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
 from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.decision.llm.registry import ProviderSettings, create_provider, resolve_settings
-from krelcode.decision.llm.retry import RetryingProvider, RetryPolicy
+from krelcode.decision.llm.cache import ResponseCache
+from krelcode.decision.llm.retry import RetryingProvider, RetryPolicy, StaleCacheProvider
 from .model_routing import (
     build_model_aliases,
     build_model_routing_plans,
@@ -99,13 +100,7 @@ def build_llm(
             )
             providers[provider_name] = provider_factory(target_settings)
         metrics = InMemoryGatewayMetrics()
-        gateway_settings = Settings.from_config(config).gateway
-        health = LocalProviderHealth(
-            failure_threshold=gateway_settings.provider_failure_threshold,
-            cooldown_seconds=gateway_settings.provider_cooldown_seconds,
-            latency_threshold_ms=(
-                gateway_settings.provider_latency_threshold_ms),
-        )
+        health = LocalProviderHealth()
         gateway = gateway_factory(
             providers,
             default_provider=str(settings.provider),
@@ -117,7 +112,7 @@ def build_llm(
             max_total_attempts=max(1, int(args.retries) + 1),
             max_attempts_per_target=1,
         )
-        return gateway
+        return _with_stale_cache(gateway, config)
     if args.retries > 0:
 
         def on_retry(attempt: int, delay: float, error: BaseException) -> None:
@@ -129,4 +124,10 @@ def build_llm(
         provider = RetryingProvider(
             provider, RetryPolicy(max_retries=args.retries), on_retry=on_retry
         )
-    return provider
+    return _with_stale_cache(provider, config)
+
+
+def _with_stale_cache(provider: LLMProvider, config: Dict[str, Any]) -> LLMProvider:
+    if not Settings.from_config(config).runtime.stale_cache_fallback:
+        return provider
+    return StaleCacheProvider(provider, ResponseCache())

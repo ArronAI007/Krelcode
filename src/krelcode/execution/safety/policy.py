@@ -15,7 +15,7 @@ from __future__ import annotations
 import fnmatch
 from dataclasses import replace
 from pathlib import Path
-from typing import Mapping, Optional, Protocol
+from typing import Awaitable, Callable, Mapping, Optional, Protocol, cast
 
 from krelcode.core.events import EventBus
 from krelcode.core.messages import ToolCall
@@ -372,6 +372,45 @@ class EnterpriseGuardPolicy:
         if reason:
             return deny(reason)
         return await self.inner.check(tool_call, ctx)
+
+
+class ManualApprovalPolicy:
+    """L3 策略降级：所有工具动作都必须经过人工确认（fail-closed）。"""
+
+    def __init__(self, inner: ApprovalPolicy) -> None:
+        self.inner = inner
+
+    @property
+    def approval_case_store(self) -> Optional[ApprovalCaseStorePort]:
+        return getattr(self.inner, "approval_case_store", None)
+
+    @property
+    def approval_consumption_store(
+        self,
+    ) -> Optional[ApprovalGrantConsumptionStorePort]:
+        return getattr(self.inner, "approval_consumption_store", None)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+    async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
+        decision = await self.inner.check(tool_call, ctx)
+        if not decision.allowed:
+            return decision
+        if getattr(decision, "grant", None) is not None:
+            return decision
+        ask = getattr(self.inner, "_ask", None)
+        if not callable(ask):
+            return deny(
+                "降级人工确认模式需要交互审批器，但当前审批策略不支持 ASK")
+        ask_approval = cast(
+            Callable[..., Awaitable[Decision]], ask)
+        return await ask_approval(
+            tool_call,
+            "系统处于降级人工确认模式，所有工具执行都必须人工批准",
+            ctx=ctx,
+            bypass=AskBypass.FORCE_HUMAN,
+        )
 
 
 def _tool_paths(arguments: Mapping[str, object]) -> tuple[str, ...]:

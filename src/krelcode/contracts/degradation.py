@@ -93,6 +93,11 @@ FEATURE_DEGRADATION_PROFILES: Mapping[str, FeatureDegradationProfile] = MappingP
             "tool_search",
         ),
     ),
+    "manual": FeatureDegradationProfile(
+        name="manual",
+        disabled_features=_OPTIONAL_FEATURES,
+        disabled_tools=_OPTIONAL_TOOLS,
+    ),
 })
 
 

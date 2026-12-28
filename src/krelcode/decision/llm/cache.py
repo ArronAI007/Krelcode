@@ -8,8 +8,11 @@ never emits cache-control fields that its provider or model does not support.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 from dataclasses import dataclass
-from typing import Mapping, Tuple
+from typing import Callable, Mapping, Optional, Tuple
 
 from krelcode.core.errors import ConfigError
 
@@ -242,3 +245,110 @@ class CacheNegotiation:
             "reports_cache_creation": self.reports_cache_creation,
             "supports_ttl": self.supports_ttl,
         }
+
+@dataclass(frozen=True)
+class CachedResponse:
+    """Cached content-light read-only answer (stale marker added by wrapper)."""
+
+    content: str
+    provider: str
+    model: str
+    created_at: float
+
+
+def response_cache_key(
+    *,
+    provider: str,
+    model: str,
+    messages: object,
+    tools: object = None,
+) -> str:
+    payload = {
+        "provider": str(provider or ""),
+        "model": str(model or ""),
+        "messages": messages,
+        "tools": tools,
+    }
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def prepared_request_cache_key(
+    *,
+    provider: str,
+    model: str,
+    payload_digest: str,
+) -> str:
+    return response_cache_key(
+        provider=provider,
+        model=model,
+        messages={"payload_digest": str(payload_digest or "")},
+        tools=None,
+    )
+
+
+class ResponseCache:
+    """Bounded in-memory TTL cache for L4 stale read-only fallback answers."""
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = 128,
+        ttl_seconds: float = 300.0,
+        clock: Optional[Callable[[], float]] = None,
+    ) -> None:
+        self.max_entries = max(1, int(max_entries))
+        self.ttl_seconds = max(0.0, float(ttl_seconds))
+        self._clock = clock or time.monotonic
+        self._entries: dict[str, CachedResponse] = {}
+
+    def get(self, key: str) -> Optional[CachedResponse]:
+        cached = self._entries.get(key)
+        if cached is None:
+            return None
+        if self.ttl_seconds <= 0 or self._clock() - cached.created_at > self.ttl_seconds:
+            self._entries.pop(key, None)
+            return None
+        return cached
+
+    def put(
+        self,
+        key: str,
+        content: str,
+        *,
+        provider: str = "",
+        model: str = "",
+    ) -> None:
+        if not str(content or "").strip():
+            return
+        self._entries[key] = CachedResponse(
+            content=str(content),
+            provider=str(provider or ""),
+            model=str(model or ""),
+            created_at=self._clock(),
+        )
+        while len(self._entries) > self.max_entries:
+            oldest = next(iter(self._entries))
+            self._entries.pop(oldest, None)
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+
+__all__ = [
+    "CACHE_MODES",
+    "CACHE_PREFERENCES",
+    "CacheCapabilities",
+    "CacheNegotiation",
+    "CachedResponse",
+    "ResponseCache",
+    "normalize_cache_preference",
+    "prepared_request_cache_key",
+    "response_cache_key",
+]

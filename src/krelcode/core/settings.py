@@ -192,19 +192,6 @@ def _orchestration_limit(r: "_Reader") -> Optional[int]:
     return value
 
 
-def _degradation_profile(value: str, issues: list["SettingsIssue"]) -> str:
-    normalized = str(value or "normal").strip().lower()
-    if normalized not in {"normal", "reduced", "minimal"}:
-        issues.append(SettingsIssue(
-            section="runtime",
-            key="degradation_profile",
-            expected="normal | reduced | minimal",
-            actual_type=normalized or "<empty>",
-        ))
-        return "normal"
-    return normalized
-
-
 @dataclass(frozen=True)
 class RuntimeSettings:
     max_concurrency: int = 2
@@ -230,6 +217,7 @@ class RuntimeSettings:
     progress_stagnant_plan_threshold: int = 4
     progress_max_replans: Optional[int] = None
     degradation_profile: str = "normal"
+    stale_cache_fallback: bool = False
     lifecycle: str = ""
     workspace_access: str = ""
     allowed_read_roots: Tuple[str, ...] = ()
@@ -269,8 +257,9 @@ class RuntimeSettings:
             progress_window=max(2, r.number("progress_window", 8)), progress_repeated_error_threshold=max(2, r.number("progress_repeated_error_threshold", 3)),
             progress_no_fact_threshold=max(2, r.number("progress_no_fact_threshold", 4)), progress_stagnant_plan_threshold=max(2, r.number("progress_stagnant_plan_threshold", 4)),
             progress_max_replans=(max(0, r.number("progress_max_replans", 1)) if r.has("progress_max_replans") else None),
-            degradation_profile=_degradation_profile(
-                r.text("degradation_profile", "normal") or "normal", issues),
+            degradation_profile=str(
+                r.text("degradation_profile", "normal") or "normal").strip().lower(),
+            stale_cache_fallback=r.flag("stale_cache_fallback", False),
             lifecycle=r.text("lifecycle"),
             workspace_access=r.text("workspace_access"),
             allowed_read_roots=r.texts("allowed_read_roots"),
@@ -355,9 +344,6 @@ class GatewaySettings:
     caller_auth: Mapping[str, object] = field(default_factory=dict)
     bridge: Mapping[str, object] = field(default_factory=dict)
     budget_section: Mapping[str, object] = field(default_factory=dict)
-    provider_failure_threshold: int = 3
-    provider_cooldown_seconds: float = 30.0
-    provider_latency_threshold_ms: float = 0.0
 
     @classmethod
     def from_config(
@@ -378,12 +364,6 @@ class GatewaySettings:
             caller_auth=_mapping(r.raw("caller_auth")),
             bridge=_mapping(r.raw("bridge")),
             budget_section=_mapping(r.raw("gateway_budget")),
-            provider_failure_threshold=max(
-                1, r.number("provider_failure_threshold", 3)),
-            provider_cooldown_seconds=max(
-                0.0, r.real("provider_cooldown_seconds", 30.0)),
-            provider_latency_threshold_ms=max(
-                0.0, r.real("provider_latency_threshold_ms", 0.0)),
         )
 
 

@@ -16,10 +16,11 @@ from krelcode.contracts.security_modes import (
 from krelcode.contracts.tool import PermissionMode, RunMode
 from krelcode.core.events import EventBus, SandboxDegraded
 from krelcode.core.layout import WorkspaceLayout
+from krelcode.core.settings import Settings
 from krelcode.decision.enterprise.policy import EnterprisePolicy, effective_permission_mode, load_enterprise_policy
 from krelcode.execution.safety.approval_execution import Approver
 from krelcode.contracts.approvals import ApprovalPolicy
-from krelcode.execution.safety.policy import EnterpriseGuardPolicy, SandboxPolicy
+from krelcode.execution.safety.policy import EnterpriseGuardPolicy, ManualApprovalPolicy, SandboxPolicy
 from krelcode.execution.safety.sandbox import ExecutionSandbox, SandboxError
 from krelcode.execution.safety.sandbox_degradation import degradation_reason, is_degraded, removed_backend_reason
 from krelcode.state.storage.approval_cases import LocalApprovalCaseStore
@@ -100,9 +101,14 @@ def build_policy(
         approval_consumption_store=approval_consumption_store,
         mode_table=mode_table,
     )
-    if managed.enabled:
-        return cast(ApprovalPolicy, EnterpriseGuardPolicy(base, managed))
-    return base
+    policy: ApprovalPolicy = (
+        cast(ApprovalPolicy, EnterpriseGuardPolicy(base, managed))
+        if managed.enabled else base
+    )
+    profile = Settings.from_config(config or {}).runtime.degradation_profile
+    if profile == "manual":
+        policy = cast(ApprovalPolicy, ManualApprovalPolicy(policy))
+    return policy
 
 
 def resolve_permission_mode(

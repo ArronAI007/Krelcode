@@ -32,10 +32,7 @@ from .principal import PrincipalVerificationError, resolve_gateway_principal
 from .llm_support import eligible_candidates, estimate_input_tokens as _estimate_input_tokens, estimated_output_tokens as _estimated_output_tokens, fallback_names, prepare_provider, RequestPolicy, request_capabilities, requested_quality_floor
 from .llm_errors import LLMGatewayDenied, LLMGatewayError
 from .metrics import NullGatewayMetrics
-from .model_routing import (
-    assess_route_switch_cost,
-    decide_step_route,
-)
+from .model_routing import assess_route_switch_cost, decide_step_route
 from .quota import InMemoryTenantQuota, normalize_quota_decision
 
 
@@ -47,7 +44,6 @@ from .llm_stream_state import (
     PreparedStreamProvider,
     StreamExecution,
 )
-
 
 
 class LLMGateway(

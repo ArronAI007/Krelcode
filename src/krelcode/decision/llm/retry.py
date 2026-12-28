@@ -19,10 +19,15 @@ from typing import AsyncIterator, Awaitable, Callable, Optional, Sequence, cast
 
 from .base import (
     EvidenceChannel, LLMEvent, LLMProvider, PreparedLLMProvider,
-    PreparedLLMRequest, ProviderCapabilities, ToolSpec,
-    supports_keyword_argument,
+    PreparedLLMRequest, ProviderCapabilities, StreamFinished, TextDelta,
+    ToolSpec, supports_keyword_argument,
 )
 from krelcode.core.messages import Message
+from .cache import (
+    ResponseCache,
+    prepared_request_cache_key,
+    response_cache_key,
+)
 from .error_policy import classify_llm_error
 
 RETRYABLE_STATUSES = frozenset({408, 409, 425, 429})
@@ -209,3 +214,145 @@ class RetryingProvider:
                 if self._on_retry is not None:
                     self._on_retry(attempt, delay, e)
                 await self._sleep(delay)
+
+
+class StaleCacheProvider:
+    """L4 fallback: return a marked stale cached answer when all providers fail."""
+
+    def __init__(self, inner: LLMProvider, cache: Optional[ResponseCache] = None) -> None:
+        self._inner = inner
+        self._cache = cache or ResponseCache()
+        self.name = inner.name
+        self.model = str(getattr(inner, "model", "?"))
+        self.capabilities = inner.capabilities
+
+    @property
+    def inner(self) -> LLMProvider:
+        return self._inner
+
+    @property
+    def supports_prepared_requests(self) -> bool:
+        return (
+            callable(getattr(self._inner, "prepare_request", None))
+            and callable(getattr(self._inner, "stream_prepared", None))
+        )
+
+    def __getattr__(self, name: str) -> object:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+    def prepare_request(
+        self,
+        messages: Sequence[Message],
+        tools: Optional[Sequence[ToolSpec]] = None,
+        *,
+        evidence: Optional[EvidenceChannel] = None,
+    ) -> PreparedLLMRequest:
+        if not self.supports_prepared_requests:
+            raise TypeError(f"provider {self.name} 不支持 prepared requests")
+        provider = cast(PreparedLLMProvider, self._inner)
+        if (
+            evidence is not None
+            and supports_keyword_argument(provider.prepare_request, "evidence")
+        ):
+            return provider.prepare_request(messages, tools, evidence=evidence)
+        return provider.prepare_request(messages, tools)
+
+    async def stream(
+        self,
+        messages: Sequence[Message],
+        tools: Optional[Sequence[ToolSpec]] = None,
+        *,
+        evidence: Optional[EvidenceChannel] = None,
+    ) -> AsyncIterator[LLMEvent]:
+        cacheable = not tools
+        key = response_cache_key(
+            provider=self.name,
+            model=self.model,
+            messages=messages,
+            tools=tools,
+        )
+        if (
+            evidence is not None
+            and supports_keyword_argument(self._inner.stream, "evidence")
+        ):
+            open_stream = lambda: self._inner.stream(
+                messages, tools, evidence=evidence)
+        else:
+            open_stream = lambda: self._inner.stream(messages, tools)
+        async for event in self._stream_with_cache(
+            key, open_stream, cacheable=cacheable
+        ):
+            yield event
+
+    async def stream_prepared(
+        self,
+        prepared: PreparedLLMRequest,
+    ) -> AsyncIterator[LLMEvent]:
+        if not self.supports_prepared_requests:
+            raise TypeError(f"provider {self.name} 不支持 prepared requests")
+        provider = cast(PreparedLLMProvider, self._inner)
+        key = prepared_request_cache_key(
+            provider=self.name,
+            model=self.model,
+            payload_digest=prepared.payload_digest,
+        )
+        async for event in self._stream_with_cache(
+            key,
+            lambda: provider.stream_prepared(prepared),
+            cacheable=True,
+        ):
+            yield event
+
+    async def _stream_with_cache(
+        self,
+        key: str,
+        open_stream: Callable[[], AsyncIterator[LLMEvent]],
+        *,
+        cacheable: bool,
+    ) -> AsyncIterator[LLMEvent]:
+        emitted = False
+        try:
+            async for event in open_stream():
+                emitted = True
+                if isinstance(event, StreamFinished):
+                    message = event.message
+                    if (
+                        cacheable
+                        and not message.tool_calls
+                        and str(message.content or "").strip()
+                    ):
+                        self._cache.put(
+                            key,
+                            str(message.content or ""),
+                            provider=self.name,
+                            model=self.model,
+                        )
+                yield event
+            return
+        except Exception:
+            if emitted:
+                raise
+            cached = self._cache.get(key)
+            if cached is None:
+                raise
+            stale_text = (
+                "[降级缓存结果 · 此结果可能已过期]\n"
+                + cached.content
+            )
+            yield TextDelta(stale_text)
+            yield StreamFinished(
+                message=Message.assistant(stale_text),
+                finish_reason="stop",
+                usage={},
+            )
+
+
+__all__ = [
+    "RetryPolicy",
+    "RetryingProvider",
+    "StaleCacheProvider",
+    "full_jitter_delay",
+    "is_retryable",
+]
