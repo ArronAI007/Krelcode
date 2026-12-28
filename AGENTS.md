@@ -90,62 +90,18 @@ python -m build
 7. **审批链 unforgiving**：单次授权必须被消费（`ApprovalGrant.single_use`）；
    没有持久化 store 时用进程内实现，不允许静默放行或永久拒绝。
 
-### 2.1 重试逻辑与重试预算（强制）
+### 2.1 重试与预算（强制）
 
-**错误分类与重试前提**
-
-- 所有 LLM 重试必须先经统一错误分类（`decision/llm/error_policy.py`；网关为
-  `scheduling/gateway/llm_recovery.py`），禁止 provider 层或调用方绕过分类自行无限重试。
-- 只有 `retryable=True` 且**响应尚未 committed** 的瞬态错误（429/408/409/425/5xx、
-  超时/网络异常）允许重试；401/403/400/参数错误等确定性错误不得重试；
-  `context_length` 不重试模型，转 `COMPACT_CONTEXT`（主循环微压缩 + 结构化压缩，最多
-  恢复一次）；`budget_exhausted` 必须直接失败。
-- 一旦已向调用方产出任何事件（首个 token、工具调用参数增量等），**禁止重试或
-  fallback**，不得重放已提交响应、工具调用或副作用。
-- 主循环 `step` 与物理 LLM attempt 必须分离：网关内部 retry/fallback 不增加主循环
-  step；主循环的 overflow/length 恢复各自保持独立上限（当前各最多一次），不得形成
-  无界恢复循环。
-
-**退避与抖动**
-
-- 重试必须使用指数退避 + full jitter：
-  `cap = min(base * backoff^attempt, max_delay)`，
-  `delay = cap * clamp(U(0, 1))`；随机源必须可注入，测试注入确定值
-  （如 `jitter=lambda: 1.0`）避免 flaky。
-- `Retry-After` 语义为 `delay = max(jittered_delay, retry_after)`；超过硬上限
-  （`RETRY_AFTER_HARD_CAP` / `max_retry_after_seconds`，默认 120s）时必须直接
-  降级或终止，不得无限等待。
-- 等待前必须检查整次调用的 deadline；等待会越过 deadline 时不得 sleep，必须
-  fallback/降级或终止。
-
-**重试预算（总 token 预算的 10%-15%）**
-
-- `TaskBudget` 必须把总 token 预算拆成主执行预算与重试专用预算：
-  `retry_token_ratio` 默认 `0.12`，合法范围 `0.10-0.15`（超出范围 clamp）；
-  `retry_token_reserve = round(max_tokens * ratio)`，
-  `execution_token_limit = max_tokens - retry_token_reserve`。
-- `BudgetLedger` 必须分别维护主执行 token 限额/用量与
-  `retry_token_limit` / `retry_tokens_used`；重试 token 不是主执行预算之外的无限额度，
-  主执行也不能透支重试预留。
-- 重试预算的唯一账本是 `LLMCallBudget.retry_tokens_remaining` 与
-  `GatewayContext.metadata["retry_token_budget"]`（每 turn 的 `BudgetLedger`）。
-  每个非首次物理 attempt（同目标重试、fallback/降级、跨 candidate）在发出请求前
-  必须按保守估算 `estimated_input_tokens + estimated_output_tokens` 扣减；usage
-  未知时不得按 0 处理。
-- 重试预算不足时禁止继续 retry/fallback，必须以
-  `LLMGatewayBudgetExhausted`（reason 包含 `LLM retry token budget exhausted`）
-  显式失败/终止；预算仍足够时按策略允许 fallback 降级。失败必须进入事件、指标或
-  诊断，不得静默吞掉。
-- attempts（`max_total_attempts` / `max_attempts_per_target`）、cost、deadline 和
-  `Retry-After` 是次级硬上限，与 token 重试预算同时检查；任一耗尽都不得继续尝试。
-- 跨 step 的重试预算必须共享同一个 per-turn `BudgetLedger`，不得每次模型调用重新
-  发放 10%-15%；`max_tokens` 未设置时 token 重试预算不受限，但 attempts/deadline/
-  cost 仍必须生效。
-- 修改重试或预算逻辑必须同步更新并运行相关测试：
-  `tests/test_retry_token_budget.py`、`tests/test_llm_retry.py`、
-  `tests/test_step36_realworld.py`、`tests/test_gateway_reliability.py`、
-  `tests/test_budget_ledger.py`；新增行为至少覆盖错误分类、committed 不重试、
-  指数退避 + full jitter、Retry-After/deadline、预算切分与耗尽后的 fallback/终止。
+- **先分类再重试**：只重试尚未向调用方产出内容、且被错误分类判定为可重试的瞬态错误；
+  确定性错误、已 committed 响应和预算耗尽必须直接失败；上下文超限先压缩，不重试模型。
+- **退避有界**：使用指数退避 + full jitter；遵守 `Retry-After`、硬上限和调用 deadline；
+  不得无限等待，随机源必须可注入以便测试。
+- **重试预算来自总预算**：从总 token 预算划拨 10%-15%（默认 12%）作为重试/降级专用预算；
+  主执行预算与重试预算分别记账，跨 step 共享同一 turn 账本，不得重复发放。
+- **预算耗尽即止损**：重试/fallback 前必须按保守估算扣减重试 token 预算；耗尽后禁止继续
+  重试或降级，必须以可见错误终止；attempts、cost、deadline 等限制同时生效。
+- **恢复次数有界**：主循环 step 与物理 LLM attempt 分离；上下文溢出、输出截断等恢复路径
+  必须有明确上限，不得形成无界重试循环。
 
 ## 3. 编码约束
 
@@ -177,7 +133,7 @@ python -m build
 [ ] 没有抬体积基线、没有新增跨阶段边、没有新增契约层 IO
 [ ] 新模块已在 turn_phases.toml / 依赖白名单中声明
 [ ] 异常路径不会把失败变成挂起
-[ ] 重试遵守错误分类/committed/指数退避+full jitter/Retry-After/deadline；重试预算切分按总 token 的 10%-15%（默认 12%）且耗尽可见终止
+[ ] 重试有界且可观测，重试预算不超过总 token 预算的 10%-15%，耗尽后显式终止
 [ ] 文档（CONFIG.md / ARCHITECTURE.md / docs/*）与行为同步
 [ ] 新增 docs/*.md 已从 README.md「文档」列表可达
 ```
