@@ -24,6 +24,10 @@ class GatewayRecoveryEventKind(str, Enum):
     UNKNOWN_HOLD_RETAINED = "unknown_hold_retained"
 
 
+MAX_RETRIES = 10
+MAX_LLM_ATTEMPTS = MAX_RETRIES + 1
+
+
 @dataclass(frozen=True)
 class LLMCallBudget:
     """Identity and shared physical-attempt allowance for one logical call."""
@@ -43,7 +47,7 @@ class LLMCallBudget:
             object.__setattr__(self, "deadline_at", float(self.deadline_at))
         object.__setattr__(
             self, "attempts_remaining",
-            max(0, int(self.attempts_remaining)),
+            min(MAX_LLM_ATTEMPTS, max(0, int(self.attempts_remaining))),
         )
         if self.cost_remaining_usd is not None:
             object.__setattr__(

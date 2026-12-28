@@ -141,7 +141,8 @@ class PlanNode:
             raise ValueError("PlanNode.timeout_seconds 不能为负")
         if int(self.max_steps) < 0 or int(self.max_tokens) < 0:
             raise ValueError("PlanNode.max_steps/max_tokens 不能为负")
-        object.__setattr__(self, "max_attempts", max(1, int(self.max_attempts)))
+        object.__setattr__(
+            self, "max_attempts", min(11, max(1, int(self.max_attempts))))
         object.__setattr__(
             self, "timeout_seconds", max(0.0, float(self.timeout_seconds)))
         object.__setattr__(self, "max_steps", max(0, int(self.max_steps)))

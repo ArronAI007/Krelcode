@@ -192,3 +192,29 @@ def test_gateway_uses_budget_reserve_without_shared_ledger() -> None:
         asyncio.run(_drain(gateway, context))
 
     assert 1 < provider.calls < 20
+
+
+def test_retry_count_is_hard_capped_at_ten_everywhere() -> None:
+    from krelcode.contracts.delegation_primitives import DelegationRetryPolicy
+    from krelcode.contracts.plan import PlanNode
+    from krelcode.contracts.runtime_task import RuntimeRetryPolicy
+    from krelcode.decision.llm.retry import MAX_RETRIES, RetryPolicy
+
+    assert MAX_RETRIES == 10
+    assert RetryPolicy(max_retries=99).max_retries == 10
+    assert LLMCallBudget(
+        call_id="cap", attempts_remaining=999).attempts_remaining == 11
+    assert PlanNode(
+        id="node", objective="x", max_attempts=99).max_attempts == 11
+    assert RuntimeRetryPolicy(max_attempts=99).max_attempts == 11
+    assert DelegationRetryPolicy(max_retries=99).max_retries == 10
+
+    provider = _FlakyProvider([LLMHTTPError(503, "unavailable")] * 20)
+    gateway = LLMGateway(
+        {"primary": provider},
+        max_total_attempts=99,
+        max_attempts_per_target=99,
+        sleep=lambda _delay: asyncio.sleep(0),
+    )
+    assert gateway.max_total_attempts == 11
+    assert gateway.max_attempts_per_target == 11

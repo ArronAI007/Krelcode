@@ -26,6 +26,8 @@ from krelcode.core.messages import Message
 from .error_policy import classify_llm_error
 
 RETRYABLE_STATUSES = frozenset({408, 409, 425, 429})
+# 任何操作最多重试 10 次。
+MAX_RETRIES = 10
 # Retry-After 超过该值则放弃重试（让用户等 2 分钟以上不如快速失败）
 RETRY_AFTER_HARD_CAP = 120.0
 
@@ -43,6 +45,13 @@ class RetryPolicy:
     base_delay: float = 1.0
     backoff: float = 2.0
     max_delay: float = 30.0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "max_retries",
+            min(MAX_RETRIES, max(0, int(self.max_retries))),
+        )
 
     def delay_for(self, attempt: int) -> float:
         """attempt 从 0 计：第 1 次重试前 delay_for(0)=base，之后指数增长。"""

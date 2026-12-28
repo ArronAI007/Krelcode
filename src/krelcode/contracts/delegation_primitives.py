@@ -276,7 +276,8 @@ class DelegationRetryPolicy:
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "max_retries", max(0, int(self.max_retries)))
+        object.__setattr__(
+            self, "max_retries", min(10, max(0, int(self.max_retries))))
         object.__setattr__(
             self, "allow_reassign", bool(self.allow_reassign))
         object.__setattr__(

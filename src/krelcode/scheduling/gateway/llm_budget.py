@@ -48,7 +48,10 @@ class LLMGatewayBudgetMixin:
                     metadata.get("call_id") or context.request_id),
                 deadline_at=(
                     float(str(deadline)) if deadline is not None else None),
-                attempts_remaining=max(0, int(str(attempts))),
+                attempts_remaining=min(
+                    self.max_total_attempts,
+                    max(0, int(str(attempts))),
+                ),
                 cost_remaining_usd=(
                     max(0.0, float(str(cost)))
                     if cost is not None else None

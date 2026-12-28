@@ -233,7 +233,8 @@ class RuntimeRetryPolicy:
     retry_on_timeout: bool = False
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "max_attempts", max(1, int(self.max_attempts)))
+        object.__setattr__(
+            self, "max_attempts", min(11, max(1, int(self.max_attempts))))
         object.__setattr__(
             self, "backoff_seconds", max(0.0, float(self.backoff_seconds)))
         object.__setattr__(

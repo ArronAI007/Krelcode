@@ -23,7 +23,7 @@ from krelcode.contracts.gateway_routing_policy import ModelRouteSwitchReason, Mo
 from krelcode.contracts.dependency_policy import DependencyFailurePolicy, DependencyKind, default_dependency_failure_policy
 from krelcode.core.messages import Message
 from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, LLMProvider, PreparedLLMRequest, ProviderCapabilities, ToolSpec, supports_keyword_argument
-from krelcode.decision.llm.retry import RetryingProvider, full_jitter_delay
+from krelcode.decision.llm.retry import MAX_RETRIES, RetryingProvider, full_jitter_delay
 from krelcode.decision.llm.streaming import ContentRetentionPolicy, SSEParseLimits
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .attempt_diagnostics import record_gateway_decision
@@ -120,7 +120,7 @@ class LLMGateway(
         for name, provider in raw_providers.items():
             self.providers[name] = self._gateway_provider(provider)
             self._provider_attempt_limits[name] = (
-                max(1, max_attempts_per_target)
+                min(MAX_RETRIES + 1, max(1, max_attempts_per_target))
                 if max_attempts_per_target is not None
                 else self._wrapped_attempt_limit(provider)
             )
@@ -174,9 +174,10 @@ class LLMGateway(
             max(0.0, float(request_timeout_seconds))
             if request_timeout_seconds is not None else None
         )
-        self.max_total_attempts = max(1, int(max_total_attempts))
+        self.max_total_attempts = min(
+            MAX_RETRIES + 1, max(1, int(max_total_attempts)))
         self.max_attempts_per_target = (
-            max(1, int(max_attempts_per_target))
+            min(MAX_RETRIES + 1, max(1, int(max_attempts_per_target)))
             if max_attempts_per_target is not None else None
         )
         self.retry_base_delay_seconds = max(
@@ -1140,7 +1141,10 @@ class LLMGateway(
     @staticmethod
     def _wrapped_attempt_limit(provider: LLMProvider) -> int:
         if isinstance(provider, RetryingProvider):
-            return 1 + max(0, provider.retry_policy.max_retries)
+            return min(
+                MAX_RETRIES + 1,
+                1 + max(0, provider.retry_policy.max_retries),
+            )
         return 1
 
     def _jittered_retry_delay(self, cap_seconds: float) -> float:
