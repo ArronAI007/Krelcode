@@ -39,7 +39,7 @@ class TelemetryRuntimePort(Protocol):
 
 
 class AuditorPort(Protocol):
-    """Lifecycle surface required to detach an enterprise auditor."""
+    """Lifecycle surface required to detach an local auditor."""
 
     def detach(self) -> None: ...
 

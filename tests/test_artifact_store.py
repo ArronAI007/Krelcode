@@ -18,7 +18,7 @@ def test_artifact_store_is_content_addressed_and_deduplicated(
         b"hello world",
         media_type="text/plain",
         name="hello.txt",
-        metadata={"tenant": "local"},
+        metadata={"scope": "local"},
     )
     second = store.put(b"hello world", name="duplicate.txt")
 

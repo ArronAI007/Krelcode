@@ -66,7 +66,7 @@ def test_trace_context_roundtrip_and_run_manifest_identity() -> None:
     root = TraceContext.new_root(seed="trace-seed")
     child = root.child()
     parsed = TraceContext.from_traceparent(
-        child.traceparent, trace_state={"tenant": "a"})
+        child.traceparent, trace_state={"trace": "a"})
     manifest = RunManifest(
         run_id="run-1",
         started_at=1.0,

@@ -78,7 +78,7 @@ class DependencyFailurePolicy:
         dependency: DependencyKind | str,
         risk: RiskLevel | str,
         *,
-        enterprise_mode: bool = False,
+        strict_policy: bool = False,
     ) -> DependencyFailureMode:
         selected = DependencyKind(dependency)
         matches = [
@@ -91,7 +91,7 @@ class DependencyFailurePolicy:
                 key=lambda item: _RISK_ORDER[RiskLevel(item.minimum_risk)],
             )
             return DependencyFailureMode(selected_rule.mode)
-        if enterprise_mode and selected in {
+        if strict_policy and selected in {
             DependencyKind.POLICY,
             DependencyKind.QUOTA,
             DependencyKind.AUDIT,

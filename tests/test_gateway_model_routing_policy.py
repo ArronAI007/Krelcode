@@ -817,7 +817,7 @@ def _attempt(
         route_tier=tier,
         route_decision_id=decision_id,
         route_epoch_id=f"epoch-{decision_id}",
-        turn_route_key="tenant-a\0principal-a\0session-a\0turn-a",
+        turn_route_key="principal-a\0session-a\0turn-a",
         cache_epoch=cache_epoch,
         task_family=task_family,
         switch_reason=switch_reason,

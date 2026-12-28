@@ -294,7 +294,7 @@ def test_remote_microvm_adapter_reports_true_isolation() -> None:
         instance = await provisioner.create(EnvironmentCreateRequest(
             contract=contract,
             task_id="task-1",
-            metadata={"tenant_id": "tenant-1"},
+            metadata={"scope_id": "local-1"},
         ))
         assert instance.capabilities.isolation is EnvironmentIsolation.MICROVM
         assert await provisioner.dispose(instance.instance_id)

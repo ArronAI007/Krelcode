@@ -312,7 +312,6 @@ async def build_core_execution(
         )
     ), None)
     principal = context.principal
-    organization = ""
     principal_id = str(getattr(principal, "subject", "") or "local")
     runtime_identity = RuntimeIdentity(
         principal_id=principal_id,
@@ -521,10 +520,10 @@ async def build_core_execution(
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
-            enterprise_enabled=context.local_policy.enabled,
+            policy_enforced=context.local_policy.enabled,
             quota=loop.services.core.gateway_quota),
         release_control=release_control,
-        enterprise_mode=context.local_policy.enabled,
+        strict_policy=context.local_policy.enabled,
     )
     runtime.release_rollback = ReleaseRollbackOrchestrator(
         release_control,

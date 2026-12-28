@@ -18,7 +18,7 @@ def runtime_evidence_adapter(
     high_assurance: bool = False,
     raw_path: Optional[Path] = None,
 ) -> "RuntimeSideEffectEvidenceAdapter":
-    """Build an opt-in OS evidence sink for fail-closed enterprise use.
+    """Build an opt-in OS evidence sink for fail-closed local use.
 
     The factory lives here, not on ``ComplianceAuditor``, so the audit chain
     module never imports this adapter back (that edge formed a module cycle).
@@ -31,10 +31,10 @@ def runtime_evidence_adapter(
 
 
 class RuntimeSideEffectEvidenceAdapter(RuntimeSideEffectEvidenceSink):
-    """Join an OS collector to the enterprise audit chain.
+    """Join an OS collector to the local audit chain.
 
     Krelcode does not install or run an eBPF collector itself. A trusted,
-    enterprise-selected collector can submit process, file and network facts
+    locally-selected collector can submit process, file and network facts
     through this adapter. High-assurance mode requires a fail-closed audit log.
     """
 

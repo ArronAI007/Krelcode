@@ -24,7 +24,6 @@ class EvaluationAssetKind(str, Enum):
 class EvaluationTrustLevel(str, Enum):
     PLATFORM = "platform"
     EVALUATOR = "evaluator"
-    ORGANIZATION = "organization"
     EXTERNAL = "external"
 
 

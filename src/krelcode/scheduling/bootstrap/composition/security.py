@@ -60,13 +60,13 @@ def build_policy(
     """Build approval policy while preserving the managed security ceiling."""
     if local_policy is None:
         # A direct embedder must not be able to convert project/user TOML
-        # into enterprise authority.  The managed layer is the only source.
+        # into local policy.  The managed layer is the only source.
         managed = load_local_policy(load_managed_config(workspace=workspace_root))
     else:
         managed = local_policy
     managed.validate_cli(args)
     # --no-sandbox only disables execution isolation.  Permission modes,
-    # approval rules and enterprise restrictions must remain authoritative;
+    # approval rules and local policy restrictions must remain authoritative;
     # otherwise a shell launched with --no-sandbox silently becomes AllowAll.
     ui_section = (config or {}).get("ui") or {}
     configured_review = (

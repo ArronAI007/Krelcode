@@ -1,4 +1,4 @@
-"""Persistent enterprise Agent identity lifecycle registry."""
+"""Persistent local Agent identity lifecycle registry."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from krelcode.contracts.agent_identity_lifecycle import AgentIdentityEvidence, A
 
 
 class AgentIdentityRegistry:
-    """Register, pause, revoke and validate enterprise Agent identities."""
+    """Register, pause, revoke and validate local Agent identities."""
 
     def __init__(self, path: Optional[Path] = None) -> None:
         self.path = Path(path) if path is not None else None

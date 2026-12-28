@@ -65,7 +65,7 @@ MCPGatewayPort):
         dependency_policy: Optional[DependencyFailurePolicy] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
-        enterprise_mode: bool = False,
+        strict_policy: bool = False,
         metrics: Optional[object] = None,
     ) -> None:
         self.supervisor = cast(_MCPSupervisorPort, supervisor)
@@ -87,7 +87,7 @@ MCPGatewayPort):
         )
         self.caller_authenticator = caller_authenticator
         self.require_caller_auth = bool(require_caller_auth)
-        self.enterprise_mode = bool(enterprise_mode)
+        self.strict_policy = bool(strict_policy)
         self.metrics = metrics
 
     @property

@@ -171,5 +171,4 @@ def _knowledge_state_scope(scope: KnowledgeScope | str) -> StateScope:
         KnowledgeScope.SESSION: StateScope.SESSION,
         KnowledgeScope.USER: StateScope.USER,
         KnowledgeScope.PROJECT: StateScope.PROJECT,
-        KnowledgeScope.ORGANIZATION: StateScope.ORGANIZATION,
     }.get(KnowledgeScope(scope), StateScope.GLOBAL)

@@ -31,7 +31,6 @@ __all__ = [
 class KnowledgeScope(str, Enum):
     USER = "user"
     PROJECT = "project"
-    ORGANIZATION = "organization"
     SESSION = "session"
 
 class KnowledgeFreshness(str, Enum):
@@ -161,7 +160,6 @@ class KnowledgeDocument:
                 scope={
                     KnowledgeScope.USER: AssetScope.USER,
                     KnowledgeScope.PROJECT: AssetScope.PROJECT,
-                    KnowledgeScope.ORGANIZATION: AssetScope.ORGANIZATION,
                     KnowledgeScope.SESSION: AssetScope.SESSION,
                 }[scope],
                 owner=self.owner,

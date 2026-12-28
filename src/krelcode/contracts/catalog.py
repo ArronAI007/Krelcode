@@ -11,7 +11,6 @@ from typing import Mapping
 
 class MetadataVisibility(str, Enum):
     PUBLIC = "public"
-    ORGANIZATION = "organization"
     PROJECT = "project"
     PRIVATE = "private"
     SYSTEM = "system"

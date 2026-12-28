@@ -37,7 +37,7 @@
 
 - **结构化**：从扁平向量 chunk 转向实体链接、知识图谱、时序事实、本体与 provenance；
 - **透明化**：从黑盒 embedding 库转向 Markdown 文件、虚拟文件系统、可人工读写检查的存储；
-- **可治理**：引入置信度、生命周期、冲突检测、去重合并、遗忘/巩固（consolidation）、权限与租户隔离。
+- **可治理**：引入置信度、生命周期、冲突检测、去重合并、遗忘/巩固（consolidation）、权限与作用域隔离。
 
 对 Krelcode 而言，当前自研 Memory（三层作用域、JSONL 权威存储、revision 锁、`MEMORY.md` 有界索引、候选审核、AutoDream、lineage 审计、L7 Evidence 注入、A/B 评测）已经覆盖了不少开源方案刚刚补齐的能力；最值得借鉴的是 Mem0 的实体链接与多信号融合、Graphiti 的时序事实模型、OpenViking/Basic Memory 的文件式透明界面、以及 agentmemory 一类跨编码工具的记忆共享协议。
 
@@ -231,7 +231,7 @@ flowchart LR
   - **MemCube**：把多个知识库/记忆库作为可组合的记忆立方体，实现按用户、项目、Agent 的隔离、受控共享与动态组合；
   - MemScheduler：异步写入管线，面向高并发场景的毫秒级延迟；
   - 混合检索与插件生态（包括 DeepSeek Harness 插件）。
-- 优势：面向平台化、多租户、多模态、可组合记忆库；缺点：概念多、系统重，简单场景可能过度设计。
+- 优势：面向平台化、多作用域、多模态、可组合记忆库；缺点：概念多、系统重，简单场景可能过度设计。
 
 ### 5.6 Hindsight（hindsightai/hindsight）
 
@@ -487,7 +487,7 @@ Coding Agent 生态里，记忆服务普遍提供 MCP server（Basic Memory、mc
 
 - Memory 被当作 Instruction 提升权限；
 - 敏感凭据被写入记忆并跨会话泄漏；
-- 多租户/多作用域隔离失效导致跨用户数据泄漏。
+- 多作用域/多作用域隔离失效导致跨用户数据泄漏。
 
 缓解手段：写入前脱敏、Evidence 与 Instruction 分权、envelope 转义、作用域/ACL/敏感度 fail-closed 过滤、人工审核队列、lineage 审计（只记 ID/hash 不记正文）。
 

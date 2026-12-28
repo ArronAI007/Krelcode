@@ -10,7 +10,6 @@ from typing import Mapping
 
 class AssetScope(str, Enum):
     GLOBAL = "global"
-    ORGANIZATION = "organization"
     PROJECT = "project"
     USER = "user"
     SESSION = "session"
@@ -29,7 +28,6 @@ class AssetRetention(str, Enum):
     SESSION = "session"
     TASK = "task"
     PROJECT = "project"
-    ORGANIZATION = "organization"
     PERMANENT = "permanent"
     LEGAL_HOLD = "legal_hold"
 
@@ -209,10 +207,7 @@ class AssetEnvelope:
         child_scope = AssetScope(self.scope)
         if parent_scope is AssetScope.GLOBAL:
             return True, ""
-        if parent_scope is AssetScope.ORGANIZATION:
-            if "" != "":
-                return False, "organization-mismatch"
-        elif parent_scope is AssetScope.PROJECT:
+        if parent_scope is AssetScope.PROJECT:
             if self.project_id != parent.project_id:
                 return False, "project-mismatch"
         elif parent_scope is AssetScope.USER:

@@ -154,13 +154,13 @@ def test_search_applies_scope_lifecycle_and_health_before_ranking() -> None:
     def skill(
         name: str,
         *,
-        tenant: str,
+        scope_name: str,
         status: AssetStatus = AssetStatus.ACTIVE,
         digest: str = "digest",
     ) -> SimpleNamespace:
         return SimpleNamespace(
             name=name,
-            source=f"scope:{tenant}",
+            source=f"scope:{scope_name}",
             description="security review capability",
             deprecated=status is AssetStatus.EXPIRED,
             dependencies=(),
@@ -169,7 +169,7 @@ def test_search_applies_scope_lifecycle_and_health_before_ranking() -> None:
             asset=AssetEnvelope(
                 asset_id=f"skill:{name}",
                 asset_type="skill",
-                scope=AssetScope.ORGANIZATION,
+                scope=AssetScope.PROJECT,
                 version="1",
                 status=status,
                 content_digest=digest,
@@ -181,11 +181,11 @@ def test_search_applies_scope_lifecycle_and_health_before_ranking() -> None:
             {"name": "security-offline", "alive": False},
         ),
         skills=lambda: (
-            skill("security-review", tenant="tenant-1"),
-            skill("security-foreign", tenant="tenant-2"),
+            skill("security-review", scope_name="local-1"),
+            skill("security-foreign", scope_name="local-2"),
             skill(
                 "security-revoked",
-                tenant="tenant-1",
+                scope_name="local-1",
                 status=AssetStatus.REVOKED,
             ),
         ),

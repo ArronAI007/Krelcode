@@ -203,7 +203,6 @@ def run_body(
         "context": [],
         "forwardedProps": {
             "userId": "user-1",
-            "tenantId": "tenant-1",
             "roles": list(roles),
             "detailLevel": detail_level,
             "afterSequence": after_sequence,
@@ -218,7 +217,6 @@ def test_agui_run_input_and_a2ui_action_contracts() -> None:
     action = A2UIAction.from_mapping({
         "threadId": "thread-1",
         "userId": "user-1",
-        "tenantId": "tenant-1",
         "action": {
             "name": "submit",
             "surfaceId": "approval-1",

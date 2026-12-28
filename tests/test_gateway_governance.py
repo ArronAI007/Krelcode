@@ -516,7 +516,7 @@ def test_mcp_enterprise_rejects_local_identity() -> None:
         allowed_tools={"github": {"search"}},
         quota=InMemoryGatewayQuota(),
         audit=audit,
-        enterprise_mode=True,
+        strict_policy=True,
     )
     result = asyncio.run(gateway.execute(MCPGatewayRequest(
         context=GatewayContext(request_id="local-mcp"),
@@ -534,7 +534,7 @@ def test_llm_enterprise_rejects_local_identity_and_audits() -> None:
     gateway = LLMGateway(
         {"primary": provider},
         audit=audit,
-        enterprise_mode=True,
+        strict_policy=True,
     )
     with pytest.raises(LLMGatewayDenied, match="local"):
         asyncio.run(_drain(

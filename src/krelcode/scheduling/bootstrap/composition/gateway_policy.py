@@ -13,7 +13,7 @@ def build_gateway_policy_snapshot(
     registry: object,
     config: Mapping[str, object] | None,
     *,
-    enterprise_mode: bool = False,
+    strict_policy: bool = False,
 ) -> GatewayPolicySnapshot:
     """Build the release-manifest policy identity from explicit components.
 
@@ -89,7 +89,7 @@ def build_gateway_policy_snapshot(
     dependency_policy = {
         "profile": str(
             gateway_config.get("dependency_policy")
-            or ("strict" if enterprise_mode else "best_effort")),
+            or ("strict" if strict_policy else "best_effort")),
         "observability_failure": "continue_with_evidence",
         "metrics_failure": "continue_with_evidence",
         "derived_view_failure": "read_authoritative_only",

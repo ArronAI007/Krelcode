@@ -2,7 +2,7 @@
 
 This is intentionally separate from the resumable session recorder.  Session
 JSONL is optimized for replay and may be deleted/archived with a session;
-enterprise audit evidence is append-only, sequence-numbered and hash-chained.
+local audit evidence is append-only, sequence-numbered and hash-chained.
 
 The writer records content-light, redacted event summaries.  It never copies
 credentials, access tokens or full tool output into the audit channel, and the
@@ -101,16 +101,16 @@ class AuditConfig:
     ) -> "AuditConfig":
         raw = value or {}
         if not isinstance(raw, Mapping):
-            raise AuditError("enterprise.audit 必须是 TOML table")
+            raise AuditError("audit 必须是 TOML table")
         enabled = _as_bool(raw.get("enabled"), False)
         required = _as_bool(raw.get("required"), False)
         mode = str(raw.get("mode", "hash-chain") or "hash-chain").lower()
         if mode not in AUDIT_MODES:
-            raise AuditError("enterprise.audit.mode 必须是 off/hash-chain/hmac")
+            raise AuditError("audit.mode 必须是 off/hash-chain/hmac")
         if required and not enabled:
-            raise AuditError("enterprise.audit.required=true 时必须启用 audit.enabled")
+            raise AuditError("audit.required=true 时必须启用 audit.enabled")
         if required and mode == "off":
-            raise AuditError("enterprise.audit.required=true 时 mode 不能为 off")
+            raise AuditError("audit.required=true 时 mode 不能为 off")
         path_raw = str(raw.get("path", ".krelcode/audit/audit.jsonl") or
                        ".krelcode/audit/audit.jsonl")
         path = Path(path_raw).expanduser()
@@ -119,7 +119,7 @@ class AuditConfig:
         try:
             max_bytes = max(1_024, int(raw.get("max_record_bytes", 64_000)))
         except (TypeError, ValueError) as exc:
-            raise AuditError("enterprise.audit.max_record_bytes 必须是整数") from exc
+            raise AuditError("audit.max_record_bytes 必须是整数") from exc
         capture_policy = capture_policy_from_section(
             raw,
             default_profile="local-debug",
@@ -190,7 +190,6 @@ class ComplianceAuditor:
         self,
         path: Path,
         *,
-        organization: str = "",
         principal: str = "",
         session_id: str = "",
         policy_version: str = "",
@@ -203,7 +202,6 @@ class ComplianceAuditor:
         capture_policy: ContentCapturePolicy | None = None,
     ) -> None:
         self.path = Path(path)
-        self.organization = str(organization)
         self.principal = str(principal)
         self.session_id = str(session_id)
         self.policy_version = str(policy_version)
@@ -232,7 +230,6 @@ class ComplianceAuditor:
         value: Optional[Mapping[str, Any]],
         *,
         workspace: Path,
-        organization: str = "",
         principal: str = "",
         session_id: str = "",
         policy_version: str = "",
@@ -253,7 +250,6 @@ class ComplianceAuditor:
                 redactor.add(raw_key)
         return cls(
             config.path,
-            organization=organization,
             principal=principal,
             session_id=session_id,
             policy_version=policy_version,
@@ -309,7 +305,6 @@ class ComplianceAuditor:
         self._unsub = bus.subscribe(self.on_event, policy=policy)
         if self.enabled:
             self.record("audit_started", {
-                "organization": self.organization,
                 "policy_version": self.policy_version,
                 "session_id": self.session_id,
             })
@@ -363,7 +358,6 @@ class ComplianceAuditor:
             "ts": observed,
             "source_timestamp": source,
             "observed_at": float(observed_at or observed),
-            "org": self.organization,
             "policy_version": self.policy_version,
             "principal": self.principal,
             "session_id": self.session_id,
@@ -471,7 +465,7 @@ class ComplianceAuditor:
         if scope is None:
             if self.required:
                 raise StorageScopeError(
-                    "必须为企业审计查询提供 StorageAccessScope")
+                    "必须为本地审计查询提供 StorageAccessScope")
         else:
             scope.validate()
         verification = verify_audit_file(self.path, hmac_key=self.hmac_key)

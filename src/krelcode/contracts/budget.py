@@ -21,7 +21,6 @@ class BudgetGuarantee(str, Enum):
 
 
 class BudgetScopeKind(str, Enum):
-    ORGANIZATION = "organization"
     PROJECT = "project"
     TASK = "task"
     REQUEST = "request"

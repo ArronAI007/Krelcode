@@ -201,13 +201,11 @@ def test_unknown_usage_holds_budget_until_reconciliation() -> None:
 
 
 def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
-    org = BudgetScopeRef(BudgetScopeKind.ORGANIZATION, "org-1")
     project = BudgetScopeRef(BudgetScopeKind.PROJECT, "project-1")
     task = BudgetScopeRef(BudgetScopeKind.TASK, "task-1")
     quota = InMemoryGatewayQuota(
         GatewayQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
         grants=(
-            BudgetGrant(org, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(project, max_tokens=50, max_cost_usd=5.0),
             BudgetGrant(task, max_tokens=30, max_cost_usd=3.0),
         ),
@@ -222,7 +220,7 @@ def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
             max_billable_tokens=40,
             max_billable_cost_usd=0.4,
             guarantee=BudgetGuarantee.STRICT_BUDGET,
-            scopes=(org, project, task),
+            scopes=(project, task),
             price_version=price,
         )
 
@@ -238,7 +236,7 @@ def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
         max_billable_tokens=20,
         max_billable_cost_usd=0.2,
         guarantee=BudgetGuarantee.STRICT_BUDGET,
-        scopes=(org, project, task),
+        scopes=(project, task),
         price_version=price,
     )
     attempt = quota.begin_attempt(
@@ -255,8 +253,6 @@ def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
         cost_usd=0.15,
     )
     quota.settle_request(request.reservation_id)
-
-    assert quota.scopes_snapshot()[org.key]["tokens"] == 15
     assert quota.scopes_snapshot()[project.key]["tokens"] == 15
     assert quota.scopes_snapshot()[task.key]["tokens"] == 15
 
@@ -323,13 +319,11 @@ def test_request_unknown_usage_without_attempt_stays_on_hold() -> None:
 
 
 def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> None:
-    org = BudgetScopeRef(BudgetScopeKind.ORGANIZATION, "org-bill")
     project = BudgetScopeRef(BudgetScopeKind.PROJECT, "project-bill")
     task = BudgetScopeRef(BudgetScopeKind.TASK, "task-bill")
     quota = InMemoryGatewayQuota(
         GatewayQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
         grants=(
-            BudgetGrant(org, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(project, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(task, max_tokens=100, max_cost_usd=10.0),
         ),
@@ -343,7 +337,7 @@ def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> Non
         max_billable_tokens=10,
         max_billable_cost_usd=0.1,
         guarantee=BudgetGuarantee.STRICT_BUDGET,
-        scopes=(org, project, task),
+        scopes=(project, task),
         price_version=price,
     )
     attempt = quota.begin_attempt(
@@ -377,7 +371,6 @@ def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> Non
     assert repeated.actual_tokens == 6
     assert repeated.reconciliation_source == "supplier_bill"
     assert quota.snapshot()["tokens_in_window"] == 6
-    assert quota.scopes_snapshot()[org.key]["tokens"] == 6
     assert quota.scopes_snapshot()[project.key]["tokens"] == 6
     assert quota.scopes_snapshot()[task.key]["tokens"] == 6
 
@@ -411,13 +404,11 @@ def test_bounded_hard_budget_degrades_only_after_its_bounded_overage() -> None:
 def test_scope_commit_failure_rolls_back_reservation_and_every_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    org = BudgetScopeRef(BudgetScopeKind.ORGANIZATION, "org-rollback")
     project = BudgetScopeRef(BudgetScopeKind.PROJECT, "project-rollback")
     task = BudgetScopeRef(BudgetScopeKind.TASK, "task-rollback")
     quota = InMemoryGatewayQuota(
         GatewayQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
         grants=(
-            BudgetGrant(org, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(project, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(task, max_tokens=100, max_cost_usd=10.0),
         ),
@@ -438,7 +429,7 @@ def test_scope_commit_failure_rolls_back_reservation_and_every_scope(
             max_billable_tokens=5,
             max_billable_cost_usd=0.05,
             guarantee=BudgetGuarantee.STRICT_BUDGET,
-            scopes=(org, project, task),
+            scopes=(project, task),
             price_version=_price(),
         )
 

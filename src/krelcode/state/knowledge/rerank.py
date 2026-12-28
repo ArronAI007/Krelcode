@@ -196,7 +196,6 @@ def _scope_priority(value: KnowledgeScope | str) -> float:
         KnowledgeScope.SESSION: 1.0,
         KnowledgeScope.PROJECT: 0.9,
         KnowledgeScope.USER: 0.75,
-        KnowledgeScope.ORGANIZATION: 0.65,
     }[KnowledgeScope(value)]
 
 

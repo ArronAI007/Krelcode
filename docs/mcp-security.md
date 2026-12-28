@@ -1,35 +1,34 @@
-# MCP enterprise security boundary
+# MCP local security boundary
 
-Managed enterprise mode installs the MCP gateway with `STRICT` dependencies.
+Strict local policy mode installs the MCP gateway with `STRICT` dependencies.
 All MCP tool calls must carry the gateway execution lease; direct
 `MCPClient.call_tool` calls fail closed. The gateway also re-evaluates the
-managed tool policy at execution time.
+local tool policy at execution time.
 
 ## Gateway parameter policy
 
-Enterprise MCP tools are deny-by-default. A tool must be explicitly listed in
-the managed allowlist, and high-risk names that are not listed are rejected.
+Local MCP tools are deny-by-default. A tool must be explicitly listed in
+the local allowlist, and high-risk names that are not listed are rejected.
 
 ```toml
-[enterprise]
+[personal]
 enabled = true
-organization = "acme"
 allowed_tools = ["srv__read"]
 
-[enterprise.mcp_gateway]
+[personal.mcp_gateway]
 allowed_tools = ["srv__read"]
 allowed_paths = ["src/*", "tests/*"]
 denied_paths = [".env", "secrets/*"]
 network_allowed = false
 allowed_domains = []
 
-[[enterprise.mcp_gateway.argument_rules]]
+[[personal.mcp_gateway.argument_rules]]
 tool = "srv__deploy"
 field = "environment"
 allowed_values = ["dev", "staging"]
 required = true
 
-[[enterprise.mcp_gateway.argument_rules]]
+[[personal.mcp_gateway.argument_rules]]
 tool = "srv__deploy"
 field = "options.force"
 denied_values = ["true"]
@@ -54,7 +53,7 @@ currently declares only the prerequisites for a possible
 - reverse `legacy_to_modern` bridging remains unsupported.
 
 ```toml
-[enterprise.mcp_gateway.bridge]
+[personal.mcp_gateway.bridge]
 enabled = false
 direction = "modern_to_legacy"
 capabilities = ["tools/list", "tools/call"]
@@ -75,24 +74,24 @@ When caller authentication is configured, the gateway validates a signed
 RS256 JWT before authorization:
 
 ```toml
-[enterprise.mcp_gateway.caller_auth]
+[personal.mcp_gateway.caller_auth]
 issuer = "https://id.example.com"
 jwks_uri = "https://id.example.com/jwks"
 audience = "mcp://srv"
 allow_delegation = true
 require_delegation = true
 
-[enterprise.mcp_gateway.caller_auth.required_scopes]
+[personal.mcp_gateway.caller_auth.required_scopes]
 "srv:search" = ["repo:read"]
 ```
 
-The validator checks issuer, audience, expiry, `nbf`, scopes, tenant, optional
-delegation, and consistency with the runtime principal and tenant. A model
+The validator checks issuer, audience, expiry, `nbf`, scopes, optional
+delegation, and consistency with the runtime principal . A model
 does not supply these claims.
 
 ## HTTP egress and limits
 
-Enterprise MCP HTTP connections require a controlled egress proxy. Redirects
+Local MCP HTTP connections require a controlled egress proxy. Redirects
 are not followed. Sensitive headers, OAuth tokens, client secrets and proxy
 URLs must use SecretRefs. OAuth discovery/token endpoints also use the same
 proxy and domain allowlist, so their hosts must be listed explicitly.
@@ -138,7 +137,7 @@ and an audit sink is available.
 
 The local broker resolves every strict target and rejects private, loopback,
 link-local, multicast, reserved and metadata addresses. Audit records retain
-the grant, Task, tenant, URL, resolved addresses, redirect source and decision.
+the grant, Task, URL, resolved addresses, redirect source and decision.
 Without complete enforcement evidence the broker reports `advisory`, and in
 strict mode issuance fails closed.
 

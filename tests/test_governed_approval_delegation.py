@@ -160,7 +160,7 @@ def test_agent_gateway_enterprise_rejects_local_and_audits() -> None:
         quota=InMemoryGatewayQuota(),
         audit=audit,
         dependency_mode=GatewayDependencyMode.STRICT,
-        enterprise_mode=True,
+        strict_policy=True,
     )
     result = asyncio.run(gateway.submit(AgentGatewayRequest(
         context=GatewayContext(request_id="local-request"),
@@ -183,7 +183,7 @@ def test_agent_gateway_enterprise_accepts_verified_principal() -> None:
         audit=audit,
         allowed_agents=("default",),
         dependency_mode=GatewayDependencyMode.STRICT,
-        enterprise_mode=True,
+        strict_policy=True,
     )
     result = asyncio.run(gateway.submit(AgentGatewayRequest(
         context=GatewayContext(

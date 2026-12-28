@@ -3,7 +3,7 @@
 The control plane evaluates one immutable request and returns one immutable
 decision. Tool dispatch, Sandbox selection, plugin loading, Prompt release
 selection and artifact checks remain in their owning modules, but consume the
-same decision instead of re-deriving organization policy independently.
+same decision instead of re-deriving local policy independently.
 """
 
 from __future__ import annotations
@@ -32,14 +32,13 @@ from ..contracts.security_flow import SecurityProvenance
 class PolicyVersion:
     """Version and source identity for the effective policy set."""
 
-    organization: str = ""
     version: str = ""
     source: str = "local"
     digest: str = ""
 
     @property
     def label(self) -> str:
-        return f"{self.organization or 'local'}@{self.version or '0'}"
+        return f"local@{self.version or '0'}"
 
     @property
     def policy_version(self) -> str:
@@ -428,7 +427,6 @@ class GovernanceDecision:
             "allowed": self.allowed,
             "reason": self.reason,
             "policy": {
-                "organization": self.policy_version.organization,
                 "version": self.policy_version.version,
                 "source": self.policy_version.source,
                 "digest": self.policy_version.digest,

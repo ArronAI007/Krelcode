@@ -43,9 +43,7 @@ krelcode [子命令] [选项]
 | `review` | 评审当前 git 变更（只读工具集，天然安全） | `--staged`（只评审暂存区）、`--focus "重点"` |
 | `security-review` | 防御性安全审查：security-review Workflow、本地只读工具池、JSON Schema 报告与 CI 风险门禁 | `--staged`、`--focus "重点"`、`--fail-on <严重度>`、`--output-format json` |
 | `benchmark` | 真实模型 Prompt/Context 行为 Benchmark 一等入口；输出离线结构报告或 opt-in live report | `--live`、`--trials`、`--save-report [path]`、`--gate <baseline>`、`--final-acceptance` |
-| `enterprise status` | 显示 managed 企业策略、SSO 主体与审计链状态（不输出 token） | — |
 | `audit verify|export|timeline|evaluate|findings|dispose|verify-finding` | 校验/导出审计链；按实体查看时间线；评估 Finding；记录处置与后续验证 | `--audit-output`、`--audit-disposition`、`--audit-owner`、`--audit-reason`、`--audit-verified` |
-| `auth login|status|logout` | OIDC Authorization Code + PKCE 登录、状态和退出 | `--issuer`、`--client-id`、`--redirect-uri`、`--token-dir`、`--no-open-browser`、`--allow-http-issuer` |
 | `telemetry status|enable [local\|remote]|disable|summary|export|clear|send` | 隐私优先的显式 opt-in 遥测；默认 off，项目配置不能静默开启 | `--telemetry-output`、`--telemetry-endpoint`、`--telemetry-sample-rate` |
 | `channel feishu serve` | 启动飞书 Webhook Gateway；自动提交 Daemon Task、轮询事件并回传消息 | `--channel-host`、`--channel-port`、`--channel-path`、`--channel-state-path`、`--feishu-app-id`、`--feishu-app-secret`、`--feishu-verification-token`、`--feishu-encrypt-key`、`--feishu-allowed-user`、`--feishu-allowed-chat` |
 | `channel agui serve` | 启动 AG-UI SSE Gateway 与受信 A2UI 客户端；支持双向交互、审批和恢复 Cursor | `--agui-host`、`--agui-port`、`--agui-path`、`--agui-token`、`--agui-bindings-path` |
@@ -69,12 +67,6 @@ krelcode [子命令] [选项]
 | `--telemetry-output <路径>` | — | `telemetry export` 的显式 JSONL 导出目标；文件以 0600 原子写入并拒绝 symlink |
 | `--telemetry-endpoint <URL>` | 配置 | `telemetry enable remote` 的 HTTPS 批量接收端点；仅 localhost 测试允许 HTTP |
 | `--telemetry-sample-rate <0..1>` | `1.0` | 显式启用时的会话采样率；0 表示不采集 |
-| `--issuer <URL>` | managed `[enterprise.sso].issuer` | `auth login` 临时覆盖 OIDC issuer |
-| `--client-id <id>` | managed `[enterprise.sso].client_id` | `auth login` 临时覆盖 OIDC client_id |
-| `--redirect-uri <URL>` | 随机 localhost callback | OIDC callback；HTTP 仅允许 loopback |
-| `--token-dir <路径>` | `~/.krelcode/auth` | 私有 token store 目录（权限 0700/0600） |
-| `--no-open-browser` | — | `auth login` 不自动打开浏览器，只打印授权 URL |
-| `--allow-http-issuer` | — | 仅本地测试允许 HTTP OIDC issuer；生产必须 HTTPS |
 | `-m`, `--message` | — | 单次提问模式，执行完退出 |
 | `--output-format` | text | `text` 普通输出；`json` 单行结果（配合 `-m`）；`stream-json` JSONL 事件流（配合 `-m` 或 stream-json stdin） |
 | `--input-format` | text | `text` 普通 REPL/`-m`；`stream-json` 从 stdin 逐行读取 user/control 消息（SDK/管道） |
@@ -597,18 +589,16 @@ retention_days = 30
 [permissions]
 mode = "default"                     # default / read-only / auto-approve / plan
 
-# 企业策略只能来自 managed TOML（KRELCODE_MANAGED_CONFIG 或平台 managed 路径）。
-# user/project/local 配置即使写入 [enterprise] 也不会覆盖此层。
-[enterprise]
+# 个人版本地策略（单一本地用户）。
+[personal]
 enabled = true
-organization = "example"
 policy_version = "2026.11.1"
 max_permission_mode = "read-only"    # default / read-only / plan / auto-approve
 allow_auto_approve = false           # false 时 --auto-approve 直接拒绝
 allow_no_sandbox = false             # false 时 --no-sandbox 直接拒绝
 allow_telemetry = false              # false 时 /telemetry 与 CLI 均不能开启遥测
 disable_plugins = false
-require_agent_identity = false       # 企业注册表中必须存在且有效的 Agent identity
+require_agent_identity = false       # 本地 Agent identity 注册表中必须存在且有效
 require_approval_for_untrusted_external_actions = true
 require_approval_for_untrusted_process_or_write = false
 deny_untrusted_external_actions = false # true 时不可信上下文不能直接触发外部副作用
@@ -621,33 +611,24 @@ disabled_tools = ["run_command", "job_start"]
 # Tool description/schema/implementation fingerprints are baselined under
 # .krelcode/security/tool-definitions.json. A changed external Tool or MCP
 # definition requires the normal approval flow before its next execution.
-# Enterprise Agent identities are managed under
-# .krelcode/enterprise/agent-identities.json when require_agent_identity=true.
+# Local Agent identities are managed under
+# .krelcode/agent-identities.json when require_agent_identity=true.
 
-[enterprise.audit]
+[personal.audit]
 enabled = true
 required = true                      # 写入失败则 fail-closed
 path = "/var/log/krelcode/audit.jsonl"
 mode = "hash-chain"                  # off / hash-chain / hmac
 # hmac_key_env = "KRELCODE_AUDIT_HMAC_KEY"
-content_profile = "enterprise"       # local-debug / local-default / enterprise / custom
+content_profile = "strict"           # local-debug / local-default / strict / custom
 
-[enterprise.audit.content_capture]
+[personal.audit.content_capture]
 capture_prompt = false
 capture_model_output = false
 capture_tool_arguments = false
 capture_tool_results = false
 capture_memory = false
 capture_paths = false
-
-[enterprise.sso]
-issuer = "https://id.example.com"
-client_id = "krelcode"
-scopes = ["openid", "profile", "email"]
-# token_dir = "~/.krelcode/auth"
-# redirect_uri = "http://127.0.0.1:8765/callback"
-# client_secret_env = "KRELCODE_SSO_CLIENT_SECRET"
-# allow_http_issuer = false
 
 [memory]                             # Auto Memory（typed Feedback/Project 必须有 Why/How）
 mode = "suggest"                     # off / suggest / auto；默认只入队，不自动写
@@ -658,7 +639,6 @@ dream_idle_seconds = 30              # turn 完成后等待多久运行 AutoDrea
 
 [knowledge]                          # 版本化组织/项目知识，独立于 Memory
 enabled = true
-# organization_path = "../shared-knowledge"  # 相对 workspace 或绝对路径
 # embedding_model = "text-embedding-3-small" # 可选；启用 semantic hybrid recall
 # embedding_base_url = "https://api.openai.com/v1"
 # embedding_api_key_env = "OPENAI_API_KEY"
@@ -700,7 +680,7 @@ enabled = true                       # 写入 .krelcode/observability/；--no-ob
 queue_size = 4096                    # 有界异步队列；满时丢弃并形成 sequence gap
 max_string_chars = 4000              # 单字段正文预览上限，写入前仍统一脱敏
 max_collection_items = 100
-content_profile = "local-debug"      # local-debug / local-default / enterprise / custom
+content_profile = "local-debug"      # local-debug / local-default / strict / custom
 include_text_previews = true         # 兼容旧配置；false 会关闭全部正文类别
 sample_rate = 1.0                    # 普通 Trace 确定性采样率
 debug_sample_rate = 0.0              # Thinking/Tool Delta/Context 调试事件采样率
@@ -717,7 +697,7 @@ capture_tool_arguments = true
 capture_tool_results = true
 capture_memory = true
 capture_paths = true
-# local-default 和 enterprise profile 默认关闭以上正文类别；
+# local-default 和 strict profile 默认关闭以上正文类别；
 # custom profile 默认关闭，再按字段显式开启。
 
 [observability.otel]                # 可选 OpenTelemetry OTLP/HTTP 导出（默认关闭）
@@ -1241,9 +1221,9 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 | `GEMINI_API_KEY`（`GOOGLE_API_KEY` 兜底）/ `GEMINI_BASE_URL` | Gemini |
 | `KRELCODE_HISTORY_FILE` | REPL 输入历史 JSONL 路径（默认**按会话隔离**：`~/.krelcode/history/<session>.jsonl`；显式设置则共用一个文件） |
 | `KRELCODE_MANAGED_CONFIG` | 显式 managed 企业策略 TOML 路径；缺失或损坏时 fail-closed |
-| `KRELCODE_AUDIT_HMAC_KEY` | `[enterprise.audit].mode="hmac"` 时的审计 HMAC 密钥；不写入配置、日志或会话 |
+| `KRELCODE_AUDIT_HMAC_KEY` | `[personal.audit].mode="hmac"` 时的审计 HMAC 密钥；不写入配置、日志或会话 |
 | `KRELCODE_SSO_ACCESS_TOKEN` | CI/非交互 SSO 入口；仅作为身份门禁，不替代 provider API key，且不会进入 chat/audit |
-| `KRELCODE_TELEMETRY` | `off/local/remote` 的显式进程级覆盖；managed `allow_telemetry=false` 始终优先 |
+| `KRELCODE_TELEMETRY` | `off/local/remote` 的显式进程级覆盖；`[personal].allow_telemetry=false` 始终优先 |
 | `KRELCODE_FEISHU_APP_ID` | 飞书 Gateway App ID |
 | `KRELCODE_FEISHU_APP_SECRET` | 飞书 Gateway App Secret；不写入日志或状态 |
 | `KRELCODE_FEISHU_VERIFICATION_TOKEN` | 飞书事件 Verification Token |
@@ -1526,18 +1506,18 @@ workspace 规则文件新增字段示例：
 规则文件本身位于受保护目录 `.krelcode/`，Agent 写它仍需用户审批；模型没有
 修改权限规则的专用工具，规则管理入口只属于用户命令。
 
-## 5.1 企业策略、审计与 SSO
+## 5.1 本地策略、审计与遥测
 
 ### 企业策略边界
 
-`[enterprise]` 仅从 managed 层读取；`--config` 选择独占用户配置时，Krelcode 仍会独立读取
+`[personal]` 仅从 managed 层读取；`--config` 选择独占用户配置时，Krelcode 仍会独立读取
 managed 层。managed 层的 `max_permission_mode` 是上限：`default/read-only/plan/auto-approve`
-不能通过 CLI、项目配置、`--auto-approve` 或 `--no-sandbox` 越过。企业策略会在工具进入动态工具池
+不能通过 CLI、项目配置、`--auto-approve` 或 `--no-sandbox` 越过。本地策略会在工具进入动态工具池
 前、执行审批前和启动参数解析时检查；用户 allow 规则、持久化 allow rules、Skill allowlist
-和 `--no-sandbox` 都不能覆盖 managed deny。
+和 `--no-sandbox` 都不能覆盖本地策略拒绝。
 
 `disabled_tools`/`allowed_tools` 支持 shell-style glob；`denied_paths` 按工作区相对路径匹配；
-`denied_commands` 匹配完整命令或首个程序名。被 managed 策略拒绝时会产生
+`denied_commands` 匹配完整命令或首个程序名。被本地策略拒绝时会产生
 `permission_denied` 事件；若审计开启，该事件也会进入独立审计链。
 `allowed_providers` 同时约束启动 Provider、`/model` 热切换和子代理 Agent Definition
 声明的独立模型；任何一条路径都不能切换到未获准的 Provider。
@@ -1547,7 +1527,7 @@ managed 层。managed 层的 `max_permission_mode` 是上限：`default/read-onl
 遥测默认 `off`。项目内 `krelcode.toml` 即使写入 `[telemetry].mode` 也不能静默开启；
 首次启用必须由当前用户执行 `krelcode telemetry enable local`，或在隔离 CI 中显式设置
 `KRELCODE_TELEMETRY`。`remote` 只向 HTTPS endpoint 发送固定 schema 的批量事件；
-localhost HTTP 仅用于测试。managed `allow_telemetry=false` 对所有入口 fail-closed。
+localhost HTTP 仅用于测试。`[personal].allow_telemetry=false` 对所有入口 fail-closed。
 
 采集仅包含事件类型、provider/model 安全标识、运行模式、OS/CPU/Python 小版本、
 工具类别、成功率、时长/Token/答案长度分桶、压缩与审批/拒绝类别、错误类别，以及随机
@@ -1558,7 +1538,6 @@ hostname、endpoint 明文或 API key/token。本地队列限制 10,000 事件�
 ### 合规审计
 
 ```bash
-krelcode enterprise status
 krelcode audit verify /var/log/krelcode/audit.jsonl
 krelcode audit export /var/log/krelcode/audit.jsonl --audit-output ./audit-export.jsonl
 krelcode audit timeline --focus session_id=session-1,task_id=task-1
@@ -1579,19 +1558,6 @@ krelcode audit verify-finding audit-finding-xxx --audit-verified true --audit-ow
 处置按 `open → investigating → remediating → remediated → verified/closed` 记录，
 验证通过或失败也会追加记录，不修改原始审计事实。OS 副作用证据只有在企业
 `required=true` 的 fail-closed 审计和显式高保障模式下，才能通过运行时证据适配器接入。
-
-### OIDC / SSO
-
-```bash
-krelcode auth login
-krelcode auth status
-krelcode auth logout
-```
-
-登录采用 OIDC Authorization Code + PKCE、`state`、`nonce`、discovery 和 JWKS RS256 验签；
-issuer、audience、expiry 与 nonce 都必须匹配。token 只保存在私有 token store，CLI 只显示
-subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互的 CI 身份门禁；普通生产
-应使用浏览器登录。`[enterprise].require_sso=true` 时未认证或 token 过期会在 Agent 启动前 fail-closed。
 
 ## 6. 安全策略速查（审批策略 + 运行时 Sandbox，默认开启）
 
@@ -1679,7 +1645,7 @@ JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_de
 |---|---|
 | `tasks` | `active` / `queued` / `oldest_queue_wait_ms` / `by_status` |
 | `leases` | 活动租约、最长持有 `oldest_lease_age_ms`、`fencing_tokens` |
-| `fairness` | 每租户 `queued`/`active`、优先级老化、background 预留槽 |
+| `fairness` | 队列 `queued`/`active`、优先级老化、background 预留槽 |
 | `subagents` | 活动数与槽位（**不计入** `tasks.active`） |
 | `delivery` | 每订阅者 `failure_count` / `last_failure_kind`（订阅者永不退订） |
 | `stream` | `mode` / `dropped_count` / `cursor` |

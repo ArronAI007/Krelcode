@@ -104,30 +104,7 @@ class StorageAccessScope:
         }
 
 
-def require_enterprise_access_scope(
-    *,
-    principal_id: str,
-    workspace_id: str,
-    project_id: str = "",
-    session_id: str = "",
-    task_id: str = "",
-    execution_id: str = "",
-) -> StorageAccessScope:
-    scope = StorageAccessScope(
-        principal_id=principal_id,
-        workspace_id=workspace_id,
-        project_id=project_id,
-        session_id=session_id,
-        task_id=task_id,
-        execution_id=execution_id,
-        strict=True,
-    )
-    scope.validate()
-    return scope
-
-
 __all__ = [
-    "require_enterprise_access_scope",
     "StorageAccessScope",
     "StorageScopeError",
 ]

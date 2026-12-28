@@ -48,7 +48,7 @@ from krelcode.contracts.audit import AuditEntityQuery
 class AuditRecordReaderPort:
     """Read-only audit evidence source injected by composition.
 
-    ``webui`` never resolves the enterprise audit archive itself; the process
+    ``webui`` never resolves the local audit archive itself; the process
     host injects a reader so a Web-UI capability cannot widen the Web UI's
     dependency surface.
     """

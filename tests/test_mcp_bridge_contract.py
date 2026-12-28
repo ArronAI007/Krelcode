@@ -72,7 +72,7 @@ def test_upstream_headers_are_rebuilt_without_transport_state():
             "Cookie": "session=downstream-secret",
             "Mcp-Session-Id": "downstream-session",
             "Authorization": "Bearer downstream-secret",
-            "X-Internal-Route": "tenant-a",
+            "X-Internal-Route": "local-a",
             "Content-Type": "application/vnd.evil",
         },
         upstream_protocol_version="2025-03-26",

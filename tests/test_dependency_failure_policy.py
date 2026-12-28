@@ -40,5 +40,5 @@ def test_strict_policy_keeps_authorization_fail_closed() -> None:
         assert policy.resolve(
             dependency,
             RiskLevel.LOW,
-            enterprise_mode=True,
+            strict_policy=True,
         ) is DependencyFailureMode.FAIL_CLOSED

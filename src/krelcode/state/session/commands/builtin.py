@@ -205,7 +205,7 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
         CommandSpec(
             "knowledge", "查看、刷新或检索组织知识",
             argument_hint="[list|refresh|search <query>]",
-            help=("查看本地 user/project/organization Knowledge 来源与索引统计；"
+            help=("查看本地 user/project Knowledge 来源与索引统计；"
                   "/knowledge refresh 重新同步文件源；"
                   "/knowledge search <query> 检索有版本和时效约束的知识证据")),
         CommandSpec(

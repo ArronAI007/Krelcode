@@ -105,7 +105,7 @@ async def build_core_services(
     context: ApplicationBuildContext,
     interactions: InteractionServices,
 ) -> CoreServices:
-    """Build the agent loop, enterprise audit boundary, MCP and AgentRuntime."""
+    """Build the agent loop, local audit boundary, MCP and AgentRuntime."""
     approval = interactions.approval_broker
     try:
         loop, subagents = await build_loop(
@@ -139,7 +139,6 @@ async def build_core_services(
             auditor = ComplianceAuditor.from_config(
                 context.local_policy.audit,
                 workspace=loop.tool_context.workspace_root,
-                organization="",
                 principal=(
                     context.principal.subject
                     if context.principal is not None else ""
@@ -150,7 +149,7 @@ async def build_core_services(
             auditor.attach(loop.bus, policy=event_delivery.policies_for(context.settings).critical("audit"))
             loop.auditor = auditor
         except AuditError as exc:
-            raise BuildStageError(f"企业审计错误: {exc}") from exc
+            raise BuildStageError(f"本地审计错误: {exc}") from exc
     environment_settings = context.settings.environment
     environment_config = context.settings.section("environment")
     layout = WorkspaceLayout.for_workspace(

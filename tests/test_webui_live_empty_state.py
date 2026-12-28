@@ -119,7 +119,7 @@ def test_tools_panel_uses_a_wrapping_form_not_the_kv_grid() -> None:
     assert 'class="kv"' not in tools_panel.split("tool-catalog")[0], (
         "Tools 面板的表单不能再套 .kv 两列网格")
     # 文本按钮不能再用固定 28px 的 .icon-button（那正是被挤成竖排的原因）
-    for button_id in ("rotate-tenant", "rotate-role", "load-control-audit",
+    for button_id in ("rotate-role", "load-control-audit",
                       "export-control-audit"):
         assert f'id="{button_id}" class="ghost-button"' in tools_panel
     assert ".control-form { display: flex; flex-wrap: wrap;" in css

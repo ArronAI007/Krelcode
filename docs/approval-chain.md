@@ -37,7 +37,7 @@
 | 模块 | 职责 | 关键入口 |
 |---|---|---|
 | src/krelcode/decision/governance/control_plane/core.py | 治理控制面：把请求变成 `GovernanceDecision`（唯一"允许/拒绝"裁决点） | `DefaultControlPlane.evaluate` |
-| src/krelcode/execution/safety/policy.py | 策略实现：工具/路径/命令级 allow、deny、ask（只判断"要不要问"） | `ToolPermissionPolicy`、`EnterpriseGuardPolicy` |
+| src/krelcode/execution/safety/policy.py | 策略实现：工具/路径/命令级 allow、deny、ask（只判断"要不要问"） | `ToolPermissionPolicy`、`LocalGuardPolicy` |
 | src/krelcode/contracts/approvals.py | 审批结果值对象：allowed + reason + 命中的规则 id | `Decision`、`deny`、`with_rule_ids`、`ApprovalPolicy` |
 | src/krelcode/execution/safety/approval_execution.py | ASK 的执行：审计入档 → 快捷放行 → 交互签发（案例、事件、授权） | `ApprovalExecutor`、`ApprovalRequest`、`AskBypass` |
 | src/krelcode/execution/safety/rules.py | 规则匹配（glob 路径、命令前缀、优先级） | `AllowRules`、`RuleMatch`、`command_key` |
@@ -82,7 +82,7 @@
 |---|---|---|
 | 新增一条内置 deny 规则 | `safety/rules.py`（+ 规则默认值） | 不要在工具实现里判断 |
 | 更细的审批粒度（例如按目录） | `execution/safety/policy.py` 的 ask 判定 | 不要在 `ui/approval.py` 里做判定 |
-| 改某个权限模式的语义 / 新增模式 | `contracts/security_modes.py` 的 `ModeDescriptor`（必要时 `PermissionModeTable.register(..., replace=True)`），在组装根注入 `mode_table` | 不要在 `execution/safety/policy.py`、`safety/contract.py`、`enterprise/policy.py` 各写一份模式分支 |
+| 改某个权限模式的语义 / 新增模式 | `contracts/security_modes.py` 的 `ModeDescriptor`（必要时 `PermissionModeTable.register(..., replace=True)`），在组装根注入 `mode_table` | 不要在 `execution/safety/policy.py`、`safety/contract.py`、`local/policy.py` 各写一份模式分支 |
 | 授权绑定的新维度（如租约） | `contracts/approvals.py` 的 digest + `safety/approval_context.py` 的签发/复验 | 只加字段不加 digest（会失去绑定） |
 | 新的消费后端（Redis/DB） | 实现 `ApprovalGrantConsumptionStorePort`，在 composition 注入 | 不要在 `approval_runtime` 里直接连库 |
 | 审批 UI 形态 | `ui/approval.py` 的 broker | 不要动判定与授权 |
@@ -104,7 +104,7 @@
 
 ### 4.1 权限模式的判定逻辑住在表里
 
-`execution/safety/policy.py`、`safety/contract.py`、`safety/runtime.py`、`enterprise/policy.py`
+`execution/safety/policy.py`、`safety/contract.py`、`safety/runtime.py`、`local/policy.py`
 和 CLI 入口都不再自行判断"某个模式意味着什么"——它们只问表：
 
 ```python
@@ -127,7 +127,7 @@ policy = SandboxPolicy(workspace_root=root, mode_table=custom)
 表是**不可变值**：`register()` 返回新表，原表不变；没有进程级全局注册，注入点是
 组装根（`bootstrap/composition/security.py` 的 `build_policy` / `resolve_permission_mode`）。
 严格度排名（`rank`，0 = 最严）只有一份：子代理收窄（`narrow_permission_mode`）与企业
-上限（`EnterprisePolicy.clamp_permission_mode`）共用它，因此 PLAN 恒比 READ_ONLY 更严。
+上限（`LocalPolicy.clamp_permission_mode`）共用它，因此 PLAN 恒比 READ_ONLY 更严。
 
 ---
 

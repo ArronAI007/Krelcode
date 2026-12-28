@@ -85,7 +85,7 @@ class LLMGateway(
         dependency_policy: Optional[DependencyFailurePolicy] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
-        enterprise_mode: bool = False,
+        strict_policy: bool = False,
         request_policy: Optional[RequestPolicy] = None,
         stream_idle_timeout_seconds: float = 120.0,
         request_timeout_seconds: Optional[float] = None,
@@ -145,7 +145,7 @@ class LLMGateway(
         if self.quota is None and quota_policy is not None:
             self.quota = InMemoryGatewayQuota(quota_policy)
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
-        self.enterprise_mode = bool(enterprise_mode)
+        self.strict_policy = bool(strict_policy)
         self.dependency_policy = (
             dependency_policy
             or default_dependency_failure_policy(
@@ -1764,7 +1764,7 @@ class LLMGateway(
         try:
             resolved, principal = resolve_gateway_principal(
                 context,
-                enterprise_mode=self.enterprise_mode,
+                strict_policy=self.strict_policy,
             )
         except PrincipalVerificationError as exc:
             decision = GatewayDecision(
@@ -1813,7 +1813,7 @@ class LLMGateway(
                 (DependencyKind.POLICY, policy_available, "policy"),
             ),
             risk=risk,
-            enterprise_mode=self.enterprise_mode,
+            strict_policy=self.strict_policy,
             prefix=(
                 "strict gateway dependency unavailable"
                 if self.dependency_mode is GatewayDependencyMode.STRICT
@@ -1847,7 +1847,7 @@ class LLMGateway(
                 self.dependency_policy,
                 ((DependencyKind.POLICY, False, "policy"),),
                 risk=risk,
-                enterprise_mode=self.enterprise_mode,
+                strict_policy=self.strict_policy,
             ):
                 return False, (
                     "gateway policy failed: "

@@ -117,7 +117,7 @@ Krelcode 的每条长期记忆叫 `MemoryEntry`，字段挺讲究：
 
 **资产信封**
 - 自动生成 `AssetEnvelope`
-- 包含归属租户、项目、用户、会话、敏感度、保留期、过期时间、内容哈希
+- 包含归属作用域、项目、用户、会话、敏感度、保留期、过期时间、内容哈希
 
 **代码锚点**
 - `code_entities` 可关联模块、符号、文件，和 Knowledge、Code Graph 共享稳定实体 ID
@@ -424,7 +424,7 @@ Krelcode 有个 AutoDream 机制，在 turn 完成并空闲一段时间后（默
 
 1. 用户在某个 workspace 发起一个 turn
 2. ContextSource 收集阶段调用 `MemoryContextSource.collect()`
-3. 它按当前 principal、tenant、organization、project、session、task 身份过滤
+3. 它按当前 principal、project、session、task 身份过滤
 4. 如果没有显式 `MemoryAccessGrant`，按本地默认规则；有显式 grant 就 fail-closed
 5. `index_view()` 生成当前用户可见的 `MEMORY.md` 索引和主题列表
 6. 索引被包成 `EvidenceRecord`，再包成 `<evidence_set role="non-instruction">`
@@ -472,11 +472,11 @@ final =
 
 ## 🛂 12. 权限：不是谁都能读
 
-每条记忆带 `AssetEnvelope`，上面有租户、组织、项目、用户、会话、任务身份。
+每条记忆带 `AssetEnvelope`，上面有作用域、组织、项目、用户、会话、任务身份。
 
 读取时有两道过滤：
 
-1. **身份作用域过滤**：当前 principal 是否匹配项目/会话/租户等
+1. **身份作用域过滤**：当前 principal 是否匹配项目/会话/作用域等
 2. **能力授权白名单 `MemoryAccessGrant`**：
    - scopes
    - memory_types

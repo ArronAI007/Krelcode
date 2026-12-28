@@ -1,4 +1,4 @@
-"""Versioned organization knowledge sources, indexing and retrieval."""
+"""Versioned local knowledge sources, indexing and retrieval."""
 
 from krelcode.contracts.knowledge import KnowledgeIndexStatus
 from krelcode.contracts.knowledge_index import KnowledgeIndexState

@@ -41,7 +41,7 @@ def install_mcp_gateway(
     dependency_policy: Optional[DependencyFailurePolicy] = None,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
-    enterprise_mode: bool = False,
+    strict_policy: bool = False,
 ) -> MCPGateway:
     """Route every MCP tool call through the MCP gateway.
 
@@ -63,7 +63,7 @@ def install_mcp_gateway(
         require_caller_auth=require_caller_auth,
         dependency_policy=dependency_policy,
         dependency_mode=resolved_mode,
-        enterprise_mode=enterprise_mode,
+        strict_policy=strict_policy,
     )
     resolver = resolver_from_registry(loop.registry)
     router = ExecutionRuntimeRouter(
@@ -92,11 +92,11 @@ def install_strict_mcp_gateway(
     audit: Optional[GatewayAuditPort] = None,
     caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
 ) -> MCPGateway:
-    """Install the mandatory MCP boundary for managed enterprise mode."""
+    """Install the mandatory MCP boundary for managed strict policy mode."""
 
     bridge_raw = policy.mcp_gateway.get("bridge")
     if bridge_raw is not None and not isinstance(bridge_raw, Mapping):
-        raise PolicyViolation("enterprise.mcp_gateway.bridge 必须是 table")
+        raise PolicyViolation("personal.mcp_gateway.bridge 必须是 table")
     bridge_policy = MCPBridgePolicy.from_mapping(bridge_raw)
     if bridge_policy.enabled:
         raise PolicyViolation(
@@ -158,7 +158,7 @@ def install_strict_mcp_gateway(
         require_caller_auth=resolved_authenticator is not None,
         dependency_mode=GatewayDependencyMode.STRICT,
         tool_policy=managed_tool_policy,
-        enterprise_mode=True,
+        strict_policy=True,
     )
 
 
@@ -180,7 +180,7 @@ def install_agent_gateway(
     dependency_policy: Optional[DependencyFailurePolicy] = None,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
-    enterprise_mode: bool = False,
+    strict_policy: bool = False,
 ) -> AgentGateway:
     """Expose the production task-admission gateway in the runtime graph."""
     return AgentGateway(
@@ -201,19 +201,19 @@ def install_agent_gateway(
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
         dependency_mode=dependency_mode,
-        enterprise_mode=enterprise_mode,
+        strict_policy=strict_policy,
     )
 
 
 def configured_agent_gateway_quota(
     *,
-    enterprise_enabled: bool,
+    policy_enforced: bool,
     quota: Optional[GatewayQuotaPort] = None,
 ) -> Optional[GatewayQuotaPort]:
-    """Keep Agent task quotas optional locally and enabled in enterprise."""
+    """Keep Agent gateway quota wiring optional for local runs."""
     if quota is not None:
         return quota
-    return InMemoryGatewayQuota() if enterprise_enabled else None
+    return InMemoryGatewayQuota() if policy_enforced else None
 
 
 __all__ = [

@@ -2,13 +2,13 @@
 
 "某个权限模式意味着什么"这份知识过去分散在五处，任何一处漏改都会让界面、工具池
 与审批层互相矛盾（真实存在的不一致：``safety.contract.narrow_permission_mode``
-认为 PLAN 比 READ_ONLY 严，而 ``enterprise.policy._PERMISSION_RANK`` 认为反过来）：
+认为 PLAN 比 READ_ONLY 严，而 ``local_policy._PERMISSION_RANK`` 认为反过来）：
 
 1. ``safety/runtime.py``：循环顺序、标签、CLI 别名；
 2. ``safety/contract.py``：``restricts_to_local_read_only``、模式严格度表、
    契约里的 ``side_effect_policy`` / ``plan_behavior`` 文案；
 3. ``safety/policy.py``：副作用闸门与 AUTO_APPROVE 自动批准；
-4. ``enterprise/policy.py``：上限排序与别名；
+4. ``decision/local_policy.py``：上限排序与别名；
 5. 各入口自行 ``PermissionMode(raw)``（绕过了别名，``read_only`` 直接抛异常）。
 
 本模块把它收敛成一张**可注册的表**：

@@ -634,7 +634,7 @@ async def start_daemon_environment(
         artifact_store=artifact_store,
         environment_runtime=environment_runtime,
         agent_runtime=agent_runtime,
-        enterprise_enabled=local_policy.enabled,
+        policy_enforced=local_policy.enabled,
     )
     agent_runtime.storage_lifecycle_registry = storage_lifecycle_registry
     agent_runtime.storage_lifecycle_reaper = storage_lifecycle_reaper

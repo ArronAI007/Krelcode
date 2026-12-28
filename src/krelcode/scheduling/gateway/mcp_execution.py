@@ -395,7 +395,7 @@ class MCPGatewayExecutionMixin:
                 return request, None, "MCP caller identity is not authenticated"
             else:
                 identity = supplied_identity
-            if self.enterprise_mode and (
+            if self.strict_policy and (
                 identity.principal_id in {"", "local"}
                 or "" in {"", "local"}
                 or identity.auth_method in {"", "local"}
@@ -668,7 +668,7 @@ class MCPGatewayExecutionMixin:
                 (DependencyKind.POLICY, policy_available, "tool policy"),
             ),
             risk=risk,
-            enterprise_mode=self.enterprise_mode,
+            strict_policy=self.strict_policy,
             prefix=(
                 "strict gateway dependency unavailable"
                 if self.dependency_mode is GatewayDependencyMode.STRICT

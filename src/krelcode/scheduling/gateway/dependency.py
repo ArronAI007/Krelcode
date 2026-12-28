@@ -13,7 +13,7 @@ def blocking_dependency_reason(
     checks: Sequence[tuple[DependencyKind, bool, str]],
     *,
     risk: RiskLevel | str,
-    enterprise_mode: bool,
+    strict_policy: bool,
     prefix: str = "gateway dependency unavailable",
 ) -> str:
     for dependency, available, label in checks:
@@ -22,7 +22,7 @@ def blocking_dependency_reason(
         mode = policy.resolve(
             dependency,
             risk,
-            enterprise_mode=enterprise_mode,
+            strict_policy=strict_policy,
         )
         if mode in {
             DependencyFailureMode.FAIL_CLOSED,

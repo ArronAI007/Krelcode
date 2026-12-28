@@ -9,7 +9,7 @@ from typing import Mapping
 CONTENT_PROFILES = frozenset({
     "local-debug",
     "local-default",
-    "enterprise",
+    "strict",
     "custom",
 })
 
@@ -30,7 +30,7 @@ _PROFILE_DEFAULTS: dict[str, dict[str, bool]] = {
         "capture_memory": False,
         "capture_paths": False,
     },
-    "enterprise": {
+    "strict": {
         "capture_prompt": False,
         "capture_model_output": False,
         "capture_tool_arguments": False,
@@ -68,7 +68,7 @@ class ContentCapturePolicy:
         if profile not in CONTENT_PROFILES:
             raise ValueError(
                 "content capture profile 必须是 "
-                "local-debug/local-default/enterprise/custom")
+                "local-debug/local-default/strict/custom")
         object.__setattr__(self, "profile", profile)
         for name in (
             "capture_prompt",

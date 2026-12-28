@@ -129,18 +129,11 @@ async def build_loop(
     knowledge_enabled = str(
         knowledge_config.get("enabled", True)
     ).strip().lower() not in {"0", "false", "off", "no"}
-    organization_path = knowledge_config.get("organization_path")
     derived_view_runtime = LocalDerivedViewRuntimeStore(
         layout.derived_index_runtime)
-    organization_root = None
-    if organization_path:
-        organization_root = Path(str(organization_path)).expanduser()
-        if not organization_root.is_absolute():
-            organization_root = workspace_root / organization_root
     knowledge_base = (
         LocalKnowledgeBase(
             workspace_root,
-            organization_root=organization_root,
             redactor=redactor,
             embedding_model=openai_embedding_from_config(knowledge_config),
             rrf_rank_constant=int(

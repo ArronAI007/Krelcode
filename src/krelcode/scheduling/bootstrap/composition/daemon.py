@@ -259,9 +259,9 @@ async def build_daemon_agent_runtime(
         task_runtime,
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
-            enterprise_enabled=local_policy.enabled,
+            policy_enforced=local_policy.enabled,
             quota=loop.services.core.gateway_quota),
-        enterprise_mode=local_policy.enabled,
+        strict_policy=local_policy.enabled,
     )
     skill_manager = cast(SkillManager, loop.skill_manager)
     definitions = loop.agent_definitions

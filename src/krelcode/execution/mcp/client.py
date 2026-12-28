@@ -192,7 +192,7 @@ class MCPClient:
         return capability in self.capabilities
 
     def require_gateway_execution(self) -> str:
-        """Require the MCP gateway lease for tools/call in enterprise mode."""
+        """Require the MCP gateway lease for tools/call in strict policy mode."""
         if not self._gateway_execution_token:
             self._gateway_execution_token = secrets.token_urlsafe(32)
         self.gateway_execution_required = True

@@ -379,7 +379,7 @@ def test_feishu_task_pump_persists_cursor_and_delivers(
         identity_resolver=StaticChannelIdentityResolver(
             {},
             fallback_template=RuntimeIdentity(
-                "ou-user-1", "tenant-1", auth_method="channel"),
+                "ou-user-1", auth_method="channel"),
         ),
         bindings=bindings,
         tasks=tasks,

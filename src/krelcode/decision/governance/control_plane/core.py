@@ -1,6 +1,6 @@
 """Provider-neutral governance evaluator.
 
-This module combines identity, enterprise policy, permission mode, tool
+This module combines identity, local policy, permission mode, tool
 allowlists, Sandbox profile, plugin trust, Prompt release identity and artifact
 versions into one deterministic decision. Enforcement remains in each owning
 execution boundary.
@@ -55,7 +55,7 @@ class DefaultControlPlane:
         identity = request.identity
         subject = str(getattr(identity, "subject", "") or "")
         if _policy_bool(policy, "require_sso") and identity is None:
-            denials.append("企业策略要求 SSO 身份，但当前请求没有已验证身份")
+            denials.append("本地策略要求 SSO 身份，但当前请求没有已验证身份")
         if identity is not None:
             expires_at = _float(getattr(identity, "expires_at", 0.0))
             if expires_at > 0 and expires_at <= time.time():
@@ -64,7 +64,7 @@ class DefaultControlPlane:
         require_agent_identity = _policy_bool(
             policy, "require_agent_identity")
         if require_agent_identity and not agent_identity.identity_id:
-            denials.append("企业策略要求已注册 Agent identity")
+            denials.append("本地策略要求已注册 Agent identity")
         elif agent_identity.identity_id and not agent_identity.valid:
             denials.append(
                 agent_identity.reason or "Agent identity 校验失败")
@@ -77,7 +77,7 @@ class DefaultControlPlane:
                 effective_mode = PermissionMode(clamp(requested_mode))
             except (TypeError, ValueError):
                 effective_mode = requested_mode
-                denials.append("企业策略返回了无效权限模式")
+                denials.append("本地策略返回了无效权限模式")
         if effective_mode is not requested_mode:
             constraints.append(
                 f"权限模式从 {requested_mode.value} 收窄为 "
@@ -115,11 +115,11 @@ class DefaultControlPlane:
             and _policy_enabled(policy)
             and not _policy_bool(policy, "allow_no_sandbox")
         ):
-            denials.append("企业策略禁止关闭 Sandbox")
+            denials.append("本地策略禁止关闭 Sandbox")
 
         plugin = request.plugin_trust
         if plugin.name and _policy_bool(policy, "disable_plugins"):
-            denials.append("企业策略已禁用插件")
+            denials.append("本地策略已禁用插件")
         if plugin.required and (
             not plugin.allowed
             or plugin.trust_status in {"invalid", "untrusted", "revoked"}
@@ -203,7 +203,7 @@ class DefaultControlPlane:
                 SecuritySink.SUBAGENT,
             }):
                 denials.append(
-                    "企业策略禁止不可信上下文直接触发外部副作用")
+                    "本地策略禁止不可信上下文直接触发外部副作用")
 
         definition = request.metadata.get("tool_definition")
         definition = (
@@ -381,9 +381,6 @@ def _policy_version(
         ).encode("utf-8")
         digest = hashlib.sha256(encoded).hexdigest()
     return PolicyVersion(
-        organization=(
-            explicit.organization
-            or str(getattr(policy, "organization", "") or "")),
         version=(
             explicit.version
             or str(getattr(policy, "policy_version", "") or "0")),
@@ -408,7 +405,6 @@ def _policy_evidence(policy: object | None) -> dict[str, object]:
             return dict(value)
     return {
         "enabled": _policy_enabled(policy),
-        "organization": str(getattr(policy, "organization", "") or ""),
         "version": str(getattr(policy, "policy_version", "") or ""),
         "source": str(getattr(policy, "source", "") or ""),
     }

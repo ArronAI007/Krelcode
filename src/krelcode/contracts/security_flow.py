@@ -285,7 +285,7 @@ class OutboundDataPolicy:
 
 
 class SensitiveDataInspectorPort(Protocol):
-    """Optional enterprise DLP/classifier adapter."""
+    """Optional local DLP/classifier adapter."""
 
     async def classify(
         self,

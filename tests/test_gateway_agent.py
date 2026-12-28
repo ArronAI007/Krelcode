@@ -1,4 +1,4 @@
-"""Agent gateway task routing and tenant lifecycle."""
+"""Agent gateway task routing and lifecycle."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ class FakeRuntime(RuntimeTaskRuntimePort):
         raise KeyError(task_id)
 
 
-def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
+def test_agent_gateway_submits_task_and_releases_slot() -> None:
     runtime = FakeRuntime()
     quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=1,

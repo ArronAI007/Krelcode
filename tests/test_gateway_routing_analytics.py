@@ -264,7 +264,7 @@ def test_same_task_id_shared_across_attempts() -> None:
     metrics = InMemoryGatewayMetrics()
     metrics.record_attempt(_attempt(
         "shared-task",
-        attempt_id="tenant-a-attempt",
+        attempt_id="attempt-a",
         index=0,
         provider="primary",
         model="primary-model",
@@ -275,7 +275,7 @@ def test_same_task_id_shared_across_attempts() -> None:
     ))
     metrics.record_attempt(_attempt(
         "shared-task",
-        attempt_id="tenant-b-attempt",
+        attempt_id="attempt-b",
         index=0,
         provider="primary",
         model="primary-model",

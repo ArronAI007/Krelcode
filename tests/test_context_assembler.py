@@ -72,18 +72,18 @@ class FailingSource:
 
 
 class TenantPolicySource:
-    name = "tenant_policy"
+    name = "local_policy"
 
     def collect(self, request):
-        content = "<tenant_policy>local-only</tenant_policy>"
+        content = "<local_policy>local-only</local_policy>"
         return (ContextLayer(
-            id="tenant:policy",
+            id="local:policy",
             source=self.name,
             category=CATEGORY_RUNTIME,
             content=content,
             priority=50,
             token_contributions=(ContextTokenContribution(
-                "tenant:policy", CATEGORY_RUNTIME, 8),),
+                "local:policy", CATEGORY_RUNTIME, 8),),
         ),)
 
 
@@ -187,13 +187,13 @@ def test_agent_loop_uses_registered_source_and_exposes_source_diagnostics(tmp_pa
     system_text = first_messages[0].content
     assert system_text.startswith("SYSTEM")
     assert "EARLY" not in system_text
-    assert "tenant_policy>local-only" in system_text
+    assert "local_policy>local-only" in system_text
     assert loop.last_context_assembly is not None
     assert loop.last_context_assembly.full_hash == hashlib.sha256(
         system_text.encode("utf-8")).hexdigest()
     assert loop.last_context_snapshot is not None
     assert loop.last_context_snapshot.source_count == 2
-    assert "tenant:policy" in loop.last_context_snapshot.source_tokens
+    assert "local:policy" in loop.last_context_snapshot.source_tokens
 
     ctx = CommandContext(
         request=CommandRequest(
@@ -204,8 +204,8 @@ def test_agent_loop_uses_registered_source_and_exposes_source_diagnostics(tmp_pa
     )
     output = "\n".join(asyncio.run(handle_context(ctx)).output)
     assert "已注册 7 个 ContextSource" in output
-    assert "tenant_policy" in output
-    assert "tenant:policy" in output
+    assert "local_policy" in output
+    assert "local:policy" in output
     assert "最近装配:" in output
 
 

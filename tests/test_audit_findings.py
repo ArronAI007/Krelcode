@@ -29,10 +29,10 @@ from krelcode.decision.governance.audit.runtime_evidence import RuntimeSideEffec
 from krelcode.decision.local_policy import LocalPolicy
 
 
-def _auditor(path: Path, *, capture: str = "enterprise") -> ComplianceAuditor:
+def _auditor(path: Path, *, capture: str = "strict") -> ComplianceAuditor:
     return ComplianceAuditor(
         path,
-        organization="org",
+        
         principal="user-1",
         session_id="session-1",
         capture_policy=ContentCapturePolicy.profile_defaults(capture),
@@ -238,7 +238,7 @@ def test_audit_cli_timeline_and_findings(
     )
     policy = LocalPolicy.from_mapping({
         "enabled": True,
-        "organization": "org",
+        
         "policy_version": "v1",
         "audit": {
             "enabled": True,

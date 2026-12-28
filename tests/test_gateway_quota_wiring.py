@@ -108,7 +108,7 @@ def test_build_llm_uses_shared_quota_gateway_for_off_mode() -> None:
 def test_configured_agent_gateway_quota_reuses_shared_instance() -> None:
     shared = InMemoryGatewayQuota(GatewayQuota(max_concurrent=1))
     assert configured_agent_gateway_quota(
-        enterprise_enabled=False,
+        policy_enforced=False,
         quota=shared,
     ) is shared
 

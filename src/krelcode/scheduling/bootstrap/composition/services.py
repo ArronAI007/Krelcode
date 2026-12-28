@@ -6,7 +6,7 @@ security-sensitive edges explicit in one place:
 
 * one :class:`SecretRedactor` instance reaches every persistence and output
   boundary;
-* enterprise and approval policies are bound together;
+* local and approval policies are bound together;
 * stores created before the agent loop are attached to it exactly once.
 
 Feature modules still receive concrete ports during construction whenever

@@ -185,7 +185,7 @@ flowchart TB
 
 **资产与权限信封**
 
-每条记录自动构造 `AssetEnvelope`（`contracts/asset.py`）：包含 `asset_id/asset_type=memory`、`scope`（user/project/session）、`owner/tenant_id/organization_id/project_id/user_id/session_id`、`version=revision`、`content_digest=sha256(text)`、`sensitivity`（默认 `internal`）、`retention`（session 作用域默认 `session`，其他默认 `project`）、`expires_at`、`derived_from` 等。这是后续敏感度过滤、权限授予与生命周期删除的元数据基础。
+每条记录自动构造 `AssetEnvelope`（`contracts/asset.py`）：包含 `asset_id/asset_type=memory`、`scope`（user/project/session）、`owner/project_id/user_id/session_id`、`version=revision`、`content_digest=sha256(text)`、`sensitivity`（默认 `internal`）、`retention`（session 作用域默认 `session`，其他默认 `project`）、`expires_at`、`derived_from` 等。这是后续敏感度过滤、权限授予与生命周期删除的元数据基础。
 
 **状态对象清单**
 
@@ -532,7 +532,7 @@ final =
 
 两道过滤顺序执行：
 
-1. **身份/作用域作用域过滤** `memory_asset_allowed(entry, principal_id, tenant_id, organization_id, project_id, session_id, task_id)`：基于 `AssetEnvelope` 的租户、组织、项目、用户、会话、任务身份匹配；
+1. **身份/作用域作用域过滤** `memory_asset_allowed(entry, principal_id, project_id, session_id, task_id)`：基于 `AssetEnvelope` 的作用域、项目、用户、会话、任务身份匹配；
 2. **能力授权白名单** `MemoryAccessGrant`（`contracts/memory_governance.py`）：
    - 字段：`read`、`allow_all`、`scopes`、`memory_types`、`sensitivities`、`memory_ids`、`metadata`；
    - 语义：没有 grant（`None`）时保留本地默认规则；一旦存在显式 grant，则 **fail-closed**：`allow_all=False` 且过滤集合为空时拒绝所有条目；各维度均为允许列表；
@@ -1052,7 +1052,7 @@ Working Context 与长期 Memory 的边界由存储层硬性约束：`MemoryStor
 
 Knowledge 回答“外部既有文档/组织知识写了什么”，与“模型运行中学到的长期记忆”不同，实现在 `src/krelcode/state/knowledge/`：
 
-- 默认扫描 `<workspace>/.krelcode/knowledge/**/*.md|txt|rst` 与 `~/.krelcode/knowledge/**`，可通过 `[knowledge].organization_path` 增加组织目录；
+- 默认扫描 `<workspace>/.krelcode/knowledge/**/*.md|txt|rst` 与 `~/.krelcode/knowledge/**`；
 - 同名 `*.meta.json` sidecar 声明 `title/version/tags/acl/expires_at/updated_at` 等元数据；检索前执行 scope、ACL、tag、freshness 过滤，过期默认不注入；
 - `chunking.py` 保留标题路径、父级上下文、源码行号、代码块语言与表格标记；
 - 派生索引用 `DerivedViewWatermark` 管理，支持 `authoritative/snapshot/derived_ok/latest_available` 读取一致性；parser/chunker/embedding 版本变化会使对应派生索引失效；

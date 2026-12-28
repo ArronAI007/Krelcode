@@ -76,7 +76,6 @@ class Policy:
 
     def audit_metadata(self) -> dict[str, object]:
         return {
-            "organization": self.organization,
             "policy_version": self.policy_version,
             "source": self.source,
             "require_sso": self.require_sso,
@@ -182,11 +181,11 @@ def test_control_plane_allows_and_normalizes_all_inputs() -> None:
     assert decision.permission_mode is PermissionMode.DEFAULT
     assert decision.identity_subject == "user-1"
     assert decision.tool_allowlist == frozenset({"echo"})
-    assert decision.policy_version.organization == "acme"
+    assert decision.policy_version.version == "2026.11"
     assert decision.policy_version.version == "2026.11"
     assert decision.audit.correlation_id == "session-1:turn-1:request-1"
     assert decision.security_decision.decision is SecurityDecisionValue.ALLOW
-    assert decision.security_decision.policy_id == "acme@2026.11"
+    assert decision.security_decision.policy_id == "local@2026.11"
     assert decision.security_decision.trace_id == (
         "session-1:turn-1:request-1")
     assert decision.decision_hash

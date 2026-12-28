@@ -105,7 +105,7 @@ def test_context_budget_policy_omits_optional_layers_explainably() -> None:
     assert decisions[1].reason.startswith("total-cap:")
 
 
-def test_knowledge_retrieval_filters_principal_and_tenant(
+def test_knowledge_retrieval_filters_principal(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / ".krelcode" / "knowledge"

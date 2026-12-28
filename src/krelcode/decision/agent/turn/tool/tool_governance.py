@@ -39,7 +39,6 @@ def _security_decision(
         evidence={
             "correlation_id": governance.audit.correlation_id,
             "governance_decision_hash": governance.decision_hash,
-            "policy_organization": governance.policy_version.organization,
             "policy_digest": governance.policy_version.digest,
             "matched_rule_ids": list(dict.fromkeys(matched_rule_ids)),
         },

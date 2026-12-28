@@ -27,7 +27,7 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - **完整权限与安全边界**：支持权限模式、路径规则、写前 Diff 审阅、命令审批、敏感信息保护和运行时 Sandbox。
 - **可扩展 Agent 生态**：支持 Plugins、Skills、Agent Definitions、Commands、Hooks 和 MCP。
 - **持久化后台任务**：后台 Shell Job 和子代理可在 REPL 退出后继续运行，并支持重新连接、暂停、恢复和终止。
-- **生产任务运行时**：RuntimeTask 绑定身份、租户、Harness release、预算、deadline、retry 与 Sandbox profile，支持队列、并发槽、暂停/恢复、超时和 checkpoint 续跑；外部副作用按操作身份查询后再决定复用、重试或人工处理。
+- **生产任务运行时**：RuntimeTask 绑定身份、Harness release、预算、deadline、retry 与 Sandbox profile，支持队列、并发槽、暂停/恢复、超时和 checkpoint 续跑；外部副作用按操作身份查询后再决定复用、重试或人工处理。
 - **长时工具恢复**：工具可选择实现 `start/inspect/resume/cancel` 操作句柄；CI、部署等 `queued/running` 外部操作进入持久等待，并验证工具语义版本后再恢复。
 - **Session 级持久提交**：跨业务文档、子 Task 和父 Task 进度的变化先写持久 Commit Journal，再按幂等步骤执行；进程中断后由新实例继续剩余步骤，版本冲突进入 `needs_attention`。
 - **可恢复 Task phase 与受限进度合并**：长流程可按 `kind/version/phase` 重新分派；仅 UI/Tool progress 等可丢失事件允许合并写入，并在关键提交前自动 flush。
@@ -91,7 +91,7 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
   可在 Waiting 时 Snapshot 并释放计算资源，恢复时重新创建 Environment 并接回
   同一工作区。
 - SessionAffinity 索引记录 Session 到 Workspace/Environment 的当前映射；
-  WorkspaceMountPolicy 对租户、项目、Principal、来源 Digest 和只读模式做校验，
+  WorkspaceMountPolicy 对项目、Principal、来源 Digest 和只读模式做校验，
   恢复缺少 Snapshot、Manifest、挂载或依赖层时 fail-closed。
 - 支持独立 Hash/HMAC 审计链、审计 Finding/处置/验证、实体时间线、企业策略和 OIDC 单点登录；
   高保障模式可接入 OS 级进程、文件与网络副作用证据。
@@ -441,7 +441,7 @@ krelcode channel feishu serve --workspace /path/to/repo
 断线后从上次位置继续，并将审批与用户输入通过 Daemon RPC 回送任务。
 
 `GET /healthz` 可用于健康检查。未配置 allowlist 时 Gateway 会拒绝启动；
-身份映射与租户边界默认 fail-closed。
+身份映射与作用域边界默认 fail-closed。
 
 ## AG-UI 与 A2UI
 
@@ -722,7 +722,7 @@ Krelcode 默认采用最小授权原则：
 - Headless 模式无法进行交互审批时默认拒绝。
 - API Key、Token、Cookie、私钥和敏感配置不会进入正常工具输出、日志或会话记录。
 - Prompt、模型输出、工具参数、工具结果、Memory 和路径正文按 profile 与字段分别采集；
-  `local-default`、`enterprise` 默认只保留状态、耗时、引用和证据摘要。
+  `local-default`、`strict` 默认只保留状态、耗时、引用和证据摘要。
 - 后台进程与 Subagent 使用独立的进程组和终止策略。
 - 企业托管策略优先于用户、项目和本地配置。
 

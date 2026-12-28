@@ -44,7 +44,7 @@ def build_runtime_release_manifest(
         loop.llm,
         registry,
         gateway_config,
-        enterprise_mode=local_policy.enabled,
+        strict_policy=local_policy.enabled,
     ).to_dict()
     names = tuple(sorted(str(name) for name in tool_names))
     tool_prompt_hashes = {

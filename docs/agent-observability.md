@@ -310,7 +310,7 @@ PUT /api/v1/experiments/active
 - image base64 不落盘，只记录类型和字节数；
 - 字符串、集合和嵌套深度都有上限；
 - 正文按 Prompt、模型输出、工具参数、工具结果、Memory 和路径分类；
-- `local-debug / local-default / enterprise / custom` profile 提供环境级默认值，
+- `local-debug / local-default / local / custom` profile 提供环境级默认值，
   且每个字段仍可显式覆盖；
 - `include_text_previews = false` 作为兼容开关可一次关闭全部正文类别；
 - Web 默认不开放公网，不允许配置非 loopback 地址。

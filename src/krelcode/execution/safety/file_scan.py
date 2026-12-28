@@ -17,7 +17,7 @@ FileScanCallback = Callable[
 
 
 class CallbackFileScanner(FileScannerPort):
-    """Adapt an enterprise antivirus/YARA/sandbox scanner callback."""
+    """Adapt an local antivirus/YARA/sandbox scanner callback."""
 
     def __init__(
         self,

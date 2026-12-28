@@ -59,7 +59,7 @@ def test_reranker_prefers_authority_freshness_and_exact_path() -> None:
         document_id="draft",
         uri="file:///docs/billing.md",
         authority="draft",
-        scope=KnowledgeScope.ORGANIZATION,
+        scope=KnowledgeScope.PROJECT,
     )
 
     official_result = reranker.score(

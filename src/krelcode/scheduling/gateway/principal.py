@@ -22,14 +22,14 @@ def resolve_gateway_principal(
     context: GatewayContext,
     *,
     fallback_identity: Optional[RuntimeIdentity] = None,
-    enterprise_mode: bool = False,
+    strict_policy: bool = False,
 ) -> tuple[GatewayContext, VerifiedPrincipal]:
-    """Resolve a trusted principal without allowing enterprise local fallback."""
+    """Resolve a trusted principal for a local gateway request."""
 
     supplied = context.verified_principal
     if supplied is not None:
         _validate_projection(context, supplied)
-        if supplied.authenticated or not enterprise_mode:
+        if supplied.authenticated or not strict_policy:
             return context, supplied
         raise PrincipalVerificationError(
             "企业模式要求 authenticated verified principal")
@@ -48,7 +48,7 @@ def resolve_gateway_principal(
         principal_id in {"", "local"}
         or auth_method in {"", "local"}
     )
-    if enterprise_mode and local:
+    if strict_policy and local:
         raise PrincipalVerificationError(
             "企业模式拒绝 principal/auth_method 的 local 回退")
     principal = VerifiedPrincipal(

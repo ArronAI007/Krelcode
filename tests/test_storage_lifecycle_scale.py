@@ -42,7 +42,7 @@ def test_artifact_scope_and_partitioned_metadata_index(
         lifecycle_metrics_store=metrics,
     )
     first = store.put(
-        b"tenant-a",
+        b"artifact-a-data",
         name="a.txt",
         principal_id="user-a",
         project_id="project-a",
@@ -50,7 +50,7 @@ def test_artifact_scope_and_partitioned_metadata_index(
         retention_class=StorageRetentionClass.PROJECT,
     )
     second = store.put(
-        b"tenant-b",
+        b"artifact-b-data",
         name="b.txt",
         principal_id="user-b",
         project_id="project-b",

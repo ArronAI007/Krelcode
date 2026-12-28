@@ -342,7 +342,7 @@ class EnterpriseGuardPolicy:
     """Delegate normal approval while enforcing managed policy first.
 
     This wrapper is used for ``--no-sandbox`` too: disabling the local
-    Sandbox must never disable organization-level restrictions.
+    Sandbox must never disable local policy restrictions.
     """
 
     def __init__(

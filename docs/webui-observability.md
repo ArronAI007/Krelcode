@@ -79,7 +79,7 @@ webui    http://127.0.0.1:8765/?token=ci6zJUt4fZr82JxAsLRyohIPX3wvFWY-90UcTLCZWa
 | GET | `/api/v1/runs/<id>/trace-tree` | 链路树（见 §5），`format=json` 时附件下载 |
 | GET | `/api/v1/runs/<id>/failure-bundle` | 失败快照包（见 §6），附件下载 |
 | GET | `/api/v1/runs/<id>/stream` | SSE：`agent-event` 增量推送（页面"自动滚动"用） |
-| GET/PUT/POST | `/api/v1/control/*` | tool 目录/策略、tenant、审计导出等控制面（写操作要求同源） |
+| GET/PUT/POST | `/api/v1/control/*` | tool 目录/策略、审计导出等控制面（写操作要求同源） |
 
 ---
 

@@ -75,7 +75,7 @@ Knowledge 与 Memory 分开治理：
 
 - Knowledge 来自外部既有内容，而不是模型运行中生成的记忆。
 - 默认扫描 `<workspace>/.krelcode/knowledge/**/*.md|txt|rst` 和
-  `~/.krelcode/knowledge/**`，可通过 `[knowledge].organization_path` 增加组织目录。
+  `~/.krelcode/knowledge/**`，
 - 每个文档可用同名 `*.meta.json` sidecar 声明 `title`、`version`、`tags`、`acl`、
   `expires_at`、`updated_at` 等元数据。
 - 检索前执行 scope、ACL、tag 和 freshness 过滤；过期文档默认不注入。
@@ -874,7 +874,7 @@ Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。�
 
 `CapabilityRegistry.search()` 在相关性排序和分页前先执行治理过滤：
 
-- 按 tenant、organization、project、user、session、task scope 过滤；
+- 按 project、user、session、task scope 过滤；
 - 默认排除 reviewing、offline、revoked、unavailable、disabled 和 deprecated；
 - 可用 `CapabilitySearchContext.visible_capability_ids` 接收上层 Policy Engine 的可见集合；
 - `snapshot()` 仍保留管理侧完整目录，过滤只作用于面向选择的搜索。

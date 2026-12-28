@@ -60,7 +60,6 @@ class StateObjectKind(str, Enum):
 
 class StateScope(str, Enum):
     GLOBAL = "global"
-    ORGANIZATION = "organization"
     PROJECT = "project"
     USER = "user"
     SESSION = "session"
@@ -692,7 +691,6 @@ def _strings(value: object) -> tuple[str, ...]:
 def _default_metadata_visibility(scope: StateScope) -> MetadataVisibility:
     return {
         StateScope.GLOBAL: MetadataVisibility.PUBLIC,
-        StateScope.ORGANIZATION: MetadataVisibility.ORGANIZATION,
         StateScope.PROJECT: MetadataVisibility.PROJECT,
         StateScope.USER: MetadataVisibility.PRIVATE,
         StateScope.SESSION: MetadataVisibility.PRIVATE,
@@ -714,7 +712,6 @@ def _strictest_visibility(
 ) -> MetadataVisibility:
     order = {
         MetadataVisibility.PUBLIC: 0,
-        MetadataVisibility.ORGANIZATION: 1,
         MetadataVisibility.PROJECT: 2,
         MetadataVisibility.PRIVATE: 3,
         MetadataVisibility.SYSTEM: 4,

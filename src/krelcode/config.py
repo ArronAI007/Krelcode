@@ -112,9 +112,9 @@ def load_managed_config(
     home: Optional[Path] = None,
     environ: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Load only the organization-managed TOML table.
+    """Load only the managed TOML table.
 
-    This is used for enterprise controls even when ``--config`` selects an
+    This is used for local policy controls even when ``--config`` selects an
     exclusive user/project configuration.  It intentionally does not merge
     user, project or local values.
     """
@@ -215,7 +215,7 @@ def load_config_layers(
             message = f"{type(exc).__name__}: {exc}"
             if layer.scope == "managed":
                 # Managed policy is authoritative: never silently bypass a
-                # malformed organization-level configuration.
+                # malformed managed configuration.
                 raise ConfigError(
                     f"managed 配置解析失败: {layer.path}: {message}") from exc
             # Optional layers stay visible to doctor while lower-trust layers

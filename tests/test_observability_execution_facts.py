@@ -38,15 +38,15 @@ from krelcode.state.session.continuation import SessionContinuationAdapter
 from krelcode.contracts.task_lifecycle import TaskContinuation
 
 
-def _enterprise_capture() -> ContentCapturePolicy:
-    return ContentCapturePolicy.profile_defaults("enterprise")
+def _strict_capture() -> ContentCapturePolicy:
+    return ContentCapturePolicy.profile_defaults("strict")
 
 
 def test_tool_execution_facts_survive_capture_minimization() -> None:
     projector = EventProjector(
         "run-facts",
         SecretRedactor(("super-secret",)),
-        capture_policy=_enterprise_capture(),
+        capture_policy=_strict_capture(),
     )
     call = ToolCall("tool-1", "run_command", {"command": "echo super-secret"})
     result = ToolExecutionResult(
@@ -192,11 +192,11 @@ def test_content_capture_profiles_and_field_overrides() -> None:
         args,
         {
             "observability": {
-                "content_profile": "enterprise",
+                "content_profile": "strict",
             },
         },
     )
-    assert enterprise.capture_policy == _enterprise_capture()
+    assert enterprise.capture_policy == _strict_capture()
 
     custom = ObservabilityOptions.from_args_and_config(
         args,
@@ -223,12 +223,12 @@ def test_content_capture_profiles_and_field_overrides() -> None:
 
     audit = AuditConfig.from_mapping({
         "enabled": True,
-        "content_profile": "enterprise",
+        "content_profile": "strict",
         "content_capture": {
             "capture_tool_arguments": True,
         },
     })
-    assert audit.capture_policy.profile == "enterprise"
+    assert audit.capture_policy.profile == "strict"
     assert audit.capture_policy.capture_tool_arguments is True
     assert audit.capture_policy.capture_prompt is False
 
@@ -237,7 +237,7 @@ def test_projection_applies_field_capture_before_payloads() -> None:
     projector = EventProjector(
         "run-capture",
         SecretRedactor(),
-        capture_policy=_enterprise_capture(),
+        capture_policy=_strict_capture(),
     )
     started = projector.project(RunStarted("private prompt"), 1)
     model = projector.project(
@@ -262,10 +262,9 @@ def test_audit_maps_security_environment_and_trace_correlation(
     path = tmp_path / "audit.jsonl"
     auditor = ComplianceAuditor(
         path,
-        organization="org",
         principal="user",
         session_id="session-1",
-        capture_policy=_enterprise_capture(),
+        capture_policy=_strict_capture(),
         enabled=True,
         required=True,
     )

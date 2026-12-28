@@ -80,7 +80,7 @@ class AgentGateway(AgentGatewayPort):
         dependency_policy: Optional[DependencyFailurePolicy] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
-        enterprise_mode: bool = False,
+        strict_policy: bool = False,
         metrics: Optional[object] = None,
     ) -> None:
         self.runtime = runtime
@@ -102,7 +102,7 @@ class AgentGateway(AgentGatewayPort):
         )
         self.quota = quota
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
-        self.enterprise_mode = bool(enterprise_mode)
+        self.strict_policy = bool(strict_policy)
         self.metrics = metrics
         self.dependency_policy = (
             dependency_policy
@@ -133,7 +133,7 @@ class AgentGateway(AgentGatewayPort):
             context, principal = resolve_gateway_principal(
                 request.context,
                 fallback_identity=self.identity,
-                enterprise_mode=self.enterprise_mode,
+                strict_policy=self.strict_policy,
             )
         except PrincipalVerificationError as exc:
             decision = GatewayDecision(
@@ -937,7 +937,7 @@ class AgentGateway(AgentGatewayPort):
                 ),
             ),
             risk=risk,
-            enterprise_mode=self.enterprise_mode,
+            strict_policy=self.strict_policy,
             prefix=(
                 "strict gateway dependency unavailable"
                 if self.dependency_mode is GatewayDependencyMode.STRICT

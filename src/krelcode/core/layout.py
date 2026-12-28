@@ -449,12 +449,8 @@ class WorkspaceLayout:
         return self.evaluation / "regressions"
 
     @property
-    def enterprise(self) -> Path:
-        return self.root / "enterprise"
-
-    @property
     def agent_identities(self) -> Path:
-        return self.enterprise / "agent-identities.json"
+        return self.root / "agent-identities.json"
 
     # -- rules -------------------------------------------------------------
     @property

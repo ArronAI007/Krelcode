@@ -194,7 +194,6 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         workspace_root: Path,
         *,
         home: Optional[Path] = None,
-        organization_root: Optional[Path] = None,
         redactor: Optional[SecretRedactor] = None,
         auto_refresh: bool = True,
         state_object_catalog: object | None = None,
@@ -226,8 +225,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         self.view_runtime = view_runtime
         self.cost_ledger = cost_ledger
         self._lock = threading.RLock()
-        self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources(
-            organization_root)
+        self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources()
         self._snapshot = _KnowledgeSnapshot.empty()
         self.last_issues: tuple[str, ...] = ()
         if auto_refresh:
@@ -734,7 +732,6 @@ class LocalKnowledgeBase(KnowledgeServicePort):
 
     def _build_sources(
         self,
-        organization_root: Optional[Path],
     ) -> tuple[LocalKnowledgeSource, ...]:
         sources = [
             LocalKnowledgeSource(
@@ -751,13 +748,6 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 redactor=self.redactor,
             ),
         ]
-        if organization_root is not None:
-            sources.append(LocalKnowledgeSource(
-                "local-organization",
-                Path(organization_root),
-                scope=KnowledgeScope.ORGANIZATION,
-                redactor=self.redactor,
-            ))
         return tuple(sources)
 
 

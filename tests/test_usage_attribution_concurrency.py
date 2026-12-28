@@ -119,9 +119,9 @@ def test_gateway_inflight_and_budget_pressure_are_explicit() -> None:
 
 
 def test_enterprise_agent_gateway_quota_is_optional_locally() -> None:
-    assert configured_agent_gateway_quota(enterprise_enabled=False) is None
+    assert configured_agent_gateway_quota(policy_enforced=False) is None
     assert isinstance(
-        configured_agent_gateway_quota(enterprise_enabled=True),
+        configured_agent_gateway_quota(policy_enforced=True),
         InMemoryGatewayQuota,
     )
 

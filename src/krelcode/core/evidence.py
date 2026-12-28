@@ -264,7 +264,7 @@ def render_knowledge_evidence_set(
     *,
     origin: str = "",
 ) -> str:
-    """Render structured organization knowledge as non-instruction evidence."""
+    """Render structured project knowledge as non-instruction evidence."""
     blocks: list[str] = []
     for record in records:
         if record.source is not EvidenceSource.KNOWLEDGE:

@@ -271,7 +271,7 @@ def build_model_switcher(
                 EvaluationCheck(
                     name="provider_policy",
                     passed=True,
-                    reason="enterprise provider policy accepted",
+                    reason="local provider policy accepted",
                     score=1.0,
                 ),
                 EvaluationCheck(

@@ -39,7 +39,7 @@ def build_storage_lifecycle_reaper(
     artifact_store: Any,
     environment_runtime: Any,
     agent_runtime: Any,
-    enterprise_enabled: bool,
+    policy_enforced: bool,
 ) -> Any:
     """Build the storage lifecycle reaper with its per-object-kind handlers."""
     def artifact_lifecycle_handler(
@@ -58,7 +58,7 @@ def build_storage_lifecycle_reaper(
             workspace_id=str(getattr(record_scope, "project_id", "") or ""),
             session_id=str(getattr(record_scope, "session_id", "") or ""),
             task_id=str(getattr(record_scope, "task_id", "") or ""),
-            strict=enterprise_enabled,
+            strict=policy_enforced,
         )
         if action is StorageLifecycleAction.DELETE:
             return artifact_store.delete(object_id, scope=scope)

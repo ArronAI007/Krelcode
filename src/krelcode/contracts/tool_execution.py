@@ -477,7 +477,7 @@ def tool_data_classification(
 
 
 class RuleBasedOutboundDataGuard(OutboundDataGuardPort):
-    """Fail-closed local secret-flow guard with an optional enterprise DLP."""
+    """Fail-closed local secret-flow guard with an optional local DLP."""
 
     def __init__(
         self,
@@ -549,7 +549,7 @@ class RuleBasedOutboundDataGuard(OutboundDataGuardPort):
                 return OutboundDataDecision(
                     disposition=OutboundDataDisposition.DENY,
                     reason=(
-                        "enterprise outbound data inspector failed: "
+                        "local outbound data inspector failed: "
                         f"{type(exc).__name__}"),
                     matched_categories=("inspector-error",),
                     evidence={

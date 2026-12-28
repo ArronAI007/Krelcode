@@ -64,7 +64,7 @@ These are separate lifetimes:
 Reconnecting with the same Session uses the Task ID and event cursor directly.
 Continuing the same Task from another Session requires an explicit, authorized
 `TaskSessionBinding`. `LocalTaskSessionBindingStore` persists that binding under
-the Runtime state directory and verifies task, Session, principal, tenant,
+the Runtime state directory and verifies task, Session, principal,
 checkpoint, Workspace and Environment scope.
 
 ## Durable commit journal

@@ -193,7 +193,7 @@ def test_sync_idempotent_same_config_keeps_client():
     run(go())
 
 
-def test_enterprise_mode_requires_gateway_for_managed_clients():
+def test_strict_policy_requires_gateway_for_managed_clients():
     async def go():
         sup, _registry, _ = make_sup()
         await sup.sync({"stub": STUB_SPEC})

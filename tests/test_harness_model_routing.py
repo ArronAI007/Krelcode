@@ -151,7 +151,7 @@ def test_agent_emit_auto_records_outcome_and_publishes_state() -> None:
 
 def test_turn_pin_survives_runtime_task_state_roundtrip() -> None:
     pin = TurnModelPin(
-        turn_route_key="tenant\0principal\0session\0turn\0task\0exec\0plan",
+        turn_route_key="principal\0session\0turn\0task\0exec\0plan",
         plan_id="coding",
         plan_version="3",
         step_id="turn:step:2",

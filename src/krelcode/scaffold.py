@@ -126,7 +126,6 @@ api_key_env = "GEMINI_API_KEY"
 
 # ---- 版本化 Knowledge 检索 ----
 # [knowledge]
-# organization_path = "./shared-knowledge"  # 可选组织知识目录
 # embedding_model = "text-embedding-3-small"  # 可选；配置后启用 semantic recall
 # embedding_base_url = "https://api.openai.com/v1"
 # embedding_api_key_env = "OPENAI_API_KEY"

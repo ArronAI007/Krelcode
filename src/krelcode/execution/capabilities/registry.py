@@ -497,7 +497,6 @@ def _scope_matches(
     if not scope_id or scope == AssetScope.GLOBAL.value:
         return True
     expected = {
-        "organization": "",
         "project": context.project_id,
         "user": context.principal_id,
         "session": context.session_id,
@@ -523,7 +522,6 @@ def _asset_scope_id(asset: object | None) -> str:
     if not isinstance(asset, AssetEnvelope):
         return ""
     return {
-        AssetScope.ORGANIZATION: "",
         AssetScope.PROJECT: asset.project_id,
         AssetScope.USER: asset.user_id,
         AssetScope.SESSION: asset.session_id,
