@@ -15,21 +15,81 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Iterable, Optional
+from dataclasses import dataclass, replace
+from typing import Iterable, Mapping, Optional
 
+from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.orchestration_limit import LimitSource
 
 __all__ = [
+    "AgentQuota",
     "DEFAULT_SPAWN_TOOL",
     "LimitResolution",
     "SubagentNestingRejected",
+    "agent_quota_for",
     "assert_no_nesting",
+    "cap_application_budget",
     "resolve_total",
 ]
 
 #: 派生工具名：子代理不得获得它（最多一层）。
 DEFAULT_SPAWN_TOOL = "spawn_agent"
+
+
+@dataclass(frozen=True)
+class AgentQuota:
+    """Per-agent-definition concurrency and per-task budget ceiling."""
+
+    max_concurrent: int = 0
+    max_tokens_per_task: int = 0
+    max_cost_usd_per_task: float = 0.0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "max_concurrent", max(0, int(self.max_concurrent)))
+        object.__setattr__(
+            self, "max_tokens_per_task",
+            max(0, int(self.max_tokens_per_task)))
+        object.__setattr__(
+            self, "max_cost_usd_per_task",
+            max(0.0, float(self.max_cost_usd_per_task)))
+
+
+def agent_quota_for(
+    definition: str,
+    quotas: Mapping[str, AgentQuota] | None,
+    default: AgentQuota | None,
+) -> AgentQuota:
+    name = str(definition or "").strip()
+    if quotas and name in quotas:
+        return quotas[name]
+    return default or AgentQuota()
+
+
+def cap_application_budget(
+    application: ApplicationRequest,
+    quota: AgentQuota,
+) -> ApplicationRequest:
+    """Tighten the task budget with per-agent token/cost ceilings."""
+    budget = application.budget
+    max_tokens = budget.max_tokens
+    if quota.max_tokens_per_task > 0:
+        max_tokens = (
+            min(max_tokens, quota.max_tokens_per_task)
+            if max_tokens is not None else quota.max_tokens_per_task
+        )
+    max_cost = budget.max_cost_usd
+    if quota.max_cost_usd_per_task > 0:
+        max_cost = (
+            min(max_cost, quota.max_cost_usd_per_task)
+            if max_cost is not None else quota.max_cost_usd_per_task
+        )
+    if max_tokens == budget.max_tokens and max_cost == budget.max_cost_usd:
+        return application
+    return replace(
+        application,
+        budget=replace(budget, max_tokens=max_tokens, max_cost_usd=max_cost),
+    )
 
 
 class SubagentNestingRejected(ValueError):

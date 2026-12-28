@@ -8,7 +8,7 @@ untyped TOML mapping into those shapes (tolerating bad values by recording a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import (
     Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple,
 )
@@ -17,6 +17,13 @@ from typing import (
 DEFAULT_MAX_STEPS = 64
 DEFAULT_CONTEXT_MAX_TOKENS = 100_000
 DEFAULT_MAX_TOKENS = DEFAULT_CONTEXT_MAX_TOKENS
+
+
+@dataclass(frozen=True)
+class AgentQuotaOverride:
+    max_concurrent: Optional[int] = None
+    max_tokens_per_task: Optional[int] = None
+    max_cost_usd_per_task: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,11 @@ class GatewayQuotaSettings:
     provider_max_requests_per_minute: int = 60
     provider_max_tokens_per_minute: int = 200_000
     priority_reserve_ratio: float = 0.2
+    agent_max_concurrent: int = 8
+    agent_max_tokens_per_task: int = 0
+    agent_max_cost_usd_per_task: float = 0.0
+    agent_limits: Mapping[str, AgentQuotaOverride] = field(
+        default_factory=dict)
 
     @classmethod
     def from_config(
@@ -40,6 +52,21 @@ class GatewayQuotaSettings:
         issues: list[SettingsIssue],
     ) -> "GatewayQuotaSettings":
         r = _Reader("gateway.quota", data, issues)
+        agent_limits: dict[str, AgentQuotaOverride] = {}
+        raw_agents = _mapping(r.raw("agents"))
+        for name, value in raw_agents.items():
+            if not isinstance(value, Mapping):
+                continue
+            ar = _Reader(f"gateway.quota.agents.{name}", value, issues)
+            agent_limits[str(name)] = AgentQuotaOverride(
+                max_concurrent=(max(0, ar.number("max_concurrent", 0))
+                                if ar.has("max_concurrent") else None),
+                max_tokens_per_task=(max(0, ar.number("max_tokens_per_task", 0))
+                                     if ar.has("max_tokens_per_task") else None),
+                max_cost_usd_per_task=(
+                    max(0.0, ar.real("max_cost_usd_per_task", 0.0))
+                    if ar.has("max_cost_usd_per_task") else None),
+            )
         return cls(
             enabled=r.flag("enabled", True),
             max_concurrent=max(1, r.number("max_concurrent", 2)),
@@ -56,6 +83,13 @@ class GatewayQuotaSettings:
                 0, r.number("provider_max_tokens_per_minute", 200_000)),
             priority_reserve_ratio=min(
                 0.95, max(0.0, r.real("priority_reserve_ratio", 0.2))),
+            agent_max_concurrent=max(
+                0, r.number("agent_max_concurrent", 8)),
+            agent_max_tokens_per_task=max(
+                0, r.number("agent_max_tokens_per_task", 0)),
+            agent_max_cost_usd_per_task=max(
+                0.0, r.real("agent_max_cost_usd_per_task", 0.0)),
+            agent_limits=agent_limits,
         )
 
 

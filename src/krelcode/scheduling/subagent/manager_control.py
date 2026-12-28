@@ -20,6 +20,7 @@ from .contracts import (
 from .execution import run_handle
 from .feed import AgentFeedEntry
 from .feed_projection import project_feed_event as _feed_event
+from .limits import AgentQuota, agent_quota_for
 from .models import INTERRUPT_MARKER, AgentHandle
 from .worktrees import SubagentWorktreeManager
 from krelcode.contracts.orchestration_limiter import OrchestrationLimiterPort
@@ -33,6 +34,9 @@ class SubagentControlMixin:
     _handles: Dict[str, AgentHandle]
     _spawn_slots: asyncio.Semaphore
     orchestration_limiter: OrchestrationLimiterPort | None
+    default_agent_quota: AgentQuota
+    agent_quotas: dict[str, AgentQuota]
+    _agent_semaphores: dict[str, asyncio.Semaphore]
 
     async def _acquire_slots(self, handle: AgentHandle) -> None:
         """拿并发槽与编排槽；后者失败要归还前者，避免槽位泄漏。"""
@@ -40,6 +44,7 @@ class SubagentControlMixin:
             # inline 子代理由 workflow 节点 RuntimeTask 自身占槽并直接复用其
             # 执行上下文，不再向全局编排上限申领子代理槽（否则总上限受限时会死锁）
             return
+        await self._acquire_agent_slot(handle)
         if getattr(self, "runtime_task_port", None) is None:
             # 有运行时编排时由它排队；这里再加一道信号量会让"单一上限"失效。
             await self._spawn_slots.acquire()
@@ -54,8 +59,34 @@ class SubagentControlMixin:
             self._release_slots(handle)
             raise
 
+    async def _acquire_agent_slot(self, handle: AgentHandle) -> None:
+        quotas = getattr(self, "agent_quotas", {})
+        default = getattr(self, "default_agent_quota", AgentQuota())
+        definition = str(getattr(handle, "definition", "") or "")
+        quota = agent_quota_for(definition, quotas, default)
+        if quota.max_concurrent <= 0:
+            return
+        key = definition
+        semaphores = getattr(self, "_agent_semaphores", None)
+        if semaphores is None:
+            semaphores = {}
+            setattr(self, "_agent_semaphores", semaphores)
+        semaphore = semaphores.get(key)
+        if semaphore is None:
+            semaphore = asyncio.Semaphore(quota.max_concurrent)
+            semaphores[key] = semaphore
+        await semaphore.acquire()
+        handle.agent_slot_acquired = True
+
     def _release_slots(self, handle: AgentHandle) -> None:
         """归还编排槽与并发槽（两个槽要么都拿到，要么都没拿）。"""
+        if getattr(handle, "agent_slot_acquired", False):
+            semaphores = getattr(self, "_agent_semaphores", {})
+            semaphore = semaphores.get(
+                str(getattr(handle, "definition", "") or ""))
+            if semaphore is not None:
+                semaphore.release()
+            handle.agent_slot_acquired = False
         if handle.orchestration_slot_acquired:
             limiter = self.orchestration_limiter
             if limiter is not None:

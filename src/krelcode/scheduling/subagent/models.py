@@ -94,6 +94,7 @@ class AgentHandle:
     agent_contract: Optional[AgentContract] = None
     global_slot_acquired: bool = False
     orchestration_slot_acquired: bool = False
+    agent_slot_acquired: bool = False
     #: 是否经运行时编排（False = 回落裸任务路径，SDK/单测场景）
     orchestrated: bool = False
     #: 工作流并行节点：直接在当前进程起子代理循环，不再提交子 runtime task

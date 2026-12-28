@@ -27,6 +27,7 @@ from .contracts import STATUS_RUNNING
 from .control import AgentControl
 from .definition import AgentDefinitionManager
 from .delegation_runtime import render_delegation_task
+from .limits import AgentQuota, agent_quota_for
 from .feed import AgentFeed
 from .instructions import build_subagent_instructions, inherited_memory_fragment
 from .models import AgentHandle, build_subagent_system_prompt
@@ -72,6 +73,8 @@ class SubagentSpawnRuntimeMixin:
     feed_max_entries: int
     feed_max_entry_chars: int
     checkpoint_request: Optional[Callable[..., object]] = None
+    default_agent_quota: AgentQuota
+    agent_quotas: dict[str, AgentQuota]
 
     async def _on_child_event(self, handle: AgentHandle, event: Any) -> None:
         raise NotImplementedError
@@ -149,6 +152,11 @@ class SubagentSpawnRuntimeMixin:
             scope.tool_context.workspace_root,
             redactor=self.redactor.redact if self.redactor is not None else None,
         )
+        quota = agent_quota_for(
+            preparation.definition_name,
+            self.agent_quotas,
+            self.default_agent_quota,
+        )
         loop = AgentLoop(
             llm=preparation.child_llm,
             registry=ToolRegistry(scope.tools),
@@ -156,6 +164,10 @@ class SubagentSpawnRuntimeMixin:
             policy=self.policy,
             bus=child_bus,
             max_steps=self.max_steps,
+            token_budget=(
+                quota.max_tokens_per_task
+                if quota.max_tokens_per_task > 0 else None
+            ),
             context_manager=(
                 ContextManager(
                     preparation.child_llm, max_tokens=self.context_budget)

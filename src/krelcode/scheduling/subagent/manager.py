@@ -9,7 +9,7 @@ from krelcode.core.layout import WorkspaceLayout
 from krelcode.contracts.orchestration_limiter import OrchestrationLimiterPort
 import asyncio
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from krelcode.decision.agent.prompt.fragments import PromptFragment
 from krelcode.decision.agent.turn.entry.loop import DEFAULT_MAX_STEPS
@@ -28,6 +28,7 @@ from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.contracts.delegation import DelegationContract, DelegationParentContext
 from krelcode.contracts.delegation_verification import DelegationGrantStorePort
 from .definition import AgentDefinitionManager
+from .limits import AgentQuota
 from .models import AgentHandle
 from .manager_reads import MemoryStorePort, SubagentReadMixin
 from .orchestration import SubagentOrchestrationMixin
@@ -73,6 +74,8 @@ class SubagentManager(
         artifact_store: Optional[ArtifactStorePort] = None,
         delegation_grants: Optional[DelegationGrantStorePort] = None,
         max_concurrent: int = 8,
+        default_agent_quota: Optional[AgentQuota] = None,
+        agent_quotas: Optional[Mapping[str, AgentQuota]] = None,
     ) -> None:
         self.llm = llm
         self.tool_factory = tool_factory
@@ -106,6 +109,9 @@ class SubagentManager(
             delegation_grants or _MemoryDelegationGrantStore())
         self.max_concurrent = max(1, int(max_concurrent))
         self._spawn_slots = asyncio.Semaphore(self.max_concurrent)
+        self.default_agent_quota = default_agent_quota or AgentQuota()
+        self.agent_quotas: dict[str, AgentQuota] = dict(agent_quotas or {})
+        self._agent_semaphores: dict[str, asyncio.Semaphore] = {}
         self.orchestration_limiter: Optional[OrchestrationLimiterPort] = None  # None = 不限制
         self._handles: Dict[str, AgentHandle] = {}
         self._counter = 0

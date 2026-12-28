@@ -456,6 +456,14 @@ window_seconds = 60                  # 滑动窗口秒数
 provider_max_requests_per_minute = 60     # 每个 provider 独立请求速率上限（0 关闭）
 provider_max_tokens_per_minute = 200000   # 每个 provider 独立 token 速率上限（0 关闭）
 priority_reserve_ratio = 0.2         # 为高优先级保留的并发/请求/token 配额比例；0 关闭
+agent_max_concurrent = 8             # 每个 agent definition 的并发上限（0 不限）
+agent_max_tokens_per_task = 0        # 每个 agent definition 单任务 token 预算（0 继承）
+agent_max_cost_usd_per_task = 0      # 每个 agent definition 单任务成本预算（0 继承）
+
+# [gateway.quota.agents.reviewer] # 可选：按 agent definition 覆盖默认额度
+# max_concurrent = 1
+# max_tokens_per_task = 50000
+# max_cost_usd_per_task = 0.5
 
 [environment]
 strict_contract = true               # Contract 能力不满足时 fail-closed

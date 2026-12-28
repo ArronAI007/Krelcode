@@ -30,6 +30,7 @@ from .authority import (
 )
 from .definition import AgentDefinition, AgentDefinitionManager
 from .delegation_runtime import build_delegation_contract, prepare_delegation_runtime
+from .limits import AgentQuota, agent_quota_for, cap_application_budget
 from .manager_reads import MemoryEntryPort
 from .models import AgentHandle
 from .sidechain import SidechainStore
@@ -76,6 +77,8 @@ class SubagentSpawnMixin(SubagentSpawnRuntimeMixin):
     feed_max_entries: int
     feed_max_entry_chars: int
     checkpoint_request: Optional[Callable[..., object]] = None
+    default_agent_quota: AgentQuota
+    agent_quotas: dict[str, AgentQuota]
 
     def _relevant_memory(self, task: str) -> tuple[MemoryEntryPort, ...]:
         raise NotImplementedError
@@ -117,6 +120,15 @@ class SubagentSpawnMixin(SubagentSpawnRuntimeMixin):
                 task_shape=TaskShape.MULTI_AGENT,
             )
         )
+        if contract is None:
+            quota = agent_quota_for(
+                str(definition or "").strip()
+                or DEFAULT_BUILTIN_SUBAGENT_NAME,
+                self.agent_quotas,
+                self.default_agent_quota,
+            )
+            application_request = cap_application_budget(
+                application_request, quota)
         contract = contract or build_delegation_contract(
             task=task,
             parent=parent_context,

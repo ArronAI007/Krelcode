@@ -56,6 +56,7 @@ from krelcode.core.settings import Settings
 from krelcode.execution.tools.catalog_profiles import apply_catalog_policy, configured_tool_names
 from krelcode.extensions import ExtensionRecord
 from krelcode.execution.plugins import PluginRecord
+from krelcode.scheduling.subagent.limits import AgentQuota
 from krelcode.scheduling.subagent.sidechain import SidechainStore
 from .foundation import build_runtime_foundation
 from .providers import gateway_quota_of
@@ -295,10 +296,36 @@ async def build_loop(
         daemon_manager.prompt_calibrations = tuple(prompt_calibrations)
         manager = cast(_SubagentManagerPort, daemon_manager)
     else:
+        quota_settings = Settings.from_config(config).gateway.quota
+        default_agent_quota = AgentQuota(
+            max_concurrent=quota_settings.agent_max_concurrent,
+            max_tokens_per_task=quota_settings.agent_max_tokens_per_task,
+            max_cost_usd_per_task=(
+                quota_settings.agent_max_cost_usd_per_task),
+        )
+        agent_quotas = {
+            name: AgentQuota(
+                max_concurrent=(
+                    override.max_concurrent
+                    if override.max_concurrent is not None
+                    else default_agent_quota.max_concurrent),
+                max_tokens_per_task=(
+                    override.max_tokens_per_task
+                    if override.max_tokens_per_task is not None
+                    else default_agent_quota.max_tokens_per_task),
+                max_cost_usd_per_task=(
+                    override.max_cost_usd_per_task
+                    if override.max_cost_usd_per_task is not None
+                    else default_agent_quota.max_cost_usd_per_task),
+            )
+            for name, override in quota_settings.agent_limits.items()
+        }
         manager = cast(
             _SubagentManagerPort,
             SubagentManager(
                 llm=llm,
+                default_agent_quota=default_agent_quota,
+                agent_quotas=agent_quotas,
                 tool_factory=child_tool_factory,
                 tool_context=tool_context,
                 policy=approval_policy,
