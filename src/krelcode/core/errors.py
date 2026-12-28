@@ -50,6 +50,7 @@ class LLMErrorKind(str, Enum):
     PERMISSION = "permission"
     INVALID_REQUEST = "invalid_request"
     CONTEXT_LENGTH = "context_length"
+    CONTENT_MODERATION = "content_moderation"
     SERVER_TRANSIENT = "server_transient"
     NETWORK_UNKNOWN = "network_unknown"
     PROTOCOL_ERROR = "protocol_error"

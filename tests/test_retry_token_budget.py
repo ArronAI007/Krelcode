@@ -218,3 +218,70 @@ def test_retry_count_is_hard_capped_at_ten_everywhere() -> None:
     )
     assert gateway.max_total_attempts == 11
     assert gateway.max_attempts_per_target == 11
+
+
+def test_error_policy_moderation_and_json_parse_rules() -> None:
+    from krelcode.core.errors import LLMError, LLMErrorKind
+    from krelcode.decision.llm.error_policy import classify_llm_error
+    from krelcode.decision.llm.streaming import LLMStreamProtocolError
+
+    moderation = classify_llm_error(
+        LLMHTTPError(400, "content policy violation: refused"))
+    assert moderation.kind is LLMErrorKind.CONTENT_MODERATION
+    assert moderation.retryable is False
+    assert moderation.fallback_allowed is False
+    assert moderation.terminal is True
+
+    json_error = classify_llm_error(
+        LLMError("[mock] SSE data 非法 JSON: {bad"))
+    assert json_error.kind is LLMErrorKind.PROTOCOL_ERROR
+    assert json_error.retryable is True
+    assert json_error.fallback_allowed is True
+
+    stream_json = classify_llm_error(
+        LLMStreamProtocolError("json parse failed"))
+    assert stream_json.kind is LLMErrorKind.PROTOCOL_ERROR
+    assert stream_json.retryable is True
+
+    committed = classify_llm_error(
+        LLMError("malformed json response"), committed=True)
+    assert committed.retryable is False
+    assert committed.terminal is True
+
+
+def test_retry_rule_matrix_matches_implementation() -> None:
+    from krelcode.core.errors import LLMErrorKind, LLMHTTPError
+    from krelcode.decision.llm.error_policy import (
+        budget_exhausted,
+        classify_llm_error,
+    )
+
+    timeout = classify_llm_error(TimeoutError("timed out"))
+    assert timeout.kind is LLMErrorKind.NETWORK_UNKNOWN
+    assert timeout.retryable is True
+
+    rate_limit = classify_llm_error(
+        LLMHTTPError(429, "rate limited", headers={"retry-after": "3"}))
+    assert rate_limit.kind is LLMErrorKind.RATE_LIMITED
+    assert rate_limit.retryable is True
+    assert rate_limit.retry_after_seconds == 3.0
+
+    unavailable = classify_llm_error(LLMHTTPError(503, "unavailable"))
+    assert unavailable.kind is LLMErrorKind.SERVER_TRANSIENT
+    assert unavailable.retryable is True
+    assert unavailable.fallback_allowed is True
+
+    auth = classify_llm_error(LLMHTTPError(401, "invalid api key"))
+    assert auth.kind is LLMErrorKind.AUTH
+    assert auth.retryable is False
+    assert auth.terminal is True
+
+    invalid = classify_llm_error(LLMHTTPError(400, "bad request"))
+    assert invalid.kind is LLMErrorKind.INVALID_REQUEST
+    assert invalid.retryable is False
+    assert invalid.terminal is True
+
+    budget = budget_exhausted("token budget exhausted")
+    assert budget.kind is LLMErrorKind.BUDGET_EXHAUSTED
+    assert budget.retryable is False
+    assert budget.terminal is True

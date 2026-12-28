@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from krelcode.core.errors import LLMErrorClassification, LLMErrorKind, LLMError, LLMHTTPError
 from .streaming import LLMStreamProtocolError, LLMStreamTruncatedError
@@ -15,6 +16,29 @@ _CONTEXT_MARKERS = (
     "prompt is too long",
     "too many tokens",
     "token limit",
+)
+_JSON_PARSE_MARKERS = (
+    "invalid json",
+    "malformed json",
+    "json parse",
+    "jsonparse",
+    "jsondecode",
+    "json decode",
+    "非法 json",
+    "sse data 非法 json",
+    "json 解析",
+)
+_MODERATION_MARKERS = (
+    "content policy",
+    "content_policy",
+    "content_filter",
+    "content moderation",
+    "moderation",
+    "safety policy",
+    "policy violation",
+    "内容审核",
+    "内容安全",
+    "敏感内容",
 )
 _PROTOCOL_MARKERS = (
     "parse",
@@ -78,17 +102,34 @@ def _base_classification(
     error: BaseException,
 ) -> LLMErrorClassification:
     if isinstance(error, (LLMStreamProtocolError, LLMStreamTruncatedError)):
-        return _protocol_error(reason=str(error))
+        message = str(error).lower()
+        return _protocol_error(
+            reason=str(error),
+            retryable=(
+                isinstance(error, LLMStreamProtocolError)
+                and _contains(message, _JSON_PARSE_MARKERS)
+            ),
+        )
     if isinstance(error, LLMHTTPError):
         return _http_classification(error)
     message = str(error).lower()
+    if _contains(message, _MODERATION_MARKERS):
+        return _content_moderation(reason=str(error))
     if _contains(message, _CONTEXT_MARKERS):
         return _context_length(reason=str(error))
+    if isinstance(error, json.JSONDecodeError):
+        return _protocol_error(reason=str(error), retryable=True)
     if isinstance(error, (asyncio.TimeoutError, TimeoutError)):
         return _network_unknown(reason=str(error) or "timeout")
     if isinstance(error, (ConnectionError, OSError)):
         return _network_unknown(reason=str(error) or type(error).__name__)
     if isinstance(error, LLMError):
+        if isinstance(error, LLMStreamProtocolError) and _contains(
+            message, _JSON_PARSE_MARKERS
+        ):
+            return _protocol_error(reason=str(error), retryable=True)
+        if _contains(message, _JSON_PARSE_MARKERS):
+            return _protocol_error(reason=str(error), retryable=True)
         if _contains(message, _PROTOCOL_MARKERS):
             return _protocol_error(reason=str(error))
         if _contains(message, _NETWORK_MARKERS):
@@ -156,6 +197,8 @@ def _http_classification(error: LLMHTTPError) -> LLMErrorClassification:
             retry_after_seconds=retry_after,
             reason=reason,
         )
+    if _contains(error.body.lower(), _MODERATION_MARKERS):
+        return _content_moderation(status=status, reason=reason)
     if _contains(error.body.lower(), _CONTEXT_MARKERS):
         return _context_length(status=status, reason=reason)
     if 400 <= status < 500:
@@ -174,6 +217,21 @@ def _context_length(
         fallback_allowed=False,
         terminal=True,
         requires_context_compression=True,
+        status=status,
+        reason=reason,
+    )
+
+
+def _content_moderation(
+    *,
+    status: int | None = None,
+    reason: str,
+) -> LLMErrorClassification:
+    return LLMErrorClassification(
+        kind=LLMErrorKind.CONTENT_MODERATION,
+        retryable=False,
+        fallback_allowed=False,
+        terminal=True,
         status=status,
         reason=reason,
     )
@@ -228,10 +286,11 @@ def _protocol_error(
     *,
     status: int | None = None,
     reason: str,
+    retryable: bool = False,
 ) -> LLMErrorClassification:
     return LLMErrorClassification(
         kind=LLMErrorKind.PROTOCOL_ERROR,
-        retryable=False,
+        retryable=retryable,
         fallback_allowed=status is None or 500 <= status < 600,
         terminal=False,
         status=status,
