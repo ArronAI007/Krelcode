@@ -80,7 +80,7 @@ max_unlisted_lines = 800
 "interfaces/ui/diff_review.py" = 899
 "scheduling/gateway/agent.py" = 1130
 "scheduling/gateway/llm.py" = 1924
-"scheduling/gateway/quota.py" = 897
+"scheduling/gateway/quota.py" = 870
 
 [loop_dynamic_access]
 limits = {}

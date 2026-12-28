@@ -15,6 +15,7 @@ from krelcode.scheduling.gateway.health import LocalProviderHealth
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
 from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota_models import AdaptiveConcurrencyLimiter
 from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.decision.llm.registry import ProviderSettings, create_provider, resolve_settings
@@ -32,8 +33,25 @@ def _default_log(message: str) -> None:
     print(message)
 
 
+def build_adaptive_concurrency(
+    config: Dict[str, Any],
+) -> AdaptiveConcurrencyLimiter:
+    quota_settings = Settings.from_config(config).gateway.quota
+    return AdaptiveConcurrencyLimiter(
+        enabled=quota_settings.adaptive_concurrency_enabled,
+        min_concurrency=quota_settings.adaptive_min_concurrency,
+        initial_concurrency=quota_settings.adaptive_initial_concurrency,
+        max_concurrency=quota_settings.adaptive_max_concurrency,
+        increase_after_successes=(
+            quota_settings.adaptive_increase_after_successes),
+        decrease_factor=quota_settings.adaptive_decrease_factor,
+    )
+
+
 def build_gateway_quota(
     config: Dict[str, Any],
+    *,
+    adaptive_limiter: AdaptiveConcurrencyLimiter | None = None,
 ) -> Optional[TenantQuotaPort]:
     """Build the shared single-user gateway quota from typed settings."""
     quota_settings = Settings.from_config(config).gateway.quota
@@ -48,6 +66,10 @@ def build_gateway_quota(
             if quota_settings.max_cost_usd_per_task > 0 else None
         ),
     )
+    limiter = (
+        adaptive_limiter
+        or build_adaptive_concurrency(config)
+    )
     return InMemoryTenantQuota(
         policy,
         window_seconds=quota_settings.window_seconds,
@@ -56,6 +78,7 @@ def build_gateway_quota(
         provider_max_tokens_per_minute=(
             quota_settings.provider_max_tokens_per_minute),
         priority_reserve_ratio=quota_settings.priority_reserve_ratio,
+        adaptive_limiter=limiter,
     )
 
 
@@ -160,8 +183,14 @@ def build_llm(
             )
             providers[provider_name] = provider_factory(target_settings)
     quota = build_gateway_quota(config)
+    adaptive = getattr(quota, "adaptive_limiter", None)
     metrics = InMemoryGatewayMetrics()
-    health = LocalProviderHealth()
+    health = LocalProviderHealth(
+        adaptive_limiter=(
+            adaptive if isinstance(adaptive, AdaptiveConcurrencyLimiter)
+            else build_adaptive_concurrency(config)
+        ),
+    )
     gateway = gateway_factory(
         providers,
         default_provider=str(settings.provider),

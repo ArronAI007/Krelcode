@@ -44,6 +44,156 @@ class _ProviderWindow:
     samples: deque[_ProviderSample] = field(default_factory=deque)
 
 
+@dataclass
+class _AdaptiveState:
+    limit: int
+    active: int = 0
+    successes: int = 0
+    consecutive_successes: int = 0
+    rate_limit_events: int = 0
+    timeout_events: int = 0
+    error_events: int = 0
+    total_latency_ms: float = 0.0
+    congestion_rejections: int = 0
+    last_failure_kind: str = ""
+
+
+class AdaptiveConcurrencyLimiter:
+    """AIMD provider concurrency controller based on 429/timeout/RTT feedback."""
+
+    _DECREASE_KINDS = frozenset({
+        "rate_limited", "timeout", "network_unknown", "server_transient",
+    })
+
+    def __init__(
+        self,
+        *,
+        enabled: bool = True,
+        min_concurrency: int = 1,
+        initial_concurrency: int = 2,
+        max_concurrency: int = 8,
+        increase_after_successes: int = 3,
+        decrease_factor: float = 0.5,
+    ) -> None:
+        self.enabled = bool(enabled)
+        self.min_concurrency = max(1, int(min_concurrency))
+        self.max_concurrency = max(
+            self.min_concurrency, int(max_concurrency))
+        self.initial_concurrency = min(
+            self.max_concurrency,
+            max(self.min_concurrency, int(initial_concurrency)),
+        )
+        self.increase_after_successes = max(
+            1, int(increase_after_successes))
+        self.decrease_factor = min(
+            0.95, max(0.1, float(decrease_factor)))
+        self._states: dict[str, _AdaptiveState] = {}
+
+    def _state(self, provider: str) -> _AdaptiveState:
+        name = str(provider or "").strip()
+        state = self._states.get(name)
+        if state is None:
+            state = _AdaptiveState(limit=self.initial_concurrency)
+            self._states[name] = state
+        return state
+
+    def effective_limit(self, provider: str) -> int:
+        if not self.enabled:
+            return self.max_concurrency
+        return self._state(provider).limit
+
+    def available(self, provider: str) -> bool:
+        if not self.enabled:
+            return True
+        state = self._state(provider)
+        return state.active < state.limit
+
+    def try_acquire(self, provider: str) -> bool:
+        if not self.enabled:
+            return True
+        state = self._state(provider)
+        if state.active >= state.limit:
+            state.congestion_rejections += 1
+            return False
+        state.active += 1
+        return True
+
+    def release(self, provider: str) -> None:
+        if not self.enabled:
+            return
+        state = self._states.get(str(provider or "").strip())
+        if state is not None and state.active > 0:
+            state.active -= 1
+
+    def record_success(
+        self,
+        provider: str,
+        *,
+        latency_ms: float = 0.0,
+    ) -> None:
+        if not self.enabled:
+            return
+        state = self._state(provider)
+        state.successes += 1
+        state.consecutive_successes += 1
+        state.total_latency_ms += max(0.0, float(latency_ms))
+        if (
+            state.consecutive_successes
+            >= self.increase_after_successes
+            and state.limit < self.max_concurrency
+        ):
+            state.limit = min(self.max_concurrency, state.limit + 1)
+            state.consecutive_successes = 0
+
+    def record_failure(
+        self,
+        provider: str,
+        *,
+        error_kind: str = "",
+    ) -> None:
+        if not self.enabled:
+            return
+        state = self._state(provider)
+        kind = str(error_kind or "").strip().lower()
+        state.error_events += 1
+        state.consecutive_successes = 0
+        state.last_failure_kind = kind
+        if kind == "rate_limited":
+            state.rate_limit_events += 1
+        if kind == "timeout":
+            state.timeout_events += 1
+        if kind in self._DECREASE_KINDS:
+            decreased = int(state.limit * self.decrease_factor)
+            state.limit = max(self.min_concurrency, decreased)
+
+    def snapshot(self, provider: str) -> dict[str, object]:
+        name = str(provider or "").strip()
+        state = self._states.get(name)
+        if state is None:
+            state = _AdaptiveState(limit=self.initial_concurrency)
+        avg_latency = (
+            state.total_latency_ms / state.successes
+            if state.successes else 0.0
+        )
+        return {
+            "provider": name,
+            "enabled": self.enabled,
+            "effective_limit": (
+                self.max_concurrency if not self.enabled else state.limit),
+            "min_concurrency": self.min_concurrency,
+            "max_concurrency": self.max_concurrency,
+            "active": state.active,
+            "successes": state.successes,
+            "consecutive_successes": state.consecutive_successes,
+            "rate_limit_events": state.rate_limit_events,
+            "timeout_events": state.timeout_events,
+            "error_events": state.error_events,
+            "avg_latency_ms": avg_latency,
+            "congestion_rejections": state.congestion_rejections,
+            "last_failure_kind": state.last_failure_kind,
+        }
+
+
 class ProviderRateLimiter:
     """Provider-scoped sliding-window RPM/TPM limiter (personal quota)."""
 
@@ -199,6 +349,7 @@ class _WindowSnapshot:
 
 
 __all__ = [
+    "AdaptiveConcurrencyLimiter",
     "ProviderRateLimiter",
     "_TenantWindow",
     "_UsageSample",

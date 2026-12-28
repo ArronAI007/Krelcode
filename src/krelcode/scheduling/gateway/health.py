@@ -11,6 +11,7 @@ from krelcode.core.circuit_breaker import (
     CircuitBreakerSnapshot,
     CircuitState,
 )
+from .quota_models import AdaptiveConcurrencyLimiter
 
 
 class LocalProviderHealth(ProviderHealthPort):
@@ -32,10 +33,13 @@ class LocalProviderHealth(ProviderHealthPort):
         failure_rate_threshold: float = 0.0,
         window_size: int = 0,
         minimum_calls: int = 5,
+        adaptive_limiter: AdaptiveConcurrencyLimiter | None = None,
     ) -> None:
         self.failure_threshold = max(1, int(failure_threshold))
         self.cooldown_seconds = max(0.0, float(cooldown_seconds))
         self.latency_threshold_ms = max(0.0, float(latency_threshold_ms))
+        self._adaptive = adaptive_limiter or AdaptiveConcurrencyLimiter()
+        self.adaptive_limiter = self._adaptive
         self._breaker = CircuitBreaker(
             CircuitBreakerConfig(
                 failure_threshold=self.failure_threshold,
@@ -59,15 +63,25 @@ class LocalProviderHealth(ProviderHealthPort):
         *,
         latency_ms: float = 0.0,
     ) -> None:
-        self._breaker.record_success(
-            _name(provider), latency_ms=latency_ms)
+        name = _name(provider)
+        self._breaker.record_success(name, latency_ms=latency_ms)
+        self._adaptive.record_success(name, latency_ms=latency_ms)
 
     def record_failure(
         self,
         provider: str,
         error: BaseException,
     ) -> None:
-        self._breaker.record_failure(_name(provider), error)
+        name = _name(provider)
+        self._breaker.record_failure(name, error)
+        self._adaptive.record_failure(
+            name, error_kind=_failure_kind(error))
+
+    def adaptive_snapshot(self, provider: str) -> dict[str, object]:
+        return self._adaptive.snapshot(_name(provider))
+
+    def adaptive_effective_limit(self, provider: str) -> int:
+        return self._adaptive.effective_limit(_name(provider))
 
     def routing_score(self, provider: str) -> tuple[float, float, float]:
         snap = self._breaker.snapshot(_name(provider))
@@ -93,6 +107,20 @@ class LocalProviderHealth(ProviderHealthPort):
 
 def _name(provider: str) -> str:
     return str(provider or "").strip()
+
+
+def _failure_kind(error: BaseException) -> str:
+    status = getattr(error, "status", None)
+    if status == 429:
+        return "rate_limited"
+    if isinstance(error, TimeoutError) or "timeout" in type(
+        error).__name__.lower():
+        return "timeout"
+    if isinstance(status, int) and status >= 500:
+        return "server_transient"
+    if status is None and "network" in str(error).lower():
+        return "network_unknown"
+    return type(error).__name__.lower()
 
 
 def _coerce_clock(

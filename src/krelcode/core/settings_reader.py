@@ -44,6 +44,12 @@ class GatewayQuotaSettings:
     agent_max_cost_usd_per_task: float = 0.0
     agent_limits: Mapping[str, AgentQuotaOverride] = field(
         default_factory=dict)
+    adaptive_concurrency_enabled: bool = True
+    adaptive_min_concurrency: int = 1
+    adaptive_initial_concurrency: int = 2
+    adaptive_max_concurrency: int = 8
+    adaptive_increase_after_successes: int = 3
+    adaptive_decrease_factor: float = 0.5
 
     @classmethod
     def from_config(
@@ -90,6 +96,19 @@ class GatewayQuotaSettings:
             agent_max_cost_usd_per_task=max(
                 0.0, r.real("agent_max_cost_usd_per_task", 0.0)),
             agent_limits=agent_limits,
+            adaptive_concurrency_enabled=r.flag(
+                "adaptive_concurrency_enabled", True),
+            adaptive_min_concurrency=max(
+                1, r.number("adaptive_min_concurrency", 1)),
+            adaptive_initial_concurrency=max(
+                1, r.number("adaptive_initial_concurrency", 2)),
+            adaptive_max_concurrency=max(
+                1, r.number("adaptive_max_concurrency", 8)),
+            adaptive_increase_after_successes=max(
+                1, r.number("adaptive_increase_after_successes", 3)),
+            adaptive_decrease_factor=min(
+                0.95, max(
+                    0.1, r.real("adaptive_decrease_factor", 0.5))),
         )
 
 

@@ -465,6 +465,13 @@ agent_max_cost_usd_per_task = 0      # 每个 agent definition 单任务成本�
 # max_tokens_per_task = 50000
 # max_cost_usd_per_task = 0.5
 
+adaptive_concurrency_enabled = true     # 按 provider 观测 429/超时/RTT 自适应并发
+adaptive_min_concurrency = 1
+adaptive_initial_concurrency = 2
+adaptive_max_concurrency = 8
+adaptive_increase_after_successes = 3   # 连续成功 N 次后 AIMD +1
+adaptive_decrease_factor = 0.5          # 429/超时/瞬态错误后并发乘性下降
+
 [environment]
 strict_contract = true               # Contract 能力不满足时 fail-closed
 template = "local"                   # local | shell | code | aio

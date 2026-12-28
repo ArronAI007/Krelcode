@@ -6,9 +6,11 @@ import math
 import threading
 from typing import TYPE_CHECKING
 
+from krelcode.contracts.attribution import UsageAttribution
 from krelcode.contracts.budget import (
     BudgetGrant,
     BudgetGuarantee,
+    BudgetPressureSignal,
     BudgetReconciliationRecord,
     BudgetScopeKind,
     BudgetScopeRef,
@@ -22,7 +24,11 @@ from krelcode.contracts.gateway_decision import (
     TenantQuota,
 )
 from krelcode.contracts.gateway_decision import GatewayLayer, QuotaReservation
-from .quota_models import ProviderRateLimiter, _TenantWindow
+from .quota_models import (
+    AdaptiveConcurrencyLimiter,
+    ProviderRateLimiter,
+    _TenantWindow,
+)
 
 class _QuotaScopeMixin:
     quota: TenantQuota
@@ -31,7 +37,9 @@ class _QuotaScopeMixin:
     _grants: dict[str, BudgetGrant]
     _scope_totals: dict[str, tuple[int, float]]
     _provider_limiter: ProviderRateLimiter
+    _adaptive_limiter: AdaptiveConcurrencyLimiter | None
     priority_reserve_ratio: float
+    window_seconds: float
 
     if TYPE_CHECKING:
         def _find_locked(
@@ -68,6 +76,44 @@ class _QuotaScopeMixin:
             source: str = "gateway",
             observed_at: float = 0.0,
         ) -> QuotaReservation: ...
+
+    def _reserve_adaptive_concurrency_locked(
+        self,
+        provider: str,
+        *,
+        layer: GatewayLayer,
+        tenant: str,
+        guarantee: BudgetGuarantee,
+        metadata: dict[str, object],
+    ) -> GatewayDecision | None:
+        limiter = self._adaptive_limiter
+        name = str(provider or "").strip()
+        if limiter is None or not name:
+            return None
+        if limiter.try_acquire(name):
+            return None
+        return self._deny(
+            layer,
+            tenant,
+            f"provider {name} 自适应并发上限已满",
+            remaining=0,
+            guarantee=guarantee,
+            metadata={
+                **metadata,
+                "provider": name,
+                "effective_limit": limiter.effective_limit(name),
+            },
+            route="quota:adaptive_concurrency",
+        )
+
+    def adaptive_concurrency_snapshot(
+        self,
+        provider: str,
+    ) -> dict[str, object]:
+        limiter = self._adaptive_limiter
+        if limiter is None:
+            return {"provider": str(provider or ""), "enabled": False}
+        return limiter.snapshot(provider)
 
     def _priority_limits_locked(
         self,
@@ -109,12 +155,13 @@ class _QuotaScopeMixin:
         remaining: int | None,
         guarantee: BudgetGuarantee = BudgetGuarantee.SOFT_BUDGET,
         metadata: dict[str, object] | None = None,
+        route: str = "",
     ) -> GatewayDecision:
         return GatewayDecision(
             layer=layer,
             allowed=False,
             reason=reason,
-            route=f"tenant:{tenant}",
+            route=route or f"tenant:{tenant}",
             quota_remaining=remaining,
             budget_guarantee=guarantee,
             metadata={"tenant_id": tenant, **(metadata or {})},
@@ -420,5 +467,59 @@ class _QuotaScopeMixin:
             if item.parent_reservation_id == request_id
         ]
 
+
+    def _budget_pressure_signals(
+        self,
+        *,
+        requests: int,
+        used_tokens: int,
+        requested_cost: float,
+        prior_task_cost: float,
+        attribution: UsageAttribution,
+        guarantee: BudgetGuarantee,
+    ) -> tuple[BudgetPressureSignal, ...]:
+        request_ratio = 1.0 - (
+            requests / self.quota.max_requests_per_minute)
+        token_ratio = 1.0 - (
+            used_tokens / self.quota.max_tokens_per_minute)
+        request_rate = requests / self.window_seconds
+        token_rate = used_tokens / self.window_seconds
+        signals = [
+            BudgetPressureSignal(
+                dimension="request_window",
+                remaining_ratio=request_ratio,
+                estimated_exhaustion_seconds=(
+                    max(0, self.quota.max_requests_per_minute - requests)
+                    / request_rate
+                    if request_rate > 0 else None
+                ),
+                source="gateway",
+                attribution=attribution,
+                guarantee=guarantee,
+            ),
+            BudgetPressureSignal(
+                dimension="token_window",
+                remaining_ratio=token_ratio,
+                estimated_exhaustion_seconds=(
+                    max(0, self.quota.max_tokens_per_minute - used_tokens)
+                    / token_rate
+                    if token_rate > 0 else None
+                ),
+                source="gateway",
+                attribution=attribution,
+                guarantee=guarantee,
+            ),
+        ]
+        task_limit = self.quota.max_cost_usd_per_task
+        if task_limit is not None and task_limit > 0:
+            signals.append(BudgetPressureSignal(
+                dimension="task_cost",
+                remaining_ratio=(
+                    1.0 - (prior_task_cost + requested_cost) / task_limit),
+                source="gateway",
+                attribution=attribution,
+                guarantee=guarantee,
+            ))
+        return tuple(signals)
 
 __all__ = ["_QuotaScopeMixin"]

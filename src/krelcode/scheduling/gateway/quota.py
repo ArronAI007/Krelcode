@@ -20,6 +20,7 @@ from krelcode.contracts.concurrency import ConcurrencySnapshot
 from krelcode.contracts.gateway_decision import QuotaReservationDenied, QuotaReservationScope, QuotaReservationStatus, TenantQuota, GatewayDecision, GatewayLayer, QuotaReservation
 from krelcode.contracts.gateway_ports import TenantQuotaPort
 from .quota_models import (
+    AdaptiveConcurrencyLimiter,
     ProviderRateLimiter,
     _TenantWindow,
     _UsageSample,
@@ -51,6 +52,7 @@ class InMemoryTenantQuota(
         provider_max_tokens_per_minute: int = 0,
         provider_limits: Mapping[str, tuple[int, int]] | None = None,
         priority_reserve_ratio: float = 0.0,
+        adaptive_limiter: AdaptiveConcurrencyLimiter | None = None,
     ) -> None:
         self.quota = quota or TenantQuota()
         self.window_seconds = max(1.0, float(window_seconds))
@@ -63,6 +65,7 @@ class InMemoryTenantQuota(
             grant.scope.key: grant for grant in grants
         }
         self._scope_totals: dict[str, tuple[int, float]] = {}
+        self._adaptive_limiter = adaptive_limiter
         self._lock = threading.RLock()
         self._provider_limiter = ProviderRateLimiter(
             max_requests_per_minute=provider_max_requests_per_minute,
@@ -71,6 +74,10 @@ class InMemoryTenantQuota(
             limits=provider_limits,
             clock=self._now,
         )
+    @property
+    def adaptive_limiter(self) -> AdaptiveConcurrencyLimiter | None:
+        return self._adaptive_limiter
+
     def concurrency_snapshot(self) -> ConcurrencySnapshot:
         """Report Gateway admission concurrency without Runtime task counts."""
         with self._lock:
@@ -102,6 +109,7 @@ class InMemoryTenantQuota(
         attribution: UsageAttribution | None = None,
         priority: str = "normal",
         scheduling_class: str = "normal",
+        provider: str = "",
     ) -> GatewayDecision:
         tenant = str(tenant_id or "local").strip() or "local"
         reserved_guarantee = (
@@ -224,6 +232,15 @@ class InMemoryTenantQuota(
                         remaining=None,
                         guarantee=reserved_guarantee,
                     )
+            adaptive_denied = self._reserve_adaptive_concurrency_locked(
+                provider,
+                layer=resolved_layer,
+                tenant=tenant,
+                guarantee=reserved_guarantee,
+                metadata=priority_meta,
+            )
+            if adaptive_denied is not None:
+                return adaptive_denied
             reservation_id = f"quota-{uuid.uuid4().hex[:16]}"
             window.active += 1
             sample = _UsageSample(
@@ -240,6 +257,7 @@ class InMemoryTenantQuota(
                 reservation_id=reservation_id,
                 tenant_id=tenant,
                 layer=resolved_layer,
+                provider=str(provider or "").strip(),
                 estimated_tokens=requested_tokens,
                 estimated_cost_usd=requested_cost,
                 max_billable_tokens=(
@@ -471,6 +489,7 @@ class InMemoryTenantQuota(
                 ))
             self._check_provider_rate_locked(
                 provider, reserved_tokens, guarantee=resolved_guarantee)
+            adaptive_acquired = False
             try:
                 decision = self.reserve(
                     tenant,
@@ -485,9 +504,11 @@ class InMemoryTenantQuota(
                     attribution=attribution,
                     priority=priority,
                     scheduling_class=scheduling_class,
+                    provider=provider,
                 )
                 if not decision.allowed:
                     raise QuotaReservationDenied(decision)
+                adaptive_acquired = bool(provider)
                 reservation_id = str(
                     decision.metadata.get("reservation_id") or "")
                 window = self._windows.get(window_key)
@@ -555,6 +576,11 @@ class InMemoryTenantQuota(
                     provider, reserved_tokens, reservation_id)
                 return request
             except BaseException:
+                if (
+                    adaptive_acquired
+                    and self._adaptive_limiter is not None
+                ):
+                    self._adaptive_limiter.release(provider)
                 if window_state is None:
                     self._windows.pop(window_key, None)
                 else:
@@ -822,59 +848,6 @@ class InMemoryTenantQuota(
             except (TypeError, ValueError):
                 pass
         return time.monotonic()
-    def _budget_pressure_signals(
-        self,
-        *,
-        requests: int,
-        used_tokens: int,
-        requested_cost: float,
-        prior_task_cost: float,
-        attribution: UsageAttribution,
-        guarantee: BudgetGuarantee,
-    ) -> tuple[BudgetPressureSignal, ...]:
-        request_ratio = 1.0 - (
-            requests / self.quota.max_requests_per_minute)
-        token_ratio = 1.0 - (
-            used_tokens / self.quota.max_tokens_per_minute)
-        request_rate = requests / self.window_seconds
-        token_rate = used_tokens / self.window_seconds
-        signals = [
-            BudgetPressureSignal(
-                dimension="request_window",
-                remaining_ratio=request_ratio,
-                estimated_exhaustion_seconds=(
-                    max(0, self.quota.max_requests_per_minute - requests)
-                    / request_rate
-                    if request_rate > 0 else None
-                ),
-                source="gateway",
-                attribution=attribution,
-                guarantee=guarantee,
-            ),
-            BudgetPressureSignal(
-                dimension="token_window",
-                remaining_ratio=token_ratio,
-                estimated_exhaustion_seconds=(
-                    max(0, self.quota.max_tokens_per_minute - used_tokens)
-                    / token_rate
-                    if token_rate > 0 else None
-                ),
-                source="gateway",
-                attribution=attribution,
-                guarantee=guarantee,
-            ),
-        ]
-        task_limit = self.quota.max_cost_usd_per_task
-        if task_limit is not None and task_limit > 0:
-            signals.append(BudgetPressureSignal(
-                dimension="task_cost",
-                remaining_ratio=(
-                    1.0 - (prior_task_cost + requested_cost) / task_limit),
-                source="gateway",
-                attribution=attribution,
-                guarantee=guarantee,
-            ))
-        return tuple(signals)
 def normalize_quota_decision(
     decision: object,
     layer: GatewayLayer,

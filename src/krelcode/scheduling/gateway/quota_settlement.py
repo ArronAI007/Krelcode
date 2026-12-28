@@ -18,6 +18,7 @@ from krelcode.contracts.gateway_decision import (
 )
 from krelcode.contracts.gateway_decision import GatewayLayer, QuotaReservation
 from .quota_models import (
+    AdaptiveConcurrencyLimiter,
     ProviderRateLimiter,
     _TenantWindow,
     _UsageSample,
@@ -35,6 +36,7 @@ class _QuotaSettlementMixin:
     _windows: dict[tuple[str, GatewayLayer], _TenantWindow]
     _task_costs: dict[tuple[str, GatewayLayer, str], float]
     _provider_limiter: ProviderRateLimiter
+    _adaptive_limiter: AdaptiveConcurrencyLimiter | None
 
     if TYPE_CHECKING:
         def _find_locked(
@@ -438,6 +440,8 @@ class _QuotaSettlementMixin:
                     actual_cost=actual_cost,
                 )
         if current.provider:
+            if self._adaptive_limiter is not None:
+                self._adaptive_limiter.release(current.provider)
             self._provider_limiter.settle(
                 current.provider,
                 current.reservation_id,
