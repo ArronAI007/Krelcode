@@ -37,9 +37,11 @@ class BudgetLedger:
         self.usage: dict[BudgetDimension, float] = {
             dimension: 0.0 for dimension in BudgetDimension
         }
+        self.retry_token_limit: Optional[int] = budget.retry_token_reserve
+        self.retry_tokens_used = 0
         self.limits: dict[BudgetDimension, Optional[float]] = {
             BudgetDimension.STEPS: _limit(budget.max_steps),
-            BudgetDimension.TOKENS: _limit(budget.max_tokens),
+            BudgetDimension.TOKENS: _limit(budget.execution_token_limit),
             BudgetDimension.COST_USD: _limit(budget.max_cost_usd),
             BudgetDimension.TOOL_CALLS: _limit(budget.max_tool_calls),
             BudgetDimension.SUBAGENTS: _limit(budget.max_subagents),
@@ -59,6 +61,23 @@ class BudgetLedger:
 
     def set_tokens(self, total: int) -> None:
         self.usage[BudgetDimension.TOKENS] = max(0, int(total))
+
+    def retry_tokens_remaining(self) -> Optional[int]:
+        """Remaining retry/reserve token budget for gateway recovery attempts."""
+        if self.retry_token_limit is None:
+            return None
+        return max(0, self.retry_token_limit - self.retry_tokens_used)
+
+    def consume_retry_tokens(self, tokens: int) -> bool:
+        """Charge retry/fallback tokens; return False when reserve is exhausted."""
+        amount = max(0, int(tokens))
+        if self.retry_token_limit is None:
+            return True
+        remaining = self.retry_tokens_remaining()
+        if remaining is None or amount > remaining:
+            return False
+        self.retry_tokens_used += amount
+        return True
 
     def record_llm_usage(
         self,
@@ -130,6 +149,7 @@ class BudgetLedger:
             ask_user_at_soft_limit=self.budget.ask_user_at_soft_limit,
             allow_budget_extension=self.budget.allow_budget_extension,
             budget_extension_ratio=self.budget.budget_extension_ratio,
+            retry_token_ratio=self.budget.retry_token_ratio,
         )
 
     def snapshot(self) -> BudgetSnapshot:

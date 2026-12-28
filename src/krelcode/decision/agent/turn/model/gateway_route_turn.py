@@ -79,6 +79,9 @@ class GatewayRouteTurnMixin:
             "context_cache_epoch": self.routing_tracker.cache_epoch,
             "routing_task_family": self.routing_tracker.task_family,
         })
+        ledger = getattr(self, "budget_ledger", None)
+        if callable(getattr(ledger, "retry_tokens_remaining", None)):
+            metadata["retry_token_budget"] = ledger
         trace = self.observability_trace_context
         set_context(GatewayContext(
             request_id=f"{self._current_turn_id}:{step_id}",

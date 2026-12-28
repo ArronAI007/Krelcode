@@ -75,7 +75,8 @@ class LLMGatewayStreamMixin(LLMGatewayStreamMetricsMixin):
                 if candidate_attempt >= self._max_attempts_for(provider_name):
                     candidate_index += 1
                     continue
-                budget = self._consume_attempt_budget(budget, request)
+                budget = self._consume_attempt_budget(
+                    budget, request, retry=physical_attempt > 0)
                 candidate_attempts[provider_name] = candidate_attempt + 1
                 index = physical_attempt
                 physical_attempt += 1

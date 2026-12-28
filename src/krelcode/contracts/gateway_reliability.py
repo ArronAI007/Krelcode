@@ -33,6 +33,7 @@ class LLMCallBudget:
     attempts_remaining: int = 1
     cost_remaining_usd: float | None = None
     retry_permitted: bool = True
+    retry_tokens_remaining: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "call_id", str(self.call_id or "").strip())
@@ -52,6 +53,12 @@ class LLMCallBudget:
             )
         object.__setattr__(
             self, "retry_permitted", bool(self.retry_permitted))
+        if self.retry_tokens_remaining is not None:
+            object.__setattr__(
+                self,
+                "retry_tokens_remaining",
+                max(0, int(self.retry_tokens_remaining)),
+            )
 
     def consume_attempt(self) -> "LLMCallBudget":
         if self.attempts_remaining <= 0:
@@ -62,6 +69,7 @@ class LLMCallBudget:
             attempts_remaining=self.attempts_remaining - 1,
             cost_remaining_usd=self.cost_remaining_usd,
             retry_permitted=self.retry_permitted,
+            retry_tokens_remaining=self.retry_tokens_remaining,
         )
 
     def consume_cost(self, amount_usd: float) -> "LLMCallBudget":
@@ -76,6 +84,22 @@ class LLMCallBudget:
             attempts_remaining=self.attempts_remaining,
             cost_remaining_usd=self.cost_remaining_usd - amount,
             retry_permitted=self.retry_permitted,
+            retry_tokens_remaining=self.retry_tokens_remaining,
+        )
+
+    def consume_retry_tokens(self, tokens: int) -> "LLMCallBudget":
+        amount = max(0, int(tokens))
+        if self.retry_tokens_remaining is None:
+            return self
+        if amount > self.retry_tokens_remaining:
+            raise ValueError("LLM retry token budget exhausted")
+        return LLMCallBudget(
+            call_id=self.call_id,
+            deadline_at=self.deadline_at,
+            attempts_remaining=self.attempts_remaining,
+            cost_remaining_usd=self.cost_remaining_usd,
+            retry_permitted=self.retry_permitted,
+            retry_tokens_remaining=self.retry_tokens_remaining - amount,
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -85,6 +109,7 @@ class LLMCallBudget:
             "attempts_remaining": self.attempts_remaining,
             "cost_remaining_usd": self.cost_remaining_usd,
             "retry_permitted": self.retry_permitted,
+            "retry_tokens_remaining": self.retry_tokens_remaining,
         }
 
 

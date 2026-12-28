@@ -125,6 +125,7 @@ class TaskBudget:
     ask_user_at_soft_limit: bool = True
     allow_budget_extension: bool = True
     budget_extension_ratio: float = 0.5
+    retry_token_ratio: float = 0.12
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -171,6 +172,27 @@ class TaskBudget:
             "budget_extension_ratio",
             min(10.0, max(0.1, float(self.budget_extension_ratio))),
         )
+        object.__setattr__(
+            self,
+            "retry_token_ratio",
+            min(0.15, max(0.10, float(self.retry_token_ratio))),
+        )
+
+    @property
+    def retry_token_reserve(self) -> Optional[int]:
+        """Tokens reserved from max_tokens for retry/fallback attempts (10-15%)."""
+        if self.max_tokens is None:
+            return None
+        reserve = int(round(self.max_tokens * self.retry_token_ratio))
+        return min(self.max_tokens, max(1, reserve))
+
+    @property
+    def execution_token_limit(self) -> Optional[int]:
+        """Token allowance for normal execution after carving the retry reserve."""
+        if self.max_tokens is None:
+            return None
+        reserve = self.retry_token_reserve or 0
+        return max(0, self.max_tokens - reserve)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -185,10 +207,12 @@ class TaskBudget:
             "ask_user_at_soft_limit": self.ask_user_at_soft_limit,
             "allow_budget_extension": self.allow_budget_extension,
             "budget_extension_ratio": self.budget_extension_ratio,
+            "retry_token_ratio": self.retry_token_ratio,
         }
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object]) -> "TaskBudget":
+        retry_ratio = _coerce_optional_float(raw.get("retry_token_ratio"))
         return cls(
             max_steps=_coerce_optional_int(raw.get("max_steps")),
             max_tokens=_coerce_optional_int(raw.get("max_tokens")),
@@ -206,6 +230,9 @@ class TaskBudget:
                 raw.get("allow_budget_extension", True)),
             budget_extension_ratio=_coerce_optional_float(
                 raw.get("budget_extension_ratio")) or 0.5,
+            retry_token_ratio=(
+                retry_ratio if retry_ratio is not None else 0.12
+            ),
         )
 
 

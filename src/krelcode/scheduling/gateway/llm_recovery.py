@@ -53,7 +53,8 @@ class LLMGatewayRecoveryMixin:
                         if committed else classification.reason
                     ),
                 )
-            budget_problem = self._attempt_budget_problem(budget, request)
+            budget_problem = self._attempt_budget_problem(
+                budget, request, retry=True)
             if (
                 budget_problem is not None
                 and (classification.retryable or classification.fallback_allowed)

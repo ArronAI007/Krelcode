@@ -42,6 +42,7 @@ class LLMGatewayBudgetMixin:
             attempts = metadata.get(
                 "attempts_remaining", self.max_total_attempts)
             cost = metadata.get("cost_remaining_usd")
+            retry_tokens = self._retry_tokens_initial(context)
             return LLMCallBudget(
                 call_id=str(
                     metadata.get("call_id") or context.request_id),
@@ -54,6 +55,7 @@ class LLMGatewayBudgetMixin:
                 ),
                 retry_permitted=bool(
                     metadata.get("retry_permitted", True)),
+                retry_tokens_remaining=retry_tokens,
             )
 
 
@@ -461,12 +463,36 @@ class LLMGatewayBudgetMixin:
             return tuple(scopes)
 
 
+        def _retry_tokens_initial(self, context: GatewayContext) -> Optional[int]:
+            budget_port = context.metadata.get("retry_token_budget")
+            getter = getattr(budget_port, "retry_tokens_remaining", None)
+            if callable(getter):
+                try:
+                    remaining = getter()
+                except Exception:
+                    remaining = None
+                if remaining is not None:
+                    return max(0, int(remaining))
+            reserve = context.budget.retry_token_reserve
+            return reserve
+
+        @staticmethod
+        def _retry_token_cost(request: LLMGatewayRequest) -> int:
+            estimated = (
+                int(request.estimated_input_tokens)
+                + int(request.estimated_output_tokens)
+            )
+            return max(1, estimated)
+
         def _consume_attempt_budget(
             self,
             budget: LLMCallBudget,
             request: LLMGatewayRequest,
+            *,
+            retry: bool = False,
         ) -> LLMCallBudget:
-            classification = self._attempt_budget_problem(budget, request)
+            classification = self._attempt_budget_problem(
+                budget, request, retry=retry)
             if classification is not None:
                 raise LLMGatewayBudgetExhausted(classification)
             consumed = budget.consume_attempt()
@@ -475,6 +501,19 @@ class LLMGatewayBudgetMixin:
                 and request.estimated_cost_usd > 0
             ):
                 consumed = consumed.consume_cost(request.estimated_cost_usd)
+            if retry and consumed.retry_tokens_remaining is not None:
+                needed = self._retry_token_cost(request)
+                budget_port = request.context.metadata.get("retry_token_budget")
+                consumer = getattr(budget_port, "consume_retry_tokens", None)
+                if callable(consumer):
+                    try:
+                        accepted = bool(consumer(needed))
+                    except Exception:
+                        accepted = False
+                    if not accepted:
+                        raise LLMGatewayBudgetExhausted(_budget_exhausted(
+                            "LLM retry token budget exhausted"))
+                consumed = consumed.consume_retry_tokens(needed)
             return consumed
 
 
@@ -482,6 +521,8 @@ class LLMGatewayBudgetMixin:
             self,
             budget: LLMCallBudget,
             request: LLMGatewayRequest,
+            *,
+            retry: bool = False,
         ) -> Optional[LLMErrorClassification]:
             if (
                 budget.deadline_at is not None
@@ -495,6 +536,10 @@ class LLMGatewayBudgetMixin:
                 and request.estimated_cost_usd > budget.cost_remaining_usd
             ):
                 return _budget_exhausted("LLM cost budget exhausted")
+            if retry and budget.retry_tokens_remaining is not None:
+                if budget.retry_tokens_remaining < self._retry_token_cost(request):
+                    return _budget_exhausted(
+                        "LLM retry token budget exhausted")
             return None
 
 
