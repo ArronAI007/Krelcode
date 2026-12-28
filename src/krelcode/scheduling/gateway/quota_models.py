@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import threading
 from typing import Callable, Mapping
 
 from krelcode.contracts.gateway_decision import QuotaReservation
@@ -88,6 +89,40 @@ class AdaptiveConcurrencyLimiter:
         self.decrease_factor = min(
             0.95, max(0.1, float(decrease_factor)))
         self._states: dict[str, _AdaptiveState] = {}
+        # Shared per-provider retry not-before timestamps.  All gateways that
+        # share this limiter (including per-agent scoped gateways) coordinate
+        # retry starts so concurrent Retry-After waits do not stampede.
+        self._retry_not_before: dict[str, float] = {}
+        self._retry_lock = threading.RLock()
+
+    def reserve_retry_delay(
+        self,
+        provider: str,
+        delay_seconds: float,
+        *,
+        now: float,
+    ) -> float:
+        """Return a staggered retry delay for a provider-wide retry slot.
+
+        The first retry keeps its jittered delay.  Concurrent retries are
+        scheduled strictly after the previous slot with a bounded stagger
+        (5%-10% of the base delay, 50ms..1s) so a burst of agents hitting the
+        same rate limit does not retry in lockstep.
+        """
+        requested = max(0.0, float(delay_seconds))
+        name = str(provider or "").strip()
+        if not name:
+            return requested
+        stagger = min(1.0, max(0.05, requested * 0.1))
+        current = float(now)
+        with self._retry_lock:
+            upcoming = self._retry_not_before.get(name, 0.0)
+            if upcoming <= current:
+                self._retry_not_before[name] = current + requested + stagger
+                return requested
+            scheduled = max(current + requested, upcoming)
+            self._retry_not_before[name] = scheduled + stagger
+            return scheduled - current
 
     def _state(self, provider: str) -> _AdaptiveState:
         name = str(provider or "").strip()

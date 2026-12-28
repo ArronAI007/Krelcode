@@ -73,7 +73,8 @@ def test_retry_uses_retry_after_when_larger_than_backoff():
     provider = RetryingProvider(inner, RetryPolicy(max_retries=2, base_delay=1.0),
                                 sleep=fake_sleep, jitter=lambda: 1.0)
     asyncio.run(collect(provider, [Message.user("q")]))
-    assert delays == [7.0]          # 服务器指定 7s > 退避 1s → 用 7s
+    # 服务器指定 7s > 退避 1s；额外叠加 up-to-10% 抖动防止多代理同步唤醒
+    assert delays == [pytest.approx(7.7)]
 
 
 def test_retry_keeps_backoff_when_retry_after_smaller():
@@ -184,4 +185,5 @@ def test_retry_after_still_overrides_jittered_backoff():
         jitter=lambda: 0.1,
     )
     asyncio.run(collect(provider, [Message.user("q")]))
-    assert delays == [2.0]
+    # base 10*0.1=1 < Retry-After 2，Retry-After 主导后再加 (0.2 * sample)=0.02
+    assert delays == [pytest.approx(2.02)]

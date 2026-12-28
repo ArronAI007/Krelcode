@@ -16,6 +16,7 @@ from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
 from krelcode.contracts.gateway_reliability import GatewayRecoveryEvent
 from krelcode.decision.llm.error_policy import budget_exhausted as _budget_exhausted
+from krelcode.decision.llm.retry import retry_after_jittered_delay
 from krelcode.decision.llm.streaming import StreamRetentionStats
 from .llm_errors import LLMGatewayBudgetExhausted
 
@@ -31,6 +32,7 @@ class LLMGatewayRecoveryMixin:
             budget: LLMCallBudget,
             request: LLMGatewayRequest,
             target_attempt: int,
+            provider_name: str = "",
         ) -> LLMRecoveryDecision:
             if classification.requires_context_compression:
                 return LLMRecoveryDecision(
@@ -79,24 +81,26 @@ class LLMGatewayRecoveryMixin:
                     * (2.0 ** max(0, target_attempt - 1)),
                     self.retry_max_delay_seconds,
                 )
-                delay = self._jittered_retry_delay(delay_cap)
-                if classification.retry_after_seconds is not None:
-                    delay = max(delay, classification.retry_after_seconds)
-                    if (
-                        classification.retry_after_seconds
-                        > self.max_retry_after_seconds
-                    ):
-                        if fallback_ready:
-                            return LLMRecoveryDecision(
-                                classification=classification,
-                                action=LLMRecoveryAction.FALLBACK_TARGET,
-                                reason="retry-after exceeds configured maximum",
-                            )
+                retry_after = classification.retry_after_seconds
+                if (
+                    retry_after is not None
+                    and retry_after > self.max_retry_after_seconds
+                ):
+                    if fallback_ready:
                         return LLMRecoveryDecision(
                             classification=classification,
-                            action=LLMRecoveryAction.FAIL,
+                            action=LLMRecoveryAction.FALLBACK_TARGET,
                             reason="retry-after exceeds configured maximum",
                         )
+                    return LLMRecoveryDecision(
+                        classification=classification,
+                        action=LLMRecoveryAction.FAIL,
+                        reason="retry-after exceeds configured maximum",
+                    )
+                delay = retry_after_jittered_delay(
+                    delay_cap, retry_after, self._jitter())
+                delay = self._schedule_provider_retry(
+                    provider_name, delay)
                 if (
                     budget.deadline_at is not None
                     and self._now() + delay >= budget.deadline_at
@@ -231,6 +235,27 @@ class LLMGatewayRecoveryMixin:
                     ),
                     event.to_dict(),
                 )
+
+
+        def _schedule_provider_retry(
+            self,
+            provider_name: str,
+            delay_seconds: float,
+        ) -> float:
+            """Coordinate retry starts across agents sharing a limiter."""
+            name = str(provider_name or "").strip()
+            if not name:
+                return delay_seconds
+            quota = getattr(self, "quota", None)
+            limiter = getattr(quota, "adaptive_limiter", None)
+            if limiter is None:
+                limiter = getattr(
+                    getattr(self, "health", None), "adaptive_limiter", None)
+            reserve = getattr(limiter, "reserve_retry_delay", None)
+            if callable(reserve):
+                return float(reserve(
+                    name, delay_seconds, now=self._now()))
+            return delay_seconds
 
 
         async def _wait_for_retry(

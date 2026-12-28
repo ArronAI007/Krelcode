@@ -523,6 +523,7 @@ class LLMGatewayStreamMixin(LLMGatewayStreamMetricsMixin):
             budget=budget,
             request=totals.request,
             target_attempt=candidate_attempts[attempt.provider_name],
+            provider_name=attempt.provider_name,
         )
         if recovery.classification.kind is not classification.kind:
             attempt.error_kind = self._enum_value(

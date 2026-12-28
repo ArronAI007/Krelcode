@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
+from krelcode.contracts.gateway_decision import GatewayQuota
+from krelcode.contracts.gateway_reliability import LLMCallBudget
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerConfig,
@@ -17,8 +21,15 @@ from krelcode.decision.llm.base import (
     TextDelta,
     collect,
 )
-from krelcode.decision.llm.retry import StaleCacheProvider
+from krelcode.decision.llm.retry import (
+    StaleCacheProvider,
+    retry_after_jittered_delay,
+)
+from krelcode.core.errors import LLMHTTPError
 from krelcode.core.messages import Message
+from krelcode.scheduling.gateway.llm import LLMGateway
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
+from krelcode.scheduling.gateway.quota_models import AdaptiveConcurrencyLimiter
 
 
 class _SlowProvider:
@@ -139,3 +150,108 @@ def test_stale_cache_provider_does_not_coalesce_different_requests() -> None:
         return inner.calls
 
     assert asyncio.run(scenario()) == 2
+
+
+def test_retry_after_adds_positive_spread_only_when_it_dominates() -> None:
+    assert retry_after_jittered_delay(1.0, 8.0, 0.0) == 8.0
+    assert retry_after_jittered_delay(1.0, 8.0, 1.0) == pytest.approx(8.8)
+    # Jittered backoff already exceeds Retry-After: keep the jittered value.
+    assert retry_after_jittered_delay(10.0, 2.0, 0.5) == 5.0
+
+
+def test_shared_limiter_staggers_retry_slots_per_provider() -> None:
+    limiter = AdaptiveConcurrencyLimiter()
+    first = limiter.reserve_retry_delay("p", 5.0, now=100.0)
+    second = limiter.reserve_retry_delay("p", 5.0, now=100.0)
+    third = limiter.reserve_retry_delay("p", 5.0, now=100.0)
+    other = limiter.reserve_retry_delay("q", 5.0, now=100.0)
+    assert first == 5.0
+    assert second == pytest.approx(5.5)
+    assert third == pytest.approx(6.0)
+    assert other == 5.0
+    # Long after the gate expires the first slot gets its plain delay again.
+    assert limiter.reserve_retry_delay("p", 5.0, now=200.0) == 5.0
+
+
+class _AlternatingRateLimitProvider:
+    name = "primary"
+    model = "primary-model"
+    capabilities = ProviderCapabilities()
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def stream(self, messages, tools=None):
+        self.calls += 1
+        if self.calls % 2 == 1:
+            raise LLMHTTPError(
+                429, "slow down", headers={"retry-after": "5"})
+        yield TextDelta("ok")
+        yield StreamFinished(
+            Message.assistant("ok"),
+            finish_reason="stop",
+            usage={},
+        )
+
+
+def test_agents_sharing_quota_do_not_retry_rate_limit_in_lockstep() -> None:
+    """Two scoped agents share quota/limiter and must get distinct retry slots."""
+    limiter = AdaptiveConcurrencyLimiter(
+        min_concurrency=1, initial_concurrency=4, max_concurrency=4)
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(
+            max_concurrent=8,
+            max_requests_per_minute=100,
+            max_tokens_per_minute=100_000,
+        ),
+        adaptive_limiter=limiter,
+        clock=lambda: 100.0,
+    )
+    provider = _AlternatingRateLimitProvider()
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    def build_gateway() -> LLMGateway:
+        return LLMGateway(
+            {"primary": provider},
+            default_provider="primary",
+            quota=quota,
+            clock=lambda: 100.0,
+            sleep=fake_sleep,
+            jitter=lambda: 1.0,
+            max_total_attempts=3,
+            max_attempts_per_target=2,
+            retry_base_delay_seconds=1.0,
+            retry_max_delay_seconds=30.0,
+        )
+
+    context = GatewayContext(
+        request_id="request-herd",
+        task_id="task-a",
+        metadata={"max_output_tokens": 10, "estimated_cost_usd": 0.0},
+        call_budget=LLMCallBudget(
+            call_id="call-herd",
+            deadline_at=time.time() + 30,
+            attempts_remaining=4,
+            cost_remaining_usd=1.0,
+        ),
+    )
+
+    async def drain(gateway: LLMGateway) -> None:
+        async for _event in gateway.stream(
+            [Message.user("hello")], context=context):
+            pass
+
+    async def scenario() -> None:
+        await drain(build_gateway())
+        await drain(build_gateway())
+
+    asyncio.run(scenario())
+    assert provider.calls == 4
+    assert len(delays) == 2
+    # 5s Retry-After + 10% positive jitter = 5.5s; next shared slot +10% stagger.
+    assert delays[0] == pytest.approx(5.5)
+    assert delays[1] == pytest.approx(6.05)
+    assert delays[1] > delays[0]

@@ -44,6 +44,41 @@ def full_jitter_delay(cap_seconds: float, sample: float) -> float:
     return cap * fraction
 
 
+def retry_after_jittered_delay(
+    backoff_cap_seconds: float,
+    retry_after_seconds: float | None,
+    sample: float,
+) -> float:
+    """Respect Retry-After while desynchronizing concurrent agents.
+
+    Using exactly ``Retry-After`` makes every rate-limited agent wake up at the
+    same instant and stampede the provider again.  When Retry-After dominates
+    the jittered backoff, add a bounded uniform spread after it; all callers
+    still wait at least Retry-After, but no longer retry in lockstep.
+    """
+    base = full_jitter_delay(backoff_cap_seconds, sample)
+    if retry_after_seconds is None:
+        return base
+    requested = max(0.0, float(retry_after_seconds))
+    if base >= requested:
+        return base
+    spread = min(5.0, max(0.1, requested * 0.1))
+    return requested + full_jitter_delay(spread, sample)
+
+
+__all__ = [
+    "MAX_RETRIES",
+    "RETRYABLE_STATUSES",
+    "RETRY_AFTER_HARD_CAP",
+    "RetryPolicy",
+    "RetryingProvider",
+    "StaleCacheProvider",
+    "full_jitter_delay",
+    "is_retryable",
+    "retry_after_jittered_delay",
+]
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
     max_retries: int = 2      # 额外重试次数（总尝试 = 1 + max_retries）
@@ -202,13 +237,14 @@ class RetryingProvider:
                 )
                 if not retryable:
                     raise
-                delay = self._policy.jittered_delay_for(
-                    attempt, self._jitter())
                 retry_after = getattr(e, "retry_after", None)
-                if retry_after is not None:
-                    if retry_after > RETRY_AFTER_HARD_CAP:
-                        raise   # 服务器要求等待过久，快速失败
-                    delay = max(delay, retry_after)   # 尊重服务器指定等待
+                if retry_after is not None and retry_after > RETRY_AFTER_HARD_CAP:
+                    raise   # 服务器要求等待过久，快速失败
+                delay = retry_after_jittered_delay(
+                    self._policy.delay_for(attempt),
+                    retry_after,
+                    self._jitter(),
+                )
                 attempt += 1
                 self.retry_count += 1
                 if self._on_retry is not None:
