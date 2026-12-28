@@ -11,7 +11,7 @@ import pytest
 from krelcode.contracts.gateway_decision import (
     QuotaReservationScope,
     QuotaReservationStatus,
-    TenantQuota,
+    GatewayQuota,
 )
 from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
 from krelcode.contracts.gateway_routing import EndpointRouteDecision, ModelAlias, ModelRouteTarget
@@ -19,7 +19,7 @@ from krelcode.core.messages import ImageRef, Message
 from krelcode.scheduling.gateway.health import LocalProviderHealth
 from krelcode.scheduling.gateway.llm import LLMGateway, LLMGatewayDenied
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.decision.llm.cache import CACHE_MODE_IMPLICIT, CacheCapabilities
 from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, PreparedLLMRequest, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
@@ -123,7 +123,7 @@ async def _drain(
 
 
 def test_request_and_attempt_reservations_are_settled_with_lineage() -> None:
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=2,
         max_requests_per_minute=10,
         max_tokens_per_minute=100,
@@ -164,7 +164,7 @@ def test_request_and_attempt_reservations_are_settled_with_lineage() -> None:
     assert child.status is QuotaReservationStatus.SETTLED
     assert request.actual_tokens == 3
     assert child.actual_tokens == 3
-    assert quota.snapshot("tenant-a")["tokens_in_window"] == 3
+    assert quota.snapshot()["tokens_in_window"] == 3
 
 
 def test_fallback_attempts_have_independent_metadata_and_usage() -> None:
@@ -175,7 +175,7 @@ def test_fallback_attempts_have_independent_metadata_and_usage() -> None:
         {"primary": primary, "fallback": fallback},
         default_provider="primary",
         fallback_providers=("fallback",),
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         metrics=metrics,
     )
 
@@ -202,7 +202,7 @@ def test_fallback_attempts_have_independent_metadata_and_usage() -> None:
 
 def test_missing_provider_usage_is_estimated_not_claimed_as_actual() -> None:
     metrics = InMemoryGatewayMetrics()
-    quota = InMemoryTenantQuota()
+    quota = InMemoryGatewayQuota()
     gateway = LLMGateway(
         {"primary": AttemptProvider("primary", usage={})},
         metrics=metrics,

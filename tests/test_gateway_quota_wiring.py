@@ -9,7 +9,7 @@ import pytest
 
 from krelcode.contracts.gateway_decision import (
     QuotaReservationDenied,
-    TenantQuota,
+    GatewayQuota,
 )
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.gateway_routing_policy import ModelRoutingMode
@@ -35,7 +35,7 @@ from krelcode.scheduling.gateway.audit import InMemoryGatewayAudit
 from krelcode.scheduling.bootstrap.parser import build_parser
 from krelcode.scheduling.gateway.llm import LLMGateway, LLMGatewayDenied
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 
 
 class _Provider:
@@ -80,7 +80,7 @@ def test_gateway_quota_settings_build_and_disable() -> None:
             },
         },
     })
-    assert isinstance(enabled, InMemoryTenantQuota)
+    assert isinstance(enabled, InMemoryGatewayQuota)
     assert enabled.quota.max_concurrent == 3
     assert enabled.quota.max_requests_per_minute == 30
     assert enabled.quota.max_tokens_per_minute == 3000
@@ -98,7 +98,7 @@ def test_build_llm_uses_shared_quota_gateway_for_off_mode() -> None:
     llm = build_llm(args, {})
     assert isinstance(llm, LLMGateway)
     assert llm.routing_mode is ModelRoutingMode.OFF
-    assert isinstance(llm.quota, InMemoryTenantQuota)
+    assert isinstance(llm.quota, InMemoryGatewayQuota)
 
     disabled = build_llm(args, {"gateway": {"quota": {"enabled": False}}})
     assert isinstance(disabled, LLMGateway)
@@ -106,7 +106,7 @@ def test_build_llm_uses_shared_quota_gateway_for_off_mode() -> None:
 
 
 def test_configured_agent_gateway_quota_reuses_shared_instance() -> None:
-    shared = InMemoryTenantQuota(TenantQuota(max_concurrent=1))
+    shared = InMemoryGatewayQuota(GatewayQuota(max_concurrent=1))
     assert configured_agent_gateway_quota(
         enterprise_enabled=False,
         quota=shared,
@@ -115,8 +115,8 @@ def test_configured_agent_gateway_quota_reuses_shared_instance() -> None:
 
 def test_provider_rate_limit_is_independent_and_settles_actual_tokens() -> None:
     now = [0.0]
-    quota = InMemoryTenantQuota(
-        TenantQuota(
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(
             max_concurrent=5,
             max_requests_per_minute=100,
             max_tokens_per_minute=1000,
@@ -127,16 +127,14 @@ def test_provider_rate_limit_is_independent_and_settles_actual_tokens() -> None:
         provider_max_tokens_per_minute=10,
     )
     first = quota.begin_request(
-        "local",
-        request_id="r1",
+                request_id="r1",
         estimated_tokens=4,
         provider="openai",
     )
     assert first.provider == "openai"
     with pytest.raises(QuotaReservationDenied) as denied:
         quota.begin_request(
-            "local",
-            request_id="r2",
+                        request_id="r2",
             estimated_tokens=4,
             provider="openai",
         )
@@ -145,8 +143,7 @@ def test_provider_rate_limit_is_independent_and_settles_actual_tokens() -> None:
 
     # Other providers keep an independent provider window.
     other = quota.begin_request(
-        "local",
-        request_id="r3",
+                request_id="r3",
         estimated_tokens=4,
         provider="anthropic",
     )
@@ -162,8 +159,7 @@ def test_provider_rate_limit_is_independent_and_settles_actual_tokens() -> None:
     # The provider request window expires independently of the global window.
     now[0] = 61.0
     renewed = quota.begin_request(
-        "local",
-        request_id="r4",
+                request_id="r4",
         estimated_tokens=4,
         provider="openai",
     )
@@ -172,8 +168,8 @@ def test_provider_rate_limit_is_independent_and_settles_actual_tokens() -> None:
 
 def test_llm_gateway_provider_quota_denial_is_audited_and_visible() -> None:
     provider = _Provider()
-    quota = InMemoryTenantQuota(
-        TenantQuota(max_concurrent=5),
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(max_concurrent=5),
         provider_max_requests_per_minute=1,
         provider_max_tokens_per_minute=1000,
     )
@@ -207,8 +203,8 @@ def test_llm_gateway_provider_quota_denial_is_audited_and_visible() -> None:
 
 def test_gateway_quota_exhaustion_raises_and_denies_before_provider() -> None:
     provider = _Provider()
-    quota = InMemoryTenantQuota(
-        TenantQuota(
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(
             max_concurrent=1,
             max_requests_per_minute=1,
             max_tokens_per_minute=1000,
@@ -230,7 +226,7 @@ def test_gateway_quota_exhaustion_raises_and_denies_before_provider() -> None:
 
 
 def test_scoped_subagent_gateway_shares_parent_quota() -> None:
-    shared = InMemoryTenantQuota(TenantQuota(max_concurrent=1))
+    shared = InMemoryGatewayQuota(GatewayQuota(max_concurrent=1))
     child_metrics = InMemoryGatewayMetrics()
     wrapped = build_scoped_llm_gateway(
         "reviewer",
@@ -248,8 +244,8 @@ def test_scoped_subagent_gateway_shares_parent_quota() -> None:
 def test_quota_denial_is_audited_with_provider_metadata() -> None:
     audit = InMemoryGatewayAudit()
     provider = _Provider()
-    quota = InMemoryTenantQuota(
-        TenantQuota(max_concurrent=5),
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(max_concurrent=5),
         provider_max_requests_per_minute=1,
         provider_max_tokens_per_minute=1000,
     )

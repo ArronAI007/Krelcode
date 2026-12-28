@@ -14,7 +14,7 @@ from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.messages import Message
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 from krelcode.decision.llm.providers.anthropic import AnthropicProvider
 from krelcode.decision.llm.providers.gemini import GeminiProvider
@@ -255,7 +255,7 @@ def test_client_cancellation_keeps_usage_unknown_and_execution_uncertain() -> No
     gateway = LLMGateway(
         {"stream": provider},
         metrics=metrics,
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
     )
 
     async def run() -> None:

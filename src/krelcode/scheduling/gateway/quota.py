@@ -1,4 +1,4 @@
-"""In-memory tenant quota implementation for gateway admission."""
+"""In-memory single-user gateway quota implementation."""
 
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ from krelcode.contracts.budget import (
 )
 from krelcode.contracts.attribution import UsageAttribution
 from krelcode.contracts.concurrency import ConcurrencySnapshot
-from krelcode.contracts.gateway_decision import QuotaReservationDenied, QuotaReservationScope, QuotaReservationStatus, TenantQuota, GatewayDecision, GatewayLayer, QuotaReservation
-from krelcode.contracts.gateway_ports import TenantQuotaPort
+from krelcode.contracts.gateway_decision import QuotaReservationDenied, QuotaReservationScope, QuotaReservationStatus, GatewayQuota, GatewayDecision, GatewayLayer, QuotaReservation
+from krelcode.contracts.gateway_ports import GatewayQuotaPort
 from .quota_models import (
     AdaptiveConcurrencyLimiter,
     ProviderRateLimiter,
-    _TenantWindow,
+    _GatewayWindow,
     _UsageSample,
     _WindowSnapshot,
 )
@@ -30,20 +30,20 @@ from .quota_scopes import _QuotaScopeMixin
 from .quota_settlement import _QuotaSettlementMixin
 
 
-class InMemoryTenantQuota(
+class InMemoryGatewayQuota(
     _QuotaSettlementMixin,
     _QuotaScopeMixin,
-    TenantQuotaPort,
+    GatewayQuotaPort,
 ):
-    """Bounded per-tenant concurrency, request, token and cost admission.
+    """Bounded single-user concurrency, request, token and cost admission.
 
-    One instance can be shared by a gateway plane.  Separate LLM and MCP
-    gateway instances should receive separate quota instances so a tool call
-    cannot consume a model-token budget.
+    One instance is shared by the gateway planes of one local application.
+    Window state is keyed by gateway layer so a tool call cannot consume the
+    model-token budget.
     """
     def __init__(
         self,
-        quota: TenantQuota | None = None,
+        quota: GatewayQuota | None = None,
         *,
         grants: tuple[BudgetGrant, ...] | list[BudgetGrant] = (),
         window_seconds: float = 60.0,
@@ -54,13 +54,13 @@ class InMemoryTenantQuota(
         priority_reserve_ratio: float = 0.0,
         adaptive_limiter: AdaptiveConcurrencyLimiter | None = None,
     ) -> None:
-        self.quota = quota or TenantQuota()
+        self.quota = quota or GatewayQuota()
         self.window_seconds = max(1.0, float(window_seconds))
         self._clock = clock
         self.priority_reserve_ratio = max(
             0.0, min(0.95, float(priority_reserve_ratio)))
-        self._windows: dict[tuple[str, GatewayLayer], _TenantWindow] = {}
-        self._task_costs: dict[tuple[str, GatewayLayer, str], float] = {}
+        self._windows: dict[GatewayLayer, _GatewayWindow] = {}
+        self._task_costs: dict[tuple[GatewayLayer, str], float] = {}
         self._grants = {
             grant.scope.key: grant for grant in grants
         }
@@ -83,20 +83,19 @@ class InMemoryTenantQuota(
         with self._lock:
             by_layer: dict[str, int] = {}
             total = 0
-            for (tenant_id, layer), window in self._windows.items():
+            for layer, window in self._windows.items():
                 active = max(0, int(window.active))
                 total += active
-                by_layer[f"{tenant_id}:{GatewayLayer(layer).value}"] = active
+                by_layer[GatewayLayer(layer).value] = active
         return ConcurrencySnapshot(
             gateway_inflight_requests=total,
             metadata={
                 "definition": "reserved or in-flight Gateway attempts",
-                "by_tenant_layer": by_layer,
+                "by_layer": by_layer,
             },
         )
     def reserve(
         self,
-        tenant_id: str,
         *,
         tokens: int = 0,
         cost_usd: float = 0.0,
@@ -111,7 +110,6 @@ class InMemoryTenantQuota(
         scheduling_class: str = "normal",
         provider: str = "",
     ) -> GatewayDecision:
-        tenant = str(tenant_id or "local").strip() or "local"
         reserved_guarantee = (
             BudgetGuarantee(guarantee)
             if guarantee is not None
@@ -126,7 +124,6 @@ class InMemoryTenantQuota(
         ):
             return self._deny(
                 GatewayLayer(layer),
-                tenant,
                 "严格预算缺少 max_billable_tokens/max_billable_cost",
                 remaining=None,
                 guarantee=reserved_guarantee,
@@ -137,7 +134,6 @@ class InMemoryTenantQuota(
         ):
             return self._deny(
                 GatewayLayer(layer),
-                tenant,
                 "严格预算缺少价格版本",
                 remaining=None,
                 guarantee=reserved_guarantee,
@@ -163,17 +159,15 @@ class InMemoryTenantQuota(
         resolved_layer = GatewayLayer(layer)
         resolved_attribution = (
             attribution or UsageAttribution(
-                tenant_id=tenant,
                 task_id=resolved_task_id,
             )
         ).merged(
-            tenant_id=tenant,
             task_id=resolved_task_id,
         )
         now = self._now()
         with self._lock:
             window = self._windows.setdefault(
-                (tenant, resolved_layer), _TenantWindow())
+                resolved_layer, _GatewayWindow())
             samples = window.samples
             assert samples is not None
             self._prune(samples, now)
@@ -184,9 +178,8 @@ class InMemoryTenantQuota(
             if window.active >= mc:
                 return self._deny(
                     resolved_layer,
-                    tenant,
                     ("低优先级任务并发配额受限（已为高优先级保留配额）"
-                     if priority_reserved else "租户并发配额已耗尽"),
+                     if priority_reserved else "并发配额已耗尽"),
                     remaining=0,
                     guarantee=reserved_guarantee,
                     metadata=priority_meta,
@@ -194,9 +187,8 @@ class InMemoryTenantQuota(
             if requests + 1 > mr:
                 return self._deny(
                     resolved_layer,
-                    tenant,
                     ("低优先级任务请求速率受限（已为高优先级保留配额）"
-                     if priority_reserved else "租户请求速率配额已耗尽"),
+                     if priority_reserved else "请求速率配额已耗尽"),
                     remaining=0,
                     guarantee=reserved_guarantee,
                     metadata=priority_meta,
@@ -204,9 +196,8 @@ class InMemoryTenantQuota(
             if used_tokens + requested_tokens > mt:
                 return self._deny(
                     resolved_layer,
-                    tenant,
                     ("低优先级任务 token 速率受限（已为高优先级保留配额）"
-                     if priority_reserved else "租户 token 速率配额已耗尽"),
+                     if priority_reserved else "token 速率配额已耗尽"),
                     remaining=max(0, mt - used_tokens),
                     guarantee=reserved_guarantee,
                     metadata=priority_meta,
@@ -216,7 +207,7 @@ class InMemoryTenantQuota(
                 and self.quota.max_cost_usd_per_task is not None
             ):
                 prior_cost = self._task_costs.get(
-                    (tenant, resolved_layer, resolved_task_id), 0.0)
+                    (resolved_layer, resolved_task_id), 0.0)
                 if (
                     resolved_task_id
                     and prior_cost + requested_cost
@@ -227,7 +218,6 @@ class InMemoryTenantQuota(
                 ):
                     return self._deny(
                         resolved_layer,
-                        tenant,
                         "单任务成本预算已耗尽",
                         remaining=None,
                         guarantee=reserved_guarantee,
@@ -235,7 +225,6 @@ class InMemoryTenantQuota(
             adaptive_denied = self._reserve_adaptive_concurrency_locked(
                 provider,
                 layer=resolved_layer,
-                tenant=tenant,
                 guarantee=reserved_guarantee,
                 metadata=priority_meta,
             )
@@ -255,7 +244,6 @@ class InMemoryTenantQuota(
             assert window.reservations is not None
             window.reservations[reservation_id] = QuotaReservation(
                 reservation_id=reservation_id,
-                tenant_id=tenant,
                 layer=resolved_layer,
                 provider=str(provider or "").strip(),
                 estimated_tokens=requested_tokens,
@@ -281,9 +269,9 @@ class InMemoryTenantQuota(
             )
             if resolved_task_id:
                 self._task_costs[
-                    (tenant, resolved_layer, resolved_task_id)
+                    (resolved_layer, resolved_task_id)
                 ] = self._task_costs.get(
-                    (tenant, resolved_layer, resolved_task_id), 0.0
+                    (resolved_layer, resolved_task_id), 0.0
                 ) + requested_cost
             remaining = min(
                 max(0, mr - requests - 1),
@@ -295,7 +283,7 @@ class InMemoryTenantQuota(
                 requested_cost=requested_cost,
                 prior_task_cost=(
                     self._task_costs.get(
-                        (tenant, resolved_layer, resolved_task_id), 0.0)
+                        (resolved_layer, resolved_task_id), 0.0)
                     if resolved_task_id else 0.0
                 ),
                 attribution=resolved_attribution,
@@ -304,11 +292,10 @@ class InMemoryTenantQuota(
             return GatewayDecision(
                 layer=resolved_layer,
                 allowed=True,
-                route=f"tenant:{tenant}",
+                route=f"{resolved_layer.value}:quota",
                 quota_remaining=remaining,
                 budget_guarantee=reserved_guarantee,
                 metadata={
-                    "tenant_id": tenant,
                     "active": window.active,
                     "max_concurrent": self.quota.max_concurrent,
                     "priority": pname,
@@ -390,7 +377,6 @@ class InMemoryTenantQuota(
         raise KeyError(f"未知 quota reservation: {target}")
     def begin_request(
         self,
-        tenant_id: str,
         *,
         request_id: str,
         task_id: str = "",
@@ -406,7 +392,6 @@ class InMemoryTenantQuota(
         priority: str = "normal",
         scheduling_class: str = "normal",
     ) -> QuotaReservation:
-        tenant = str(tenant_id or "local").strip() or "local"
         resolved_guarantee = BudgetGuarantee(guarantee)
         if resolved_guarantee in (
             BudgetGuarantee.BOUNDED_HARD_BUDGET,
@@ -456,7 +441,7 @@ class InMemoryTenantQuota(
         reserved_tokens, reserved_cost = self._bounded_limits(
             resolved_guarantee, proposed_tokens, proposed_cost)
         with self._lock:
-            window_key = (tenant, GatewayLayer.LLM)
+            window_key = GatewayLayer.LLM
             window = self._windows.get(window_key)
             window_state = (
                 _WindowSnapshot(
@@ -492,7 +477,6 @@ class InMemoryTenantQuota(
             adaptive_acquired = False
             try:
                 decision = self.reserve(
-                    tenant,
                     tokens=reserved_tokens,
                     cost_usd=reserved_cost,
                     layer=GatewayLayer.LLM,
@@ -521,7 +505,6 @@ class InMemoryTenantQuota(
                         "quota request reservation 创建后不可见")
                 request = QuotaReservation(
                     reservation_id=current.reservation_id,
-                    tenant_id=current.tenant_id,
                     layer=current.layer,
                     estimated_tokens=current.estimated_tokens,
                     estimated_cost_usd=current.estimated_cost_usd,
@@ -595,7 +578,6 @@ class InMemoryTenantQuota(
     def begin_attempt(
         self,
         parent_reservation_id: str,
-        tenant_id: str,
         *,
         attempt_id: str,
         attempt_index: int,
@@ -609,7 +591,6 @@ class InMemoryTenantQuota(
         price_version: PriceVersion | None = None,
     ) -> GatewayDecision:
         parent_id = str(parent_reservation_id or "").strip()
-        tenant = str(tenant_id or "local").strip() or "local"
         with self._lock:
             parent, window = self._find_locked(parent_id)
             if (
@@ -621,13 +602,6 @@ class InMemoryTenantQuota(
                     layer=GatewayLayer.LLM,
                     allowed=False,
                     reason="request 配额预留不存在",
-                    route="quota:attempt",
-                )
-            if parent.tenant_id != tenant:
-                return GatewayDecision(
-                    layer=GatewayLayer.LLM,
-                    allowed=False,
-                    reason="attempt 与 request 租户不一致",
                     route="quota:attempt",
                 )
             if parent.status is not QuotaReservationStatus.RESERVED:
@@ -702,7 +676,6 @@ class InMemoryTenantQuota(
             resolved_price = price_version or parent.price_version
             attempt = QuotaReservation(
                 reservation_id=reservation_id,
-                tenant_id=tenant,
                 layer=parent.layer,
                 estimated_tokens=requested_tokens,
                 estimated_cost_usd=requested_cost,
@@ -778,7 +751,7 @@ class InMemoryTenantQuota(
     def _find_locked(
         self,
         reservation_id: str,
-    ) -> tuple[QuotaReservation | None, _TenantWindow | None]:
+    ) -> tuple[QuotaReservation | None, _GatewayWindow | None]:
         target = str(reservation_id or "").strip()
         for window in self._windows.values():
             found = (window.reservations or {}).get(target)
@@ -798,33 +771,28 @@ class InMemoryTenantQuota(
         return None
     def release(
         self,
-        tenant_id: str,
         *,
         layer: GatewayLayer | str = GatewayLayer.LLM,
     ) -> None:
-        tenant = str(tenant_id or "local").strip() or "local"
         resolved_layer = GatewayLayer(layer)
         with self._lock:
-            window = self._windows.get((tenant, resolved_layer))
+            window = self._windows.get(resolved_layer)
             if window is not None and window.active > 0:
                 window.active -= 1
     def snapshot(
         self,
-        tenant_id: str,
         *,
         layer: GatewayLayer | str = GatewayLayer.LLM,
     ) -> dict[str, object]:
-        tenant = str(tenant_id or "local").strip() or "local"
         resolved_layer = GatewayLayer(layer)
         now = self._now()
         with self._lock:
             window = self._windows.setdefault(
-                (tenant, resolved_layer), _TenantWindow())
+                resolved_layer, _GatewayWindow())
             samples = window.samples
             assert samples is not None
             self._prune(samples, now)
             return {
-                "tenant_id": tenant,
                 "layer": resolved_layer.value,
                 "active": window.active,
                 "requests_in_window": sum(
@@ -867,4 +835,4 @@ def normalize_quota_decision(
         metadata=decision.metadata,
         budget_guarantee=decision.budget_guarantee,
     )
-__all__ = ["InMemoryTenantQuota", "normalize_quota_decision"]
+__all__ = ["InMemoryGatewayQuota", "normalize_quota_decision"]

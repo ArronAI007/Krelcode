@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping, Sequence
 
-from krelcode.contracts.gateway_decision import GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_decision import GatewayLayer, GatewayQuota
 from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.contracts.mcp_context import (
     CallerIdentity,
@@ -14,7 +14,7 @@ from krelcode.contracts.mcp_context import (
 )
 from krelcode.scheduling.gateway.audit import InMemoryGatewayAudit
 from krelcode.scheduling.gateway.mcp import MCPGateway
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 
 
 class FakeClient:
@@ -160,13 +160,13 @@ def test_mcp_gateway_denies_unlisted_tool() -> None:
 
 
 def test_mcp_request_quota_does_not_consume_llm_tokens() -> None:
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=1,
         max_requests_per_minute=10,
         max_tokens_per_minute=10,
     ))
     assert quota.reserve(
-        "tenant", tokens=10, layer=GatewayLayer.LLM).allowed
+        tokens=10, layer=GatewayLayer.LLM).allowed
     gateway = MCPGateway(FakeSupervisor(), quota=quota)
 
     result = asyncio.run(gateway.execute(MCPGatewayRequest(
@@ -176,7 +176,7 @@ def test_mcp_request_quota_does_not_consume_llm_tokens() -> None:
     )))
 
     assert result.allowed
-    assert quota.snapshot("tenant", layer=GatewayLayer.MCP)[
+    assert quota.snapshot(layer=GatewayLayer.MCP)[
         "tokens_in_window"] == 0
 
 

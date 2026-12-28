@@ -43,10 +43,9 @@ class AgentGatewayPort(Protocol):
     async def submit(self, request: AgentGatewayRequest) -> AgentGatewayResult: ...
 
 
-class TenantQuotaPort(Protocol):
+class GatewayQuotaPort(Protocol):
     def reserve(
         self,
-        tenant_id: str,
         *,
         tokens: int = 0,
         cost_usd: float = 0.0,
@@ -61,13 +60,12 @@ class TenantQuotaPort(Protocol):
 
     def release(
         self,
-        tenant_id: str,
         *,
         layer: GatewayLayer | str = GatewayLayer.LLM,
     ) -> None: ...
 
 
-class ReservationQuotaPort(TenantQuotaPort, Protocol):
+class ReservationQuotaPort(GatewayQuotaPort, Protocol):
     def settle(
         self,
         reservation_id: str,
@@ -84,7 +82,6 @@ class HierarchicalQuotaPort(
 ):
     def begin_request(
         self,
-        tenant_id: str,
         *,
         request_id: str,
         task_id: str = "",
@@ -101,7 +98,6 @@ class HierarchicalQuotaPort(
     def begin_attempt(
         self,
         parent_reservation_id: str,
-        tenant_id: str,
         *,
         attempt_id: str,
         attempt_index: int,

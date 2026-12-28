@@ -14,10 +14,10 @@ from typing import AsyncIterator, Optional
 
 from krelcode.contracts.application import RiskLevel, TaskBudget
 from krelcode.contracts.budget import BudgetGuarantee, PriceVersion
-from krelcode.contracts.gateway_decision import GatewayDependencyMode, TenantQuota, GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_decision import GatewayDependencyMode, GatewayQuota, GatewayDecision, GatewayLayer
 from krelcode.contracts.gateway_routing import AdaptiveEndpointSelectionPolicy, EndpointRouteDecision, ModelAlias, ModelRouteCandidate, ModelRouteDecision, ModelRouteRejection, ModelRouteTarget
 from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest, LLMGatewayRoute
-from krelcode.contracts.gateway_ports import GatewayAuditPort, GatewayMetricsPort, ProviderHealthPort, TenantQuotaPort
+from krelcode.contracts.gateway_ports import GatewayAuditPort, GatewayMetricsPort, ProviderHealthPort, GatewayQuotaPort
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.gateway_routing_policy import ModelRouteSwitchReason, ModelRouteTier, ModelRoutingMode, ModelRoutingPlan, RouteAutonomyReport, StepRoutingOutcome, StepRoutingSignals, TurnModelPin
 from krelcode.contracts.dependency_policy import DependencyFailurePolicy, DependencyKind, default_dependency_failure_policy
@@ -33,7 +33,7 @@ from .llm_support import eligible_candidates, estimate_input_tokens as _estimate
 from .llm_errors import LLMGatewayDenied, LLMGatewayError
 from .metrics import NullGatewayMetrics
 from .model_routing import assess_route_switch_cost, decide_step_route
-from .quota import InMemoryTenantQuota, normalize_quota_decision
+from .quota import InMemoryGatewayQuota, normalize_quota_decision
 
 
 from .llm_budget import LLMGatewayBudgetMixin
@@ -73,8 +73,8 @@ class LLMGateway(
         fallback_providers: (
             Mapping[str, Sequence[str]] | Sequence[str] | None
         ) = None,
-        quota: Optional[TenantQuotaPort] = None,
-        quota_policy: Optional[TenantQuota] = None,
+        quota: Optional[GatewayQuotaPort] = None,
+        quota_policy: Optional[GatewayQuota] = None,
         audit: Optional[GatewayAuditPort] = None,
         context: Optional[GatewayContext] = None,
         metrics: Optional[GatewayMetricsPort] = None,
@@ -143,7 +143,7 @@ class LLMGateway(
         self._fallback_config = fallback_providers
         self.quota = quota
         if self.quota is None and quota_policy is not None:
-            self.quota = InMemoryTenantQuota(quota_policy)
+            self.quota = InMemoryGatewayQuota(quota_policy)
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
         self.enterprise_mode = bool(enterprise_mode)
         self.dependency_policy = (
@@ -1697,7 +1697,6 @@ class LLMGateway(
         try:
             decision = begin_attempt(
                 request_reservation_id,
-                context.tenant_id,
                 attempt_id=attempt_id,
                 attempt_index=attempt_index,
                 task_id=context.task_id,

@@ -20,7 +20,7 @@ class _UsageSample:
 
 
 @dataclass
-class _TenantWindow:
+class _GatewayWindow:
     active: int = 0
     samples: deque[_UsageSample] | None = None
     reservations: dict[str, QuotaReservation] | None = None
@@ -351,7 +351,7 @@ class _WindowSnapshot:
 __all__ = [
     "AdaptiveConcurrencyLimiter",
     "ProviderRateLimiter",
-    "_TenantWindow",
+    "_GatewayWindow",
     "_UsageSample",
     "_WindowSnapshot",
 ]

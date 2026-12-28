@@ -219,7 +219,6 @@ class MCPGatewayExecutionMixin:
             if self.quota is not None:
                 _settle_quota(
                     self.quota,
-                    authenticated_request.context.tenant_id,
                     str(reserved.metadata.get("reservation_id") or ""),
                     tokens=0,
                     cost_usd=0.0,
@@ -271,7 +270,6 @@ class MCPGatewayExecutionMixin:
             if self.quota is not None:
                 _settle_quota(
                     self.quota,
-                    authenticated_request.context.tenant_id,
                     str(reserved.metadata.get("reservation_id") or ""),
                     tokens=0,
                     cost_usd=0.0,
@@ -317,7 +315,6 @@ class MCPGatewayExecutionMixin:
         if self.quota is not None:
             _settle_quota(
                 self.quota,
-                authenticated_request.context.tenant_id,
                 str(reserved.metadata.get("reservation_id") or ""),
                 tokens=0,
                 cost_usd=0.0,
@@ -636,7 +633,6 @@ class MCPGatewayExecutionMixin:
             )
         try:
             decision = reserve(
-                request.context.tenant_id,
                 tokens=0,
                 cost_usd=0.0,
                 layer=GatewayLayer.MCP,
@@ -647,7 +643,6 @@ class MCPGatewayExecutionMixin:
             )
         except TypeError:
             decision = reserve(
-                request.context.tenant_id,
                 tokens=0,
                 cost_usd=0.0,
                 task_id=request.context.task_id,

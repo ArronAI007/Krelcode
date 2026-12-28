@@ -8,13 +8,13 @@ from typing import AsyncIterator, Sequence
 
 import pytest
 
-from krelcode.contracts.gateway_decision import GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_decision import GatewayLayer, GatewayQuota
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.gateway_routing import AdaptiveEndpointSelectionPolicy
 from krelcode.core.messages import Message
 from krelcode.scheduling.gateway.llm import LLMGateway, LLMGatewayDenied
 from krelcode.scheduling.gateway.llm_errors import LLMGatewayBudgetExhausted
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
 
@@ -98,7 +98,7 @@ def test_adaptive_endpoint_selection_cannot_expand_candidates() -> None:
 
 def test_llm_gateway_denies_when_token_quota_is_exhausted() -> None:
     provider = FakeProvider("primary")
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=2,
         max_requests_per_minute=10,
         max_tokens_per_minute=1,
@@ -118,19 +118,19 @@ def test_llm_gateway_denies_when_token_quota_is_exhausted() -> None:
 
 
 def test_llm_and_mcp_token_quota_windows_are_isolated() -> None:
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=1,
         max_requests_per_minute=10,
         max_tokens_per_minute=10,
     ))
     llm = quota.reserve(
-        "tenant", tokens=10, layer=GatewayLayer.LLM)
+        tokens=10, layer=GatewayLayer.LLM)
     mcp = quota.reserve(
-        "tenant", tokens=0, layer=GatewayLayer.MCP)
+        tokens=0, layer=GatewayLayer.MCP)
 
     assert llm.allowed
     assert mcp.allowed
-    assert quota.snapshot("tenant", layer=GatewayLayer.LLM)[
+    assert quota.snapshot(layer=GatewayLayer.LLM)[
         "tokens_in_window"] == 10
-    assert quota.snapshot("tenant", layer=GatewayLayer.MCP)[
+    assert quota.snapshot(layer=GatewayLayer.MCP)[
         "tokens_in_window"] == 0

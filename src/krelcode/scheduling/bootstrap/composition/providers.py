@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 from typing import Any, Callable, Dict, Optional, cast
 
-from krelcode.contracts.gateway_decision import TenantQuota
-from krelcode.contracts.gateway_ports import GatewayMetricsPort, TenantQuotaPort
+from krelcode.contracts.gateway_decision import GatewayQuota
+from krelcode.contracts.gateway_ports import GatewayMetricsPort, GatewayQuotaPort
 from krelcode.contracts.gateway_routing_policy import ModelRoutingMode
 from krelcode.core.errors import ConfigError
 from krelcode.core.settings import Settings
@@ -14,7 +14,7 @@ from krelcode.core.messages import Message, ToolCall
 from krelcode.scheduling.gateway.health import LocalProviderHealth
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.scheduling.gateway.quota_models import AdaptiveConcurrencyLimiter
 from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.providers.mock import MockProvider
@@ -52,12 +52,12 @@ def build_gateway_quota(
     config: Dict[str, Any],
     *,
     adaptive_limiter: AdaptiveConcurrencyLimiter | None = None,
-) -> Optional[TenantQuotaPort]:
+) -> Optional[GatewayQuotaPort]:
     """Build the shared single-user gateway quota from typed settings."""
     quota_settings = Settings.from_config(config).gateway.quota
     if not quota_settings.enabled:
         return None
-    policy = TenantQuota(
+    policy = GatewayQuota(
         max_concurrent=quota_settings.max_concurrent,
         max_requests_per_minute=quota_settings.max_requests_per_minute,
         max_tokens_per_minute=quota_settings.max_tokens_per_minute,
@@ -70,7 +70,7 @@ def build_gateway_quota(
         adaptive_limiter
         or build_adaptive_concurrency(config)
     )
-    return InMemoryTenantQuota(
+    return InMemoryGatewayQuota(
         policy,
         window_seconds=quota_settings.window_seconds,
         provider_max_requests_per_minute=(
@@ -84,17 +84,17 @@ def build_gateway_quota(
 
 def gateway_quota_of(
     provider: LLMProvider,
-) -> Optional[TenantQuotaPort]:
+) -> Optional[GatewayQuotaPort]:
     """Return the shared gateway quota carried by a built LLM provider."""
     value = getattr(provider, "quota", None)
-    return value if isinstance(value, InMemoryTenantQuota) else None
+    return value if isinstance(value, InMemoryGatewayQuota) else None
 
 
 def build_scoped_llm_gateway(
     provider_name: str,
     provider: LLMProvider,
     *,
-    quota: TenantQuotaPort,
+    quota: GatewayQuotaPort,
     metrics: Optional[GatewayMetricsPort] = None,
     retries: int = 0,
 ) -> LLMProvider:

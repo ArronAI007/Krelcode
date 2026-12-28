@@ -48,7 +48,7 @@ from .mcp_bridge import (
     rebuild_upstream_headers,
 )
 from .mcp_policy import MCPParameterPolicy
-from .quota import InMemoryTenantQuota
+from .quota import InMemoryGatewayQuota
 from .runtime_metrics import build_task_runtime_metrics
 from .task_cost import (
     TaskCostSummaryProjector,
@@ -83,7 +83,7 @@ __all__ = [
     "GatewayAuditRecord",
     "GatewayAuditUnavailable",
     "InMemoryGatewayAudit",
-    "InMemoryTenantQuota",
+    "InMemoryGatewayQuota",
     "InMemoryGatewayMetrics",
     "GatewayMetricTelemetry",
     "GatewayDecisionObservation",

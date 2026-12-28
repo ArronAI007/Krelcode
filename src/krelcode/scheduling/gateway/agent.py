@@ -22,7 +22,7 @@ from krelcode.contracts.dependency_policy import (
 )
 from krelcode.contracts.gateway_decision import GatewayDependencyMode, GatewayDecision, GatewayLayer
 from krelcode.contracts.gateway_request import AgentGatewayRequest, AgentGatewayResult, GatewayCorrelation
-from krelcode.contracts.gateway_ports import AgentGatewayPort, GatewayAuditPort, TenantQuotaPort
+from krelcode.contracts.gateway_ports import AgentGatewayPort, GatewayAuditPort, GatewayQuotaPort
 from krelcode.contracts.capacity import TaskSchedulingClass, resolve_scheduling_class
 from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask, TaskPriority
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
@@ -69,7 +69,7 @@ class AgentGateway(AgentGatewayPort):
             Mapping[str, RuntimeTaskExecutorPort | AgentRoute]
         ] = None,
         allowed_agents: Optional[Sequence[str]] = None,
-        quota: Optional[TenantQuotaPort] = None,
+        quota: Optional[GatewayQuotaPort] = None,
         audit: Optional[GatewayAuditPort] = None,
         identity: Optional[RuntimeIdentity] = None,
         harness_release: Optional[HarnessReleaseIdentity] = None,
@@ -442,7 +442,6 @@ class AgentGateway(AgentGatewayPort):
         executor = _QuotaReleasingExecutor(
             route.executor,
             self.quota,
-            request.context.tenant_id,
             reservation_id=str(
                 reserved.metadata.get("reservation_id") or ""),
             on_settled=lambda task, result, error: (
@@ -868,7 +867,7 @@ class AgentGateway(AgentGatewayPort):
             return GatewayDecision(
                 layer=GatewayLayer.AGENT,
                 allowed=True,
-                route=f"tenant:{request.context.tenant_id}",
+                route="agent:quota",
             )
         reserve = getattr(self.quota, "reserve", None)
         if not callable(reserve):
@@ -880,7 +879,6 @@ class AgentGateway(AgentGatewayPort):
         priority, scheduling = _task_priority(request)
         try:
             decision = reserve(
-                request.context.tenant_id,
                 # Task budget is enforced by the Harness. Agent admission is
                 # task-granular and must not charge the LLM token window.
                 tokens=0,
@@ -900,7 +898,6 @@ class AgentGateway(AgentGatewayPort):
             )
         except TypeError:
             decision = reserve(
-                request.context.tenant_id,
                 tokens=0,
                 cost_usd=max(0.0, float(budget.max_cost_usd or 0.0)),
                 task_id=(

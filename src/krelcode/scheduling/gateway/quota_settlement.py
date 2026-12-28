@@ -1,4 +1,4 @@
-"""Settlement and reconciliation accounting for tenant quota."""
+"""Settlement and reconciliation accounting for single-user gateway quota."""
 
 from __future__ import annotations
 
@@ -14,13 +14,13 @@ from krelcode.contracts.budget import (
 from krelcode.contracts.gateway_decision import (
     QuotaReservationScope,
     QuotaReservationStatus,
-    TenantQuota,
+    GatewayQuota,
 )
 from krelcode.contracts.gateway_decision import GatewayLayer, QuotaReservation
 from .quota_models import (
     AdaptiveConcurrencyLimiter,
     ProviderRateLimiter,
-    _TenantWindow,
+    _GatewayWindow,
     _UsageSample,
 )
 
@@ -31,10 +31,10 @@ logger = logging.getLogger(__name__)
 
 
 class _QuotaSettlementMixin:
-    quota: TenantQuota
+    quota: GatewayQuota
     _lock: threading.RLock
-    _windows: dict[tuple[str, GatewayLayer], _TenantWindow]
-    _task_costs: dict[tuple[str, GatewayLayer, str], float]
+    _windows: dict[GatewayLayer, _GatewayWindow]
+    _task_costs: dict[tuple[GatewayLayer, str], float]
     _provider_limiter: ProviderRateLimiter
     _adaptive_limiter: AdaptiveConcurrencyLimiter | None
 
@@ -42,7 +42,7 @@ class _QuotaSettlementMixin:
         def _find_locked(
             self,
             reservation_id: str,
-        ) -> tuple[QuotaReservation | None, _TenantWindow | None]: ...
+        ) -> tuple[QuotaReservation | None, _GatewayWindow | None]: ...
 
         def _now(self) -> float: ...
 
@@ -159,7 +159,6 @@ class _QuotaSettlementMixin:
         )
         settled = QuotaReservation(
             reservation_id=current.reservation_id,
-            tenant_id=current.tenant_id,
             layer=current.layer,
             estimated_tokens=current.estimated_tokens,
             estimated_cost_usd=current.estimated_cost_usd,
@@ -215,7 +214,7 @@ class _QuotaSettlementMixin:
 
     def _settle_request_locked(
         self,
-        window: _TenantWindow,
+        window: _GatewayWindow,
         current: QuotaReservation,
         *,
         tokens: int | None = None,
@@ -247,7 +246,7 @@ class _QuotaSettlementMixin:
 
     def _finalize_root_locked(
         self,
-        window: _TenantWindow,
+        window: _GatewayWindow,
         current: QuotaReservation,
         *,
         tokens: int | None,
@@ -329,7 +328,6 @@ class _QuotaSettlementMixin:
         )
         settled = QuotaReservation(
             reservation_id=current.reservation_id,
-            tenant_id=current.tenant_id,
             layer=current.layer,
             estimated_tokens=current.estimated_tokens,
             estimated_cost_usd=current.estimated_cost_usd,
@@ -373,7 +371,7 @@ class _QuotaSettlementMixin:
 
     def _account_root_actual_locked(
         self,
-        window: _TenantWindow,
+        window: _GatewayWindow,
         current: QuotaReservation,
         *,
         actual_tokens: int,
@@ -408,7 +406,7 @@ class _QuotaSettlementMixin:
             break
         task_id = str(current.metadata.get("task_id") or "")
         if task_id:
-            task_key = (current.tenant_id, current.layer, task_id)
+            task_key = (current.layer, task_id)
             if already_accounted:
                 delta = actual_cost - current.actual_cost_usd
                 self._task_costs[task_key] = max(

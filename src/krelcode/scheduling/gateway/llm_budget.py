@@ -98,7 +98,6 @@ class LLMGatewayBudgetMixin:
                 )
             try:
                 decision = reserve(
-                    context.tenant_id,
                     tokens=(
                         request.estimated_input_tokens
                         + request.estimated_output_tokens
@@ -119,7 +118,6 @@ class LLMGatewayBudgetMixin:
                 )
             except TypeError:
                 decision = reserve(
-                    context.tenant_id,
                     tokens=(
                         request.estimated_input_tokens
                         + request.estimated_output_tokens
@@ -175,10 +173,7 @@ class LLMGatewayBudgetMixin:
                 if supports_keyword_argument(begin_request, "priority"):
                     kwargs["priority"] = context.priority
                     kwargs["scheduling_class"] = context.scheduling_class
-                reservation = begin_request(
-                    context.tenant_id,
-                    **kwargs,
-                )
+                reservation = begin_request(**kwargs)
             except QuotaReservationDenied as exc:
                 return normalize_quota_decision(
                     exc.decision, GatewayLayer.LLM)
@@ -262,7 +257,6 @@ class LLMGatewayBudgetMixin:
                     return
                 _settle_quota(
                     self.quota,
-                    context.tenant_id,
                     reservation_id,
                     tokens=max(0, int(tokens)),
                     cost_usd=request.estimated_cost_usd,

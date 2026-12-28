@@ -9,7 +9,7 @@ from krelcode.decision.agent.turn.entry.query_executor import LoopTurnExecutor
 from krelcode.decision.agent.turn.entry.runtime_adapter import as_turn_control
 from krelcode.contracts.gateway_decision import GatewayDependencyMode
 from krelcode.contracts.gateway_request import MCPGatewayRequest
-from krelcode.contracts.gateway_ports import GatewayAuditPort, MCPCallerAuthenticatorPort, TenantQuotaPort
+from krelcode.contracts.gateway_ports import GatewayAuditPort, MCPCallerAuthenticatorPort, GatewayQuotaPort
 from krelcode.contracts.mcp_bridge import MCPBridgePolicy
 from krelcode.core.messages import ToolCall
 from krelcode.decision.local_policy import LocalPolicy, PolicyViolation
@@ -22,7 +22,7 @@ from krelcode.scheduling.gateway.agent import AgentGateway, AgentRoute
 from krelcode.scheduling.gateway.mcp import MCPGateway
 from krelcode.scheduling.gateway.mcp_auth import MCPCallerAuthConfig, MCPCallerTokenAuthenticator
 from krelcode.scheduling.gateway.mcp_policy import MCPParameterPolicy
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.execution.mcp.supervisor import MCPSupervisor
 from krelcode.execution.tools.runtime.execution import LocalToolRuntime, MCPRuntime, RemoteRuntime, SandboxRuntime, resolver_from_registry
 from krelcode.execution.tools.runtime.router import ExecutionRuntimeRouter
@@ -32,7 +32,7 @@ def install_mcp_gateway(
     loop: AgentLoop,
     supervisor: MCPSupervisor,
     *,
-    quota: Optional[TenantQuotaPort] = None,
+    quota: Optional[GatewayQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
     allowed_tools: Optional[Mapping[str, object] | Sequence[str]] = None,
     tool_policy: Optional[Callable[[MCPGatewayRequest], bool]] = None,
@@ -88,7 +88,7 @@ def install_strict_mcp_gateway(
     supervisor: MCPSupervisor,
     policy: LocalPolicy,
     *,
-    quota: Optional[TenantQuotaPort] = None,
+    quota: Optional[GatewayQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
     caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
 ) -> MCPGateway:
@@ -152,7 +152,7 @@ def install_strict_mcp_gateway(
     return install_mcp_gateway(
         loop,
         supervisor,
-        quota=quota or InMemoryTenantQuota(),
+        quota=quota or InMemoryGatewayQuota(),
         audit=audit,
         caller_authenticator=resolved_authenticator,
         require_caller_auth=resolved_authenticator is not None,
@@ -174,7 +174,7 @@ def install_agent_gateway(
         Mapping[str, RuntimeTaskExecutorPort | AgentRoute]
     ] = None,
     allowed_agents: Optional[Sequence[str]] = None,
-    quota: Optional[TenantQuotaPort] = None,
+    quota: Optional[GatewayQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
     release_control: Optional[object] = None,
     dependency_policy: Optional[DependencyFailurePolicy] = None,
@@ -208,12 +208,12 @@ def install_agent_gateway(
 def configured_agent_gateway_quota(
     *,
     enterprise_enabled: bool,
-    quota: Optional[TenantQuotaPort] = None,
-) -> Optional[TenantQuotaPort]:
+    quota: Optional[GatewayQuotaPort] = None,
+) -> Optional[GatewayQuotaPort]:
     """Keep Agent task quotas optional locally and enabled in enterprise."""
     if quota is not None:
         return quota
-    return InMemoryTenantQuota() if enterprise_enabled else None
+    return InMemoryGatewayQuota() if enterprise_enabled else None
 
 
 __all__ = [

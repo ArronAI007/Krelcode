@@ -16,12 +16,12 @@ from krelcode.contracts.budget import (
     BudgetSnapshot,
 )
 from krelcode.contracts.cost_governance import CostDimensions
-from krelcode.contracts.gateway_decision import GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_decision import GatewayLayer, GatewayQuota
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.scheduling.runtime.execution.fair_scheduler import LocalFairTaskScheduler
 from krelcode.scheduling.runtime.execution.task_state_store import state_from_mapping, state_to_mapping, task_from_mapping, task_to_mapping
 
@@ -74,7 +74,7 @@ def test_usage_attribution_keeps_auth_and_finance_dimensions_separate(
 
 
 def test_gateway_inflight_and_budget_pressure_are_explicit() -> None:
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=2,
         max_requests_per_minute=10,
         max_tokens_per_minute=100,
@@ -91,8 +91,7 @@ def test_gateway_inflight_and_budget_pressure_are_explicit() -> None:
     )
 
     decision = quota.reserve(
-        "tenant-a",
-        tokens=25,
+                tokens=25,
         cost_usd=0.1,
         layer=GatewayLayer.AGENT,
         task_id="task-a",
@@ -127,7 +126,7 @@ def test_enterprise_agent_gateway_quota_is_optional_locally() -> None:
     assert configured_agent_gateway_quota(enterprise_enabled=False) is None
     assert isinstance(
         configured_agent_gateway_quota(enterprise_enabled=True),
-        InMemoryTenantQuota,
+        InMemoryGatewayQuota,
     )
 
 

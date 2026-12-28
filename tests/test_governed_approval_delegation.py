@@ -48,7 +48,7 @@ from krelcode.contracts.waiting import WaitRecord, WaitTimeoutAction
 from krelcode.core.messages import ToolCall
 from krelcode.scheduling.gateway.agent import AgentGateway
 from krelcode.scheduling.gateway.audit import InMemoryGatewayAudit
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.execution.safety.approval_context import build_action_approval_request, grant_approval, validate_approval_grant
 from krelcode.execution.safety.policy import ToolPermissionPolicy
 from krelcode.state.storage.approval_cases import LocalApprovalCaseStore
@@ -158,7 +158,7 @@ def test_agent_gateway_enterprise_rejects_local_and_audits() -> None:
     gateway = AgentGateway(
         _Runtime(),
         default_executor=_Executor(),
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         audit=audit,
         dependency_mode=GatewayDependencyMode.STRICT,
         enterprise_mode=True,
@@ -180,7 +180,7 @@ def test_agent_gateway_enterprise_accepts_verified_principal() -> None:
     gateway = AgentGateway(
         runtime,
         default_executor=_Executor(),
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         audit=audit,
         allowed_agents=("default",),
         dependency_mode=GatewayDependencyMode.STRICT,

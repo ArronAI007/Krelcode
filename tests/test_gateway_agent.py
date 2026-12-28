@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.contracts.gateway_decision import GatewayDependencyMode, GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_decision import GatewayDependencyMode, GatewayLayer, GatewayQuota
 from krelcode.contracts.gateway_request import AgentGatewayRequest, GatewayContext
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.release_rollback import RollbackTaskMode
@@ -16,7 +16,7 @@ from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTas
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from krelcode.scheduling.gateway.agent import AgentGateway, AgentRoute, AgentRouteHealth
 from krelcode.scheduling.gateway.audit import InMemoryGatewayAudit
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 
 
 class FakeExecutor(RuntimeTaskExecutorPort):
@@ -100,7 +100,7 @@ class FakeRuntime(RuntimeTaskRuntimePort):
 
 def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
     runtime = FakeRuntime()
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=1,
         max_requests_per_minute=10,
         max_tokens_per_minute=10,
@@ -137,7 +137,7 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
         assert runtime.task.attribution.project_id == "project-stable"
         assert runtime.task.attribution.workload_id == "workload-ci"
         assert quota.snapshot(
-            "tenant", layer=GatewayLayer.AGENT)["active"] == 1
+            layer=GatewayLayer.AGENT)["active"] == 1
         concurrency = gateway.concurrency_snapshot()
         assert concurrency.gateway_inflight_requests == 1
         assert concurrency.runtime_queued_tasks == 0
@@ -145,7 +145,7 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
         assert runtime.executor is not None
         assert await runtime.executor.execute(runtime.task) == "done:implement"
         assert quota.snapshot(
-            "tenant", layer=GatewayLayer.AGENT)["active"] == 0
+            layer=GatewayLayer.AGENT)["active"] == 0
         assert gateway.concurrency_snapshot().gateway_inflight_requests == 0
         settled = next(
             item for item in audit.records
@@ -192,7 +192,7 @@ def test_agent_gateway_strict_mode_requires_policy_and_dependencies() -> None:
     gateway = AgentGateway(
         FakeRuntime(),
         default_executor=FakeExecutor(),
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         audit=audit,
         dependency_mode=GatewayDependencyMode.STRICT,
     )

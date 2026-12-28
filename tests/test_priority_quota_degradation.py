@@ -12,7 +12,7 @@ from krelcode.contracts.application import (
     TaskBudget,
 )
 from krelcode.contracts.capacity import resolve_scheduling_class
-from krelcode.contracts.gateway_decision import QuotaReservationDenied, TenantQuota
+from krelcode.contracts.gateway_decision import QuotaReservationDenied, GatewayQuota
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.gateway_routing_policy import StepRoutingSignals
 from krelcode.contracts.runtime_task import RuntimeTask, TaskPriority
@@ -24,7 +24,7 @@ from krelcode.decision.agent.turn.model.gateway_route_turn import (
 from krelcode.scheduling.bootstrap.composition.providers import (
     build_gateway_quota,
 )
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 
 
 class _Provider:
@@ -61,8 +61,8 @@ def test_resolve_scheduling_class_maps_priority_and_parent() -> None:
 
 
 def test_background_reserve_cannot_consume_high_priority_headroom() -> None:
-    quota = InMemoryTenantQuota(
-        TenantQuota(
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(
             max_concurrent=2,
             max_requests_per_minute=10,
             max_tokens_per_minute=100,
@@ -70,8 +70,7 @@ def test_background_reserve_cannot_consume_high_priority_headroom() -> None:
         priority_reserve_ratio=0.5,
     )
     first = quota.reserve(
-        "local",
-        tokens=10,
+                tokens=10,
         layer="llm",
         priority="low",
         scheduling_class="background",
@@ -82,8 +81,7 @@ def test_background_reserve_cannot_consume_high_priority_headroom() -> None:
     assert first.metadata["scheduling_class"] == "background"
 
     denied = quota.reserve(
-        "local",
-        tokens=10,
+                tokens=10,
         layer="llm",
         priority="low",
         scheduling_class="background",
@@ -94,8 +92,7 @@ def test_background_reserve_cannot_consume_high_priority_headroom() -> None:
 
     # Normal/high priority may use the reserved headroom.
     high = quota.reserve(
-        "local",
-        tokens=10,
+                tokens=10,
         layer="llm",
         priority="high",
         scheduling_class="interactive",
@@ -105,19 +102,18 @@ def test_background_reserve_cannot_consume_high_priority_headroom() -> None:
 
     # Both slots are now occupied; even high priority is denied.
     full = quota.reserve(
-        "local",
-        tokens=10,
+                tokens=10,
         layer="llm",
         priority="urgent",
         scheduling_class="interactive",
     )
     assert not full.allowed
-    assert "租户并发配额已耗尽" in full.reason
+    assert "并发配额已耗尽" in full.reason
 
 
 def test_background_request_and_token_windows_respect_priority_reserve() -> None:
-    request_quota = InMemoryTenantQuota(
-        TenantQuota(
+    request_quota = InMemoryGatewayQuota(
+        GatewayQuota(
             max_concurrent=10,
             max_requests_per_minute=4,
             max_tokens_per_minute=100_000,
@@ -126,15 +122,13 @@ def test_background_request_and_token_windows_respect_priority_reserve() -> None
     )
     for _ in range(2):
         assert request_quota.reserve(
-            "local",
-            tokens=10,
+                        tokens=10,
             layer="llm",
             priority="low",
             scheduling_class="background",
         ).allowed
     denied = request_quota.reserve(
-        "local",
-        tokens=10,
+                tokens=10,
         layer="llm",
         priority="low",
         scheduling_class="background",
@@ -142,8 +136,8 @@ def test_background_request_and_token_windows_respect_priority_reserve() -> None
     assert not denied.allowed
     assert "低优先级任务请求速率受限" in denied.reason
 
-    token_quota = InMemoryTenantQuota(
-        TenantQuota(
+    token_quota = InMemoryGatewayQuota(
+        GatewayQuota(
             max_concurrent=10,
             max_requests_per_minute=20,
             max_tokens_per_minute=1000,
@@ -151,15 +145,13 @@ def test_background_request_and_token_windows_respect_priority_reserve() -> None
         priority_reserve_ratio=0.5,
     )
     assert token_quota.reserve(
-        "local",
-        tokens=500,
+                tokens=500,
         layer="llm",
         priority="low",
         scheduling_class="background",
     ).allowed
     denied_token = token_quota.reserve(
-        "local",
-        tokens=1,
+                tokens=1,
         layer="llm",
         priority="normal",
         scheduling_class="background",
@@ -167,16 +159,14 @@ def test_background_request_and_token_windows_respect_priority_reserve() -> None
     assert not denied_token.allowed
     assert "低优先级任务 token 速率受限" in denied_token.reason
     high = token_quota.reserve(
-        "local",
-        tokens=500,
+                tokens=500,
         layer="llm",
         priority="high",
         scheduling_class="interactive",
     )
     assert high.allowed
     assert token_quota.reserve(
-        "local",
-        tokens=1,
+                tokens=1,
         layer="llm",
         priority="high",
         scheduling_class="interactive",
@@ -184,28 +174,28 @@ def test_background_request_and_token_windows_respect_priority_reserve() -> None
 
 
 def test_priority_reserve_disabled_preserves_old_quota_behavior() -> None:
-    quota = InMemoryTenantQuota(
-        TenantQuota(max_concurrent=1, max_requests_per_minute=10),
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(max_concurrent=1, max_requests_per_minute=10),
         priority_reserve_ratio=0.0,
     )
     first = quota.reserve(
-        "local", tokens=0, layer="llm",
+        tokens=0, layer="llm",
         priority="low", scheduling_class="background",
     )
     second = quota.reserve(
-        "local", tokens=0, layer="llm",
+        tokens=0, layer="llm",
         priority="low", scheduling_class="background",
     )
     assert first.allowed
     assert not second.allowed
-    assert "租户并发配额已耗尽" in second.reason
+    assert "并发配额已耗尽" in second.reason
 
 
 def test_build_gateway_quota_parses_priority_reserve_ratio() -> None:
     quota = build_gateway_quota({
         "gateway": {"quota": {"priority_reserve_ratio": 0.35}},
     })
-    assert isinstance(quota, InMemoryTenantQuota)
+    assert isinstance(quota, InMemoryGatewayQuota)
     assert quota.priority_reserve_ratio == 0.35
 
 

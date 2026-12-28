@@ -60,7 +60,7 @@ if TYPE_CHECKING:
     from krelcode.decision.llm.base import LLMProvider
     from krelcode.contracts.approvals import ApprovalPolicy
     from krelcode.contracts.tool_catalog_control import ToolRegistryPort
-    from krelcode.contracts.gateway_ports import TenantQuotaPort
+    from krelcode.contracts.gateway_ports import GatewayQuotaPort
     from krelcode.decision.agent.context.context_assembler import ContextAssembler
     from krelcode.decision.agent.context.tool_microcompact import ToolMicrocompactor
     from krelcode.decision.agent.context.working_context import WorkingContextStore
@@ -390,7 +390,7 @@ class CoreRuntimeServices:
         Callable[[], Optional[Mapping[str, object]]]
     ] = None
     #: 单用户进程级 Gateway 配额（LLM/MCP/Agent 共享；bootstrap 注入）
-    gateway_quota: Optional["TenantQuotaPort"] = None
+    gateway_quota: Optional["GatewayQuotaPort"] = None
 
 
 @dataclass(slots=True)

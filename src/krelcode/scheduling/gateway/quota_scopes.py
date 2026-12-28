@@ -21,19 +21,19 @@ from krelcode.contracts.gateway_decision import (
     QuotaReservationDenied,
     QuotaReservationScope,
     QuotaReservationStatus,
-    TenantQuota,
+    GatewayQuota,
 )
 from krelcode.contracts.gateway_decision import GatewayLayer, QuotaReservation
 from .quota_models import (
     AdaptiveConcurrencyLimiter,
     ProviderRateLimiter,
-    _TenantWindow,
+    _GatewayWindow,
 )
 
 class _QuotaScopeMixin:
-    quota: TenantQuota
+    quota: GatewayQuota
     _lock: threading.RLock
-    _windows: dict[tuple[str, GatewayLayer], _TenantWindow]
+    _windows: dict[GatewayLayer, _GatewayWindow]
     _grants: dict[str, BudgetGrant]
     _scope_totals: dict[str, tuple[int, float]]
     _provider_limiter: ProviderRateLimiter
@@ -45,7 +45,7 @@ class _QuotaScopeMixin:
         def _find_locked(
             self,
             reservation_id: str,
-        ) -> tuple[QuotaReservation | None, _TenantWindow | None]: ...
+        ) -> tuple[QuotaReservation | None, _GatewayWindow | None]: ...
 
         def _settle_attempt_locked(
             self,
@@ -64,7 +64,7 @@ class _QuotaScopeMixin:
 
         def _settle_request_locked(
             self,
-            window: _TenantWindow,
+            window: _GatewayWindow,
             current: QuotaReservation,
             *,
             tokens: int | None = None,
@@ -82,7 +82,6 @@ class _QuotaScopeMixin:
         provider: str,
         *,
         layer: GatewayLayer,
-        tenant: str,
         guarantee: BudgetGuarantee,
         metadata: dict[str, object],
     ) -> GatewayDecision | None:
@@ -94,7 +93,6 @@ class _QuotaScopeMixin:
             return None
         return self._deny(
             layer,
-            tenant,
             f"provider {name} 自适应并发上限已满",
             remaining=0,
             guarantee=guarantee,
@@ -149,7 +147,6 @@ class _QuotaScopeMixin:
     @staticmethod
     def _deny(
         layer: GatewayLayer,
-        tenant: str,
         reason: str,
         *,
         remaining: int | None,
@@ -161,10 +158,10 @@ class _QuotaScopeMixin:
             layer=layer,
             allowed=False,
             reason=reason,
-            route=route or f"tenant:{tenant}",
+            route=route or f"{layer.value}:quota",
             quota_remaining=remaining,
             budget_guarantee=guarantee,
-            metadata={"tenant_id": tenant, **(metadata or {})},
+            metadata=dict(metadata or {}),
         )
 
     def _check_provider_rate_locked(
@@ -458,7 +455,7 @@ class _QuotaScopeMixin:
 
     @staticmethod
     def _children_locked(
-        window: _TenantWindow,
+        window: _GatewayWindow,
         request_id: str,
     ) -> list[QuotaReservation]:
         return [

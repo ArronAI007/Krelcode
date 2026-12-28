@@ -21,14 +21,14 @@ from krelcode.contracts.budget import (
 from krelcode.contracts.gateway_decision import (
     QuotaReservationDenied,
     QuotaReservationStatus,
-    TenantQuota,
+    GatewayQuota,
 )
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.messages import Message
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.llm_errors import LLMGatewayDenied
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
 
@@ -89,7 +89,7 @@ def test_strict_budget_rejects_unknown_max_output_before_provider() -> None:
     provider = BudgetProvider({"input_tokens": 2, "output_tokens": 1})
     gateway = LLMGateway(
         {"budget": provider},
-        quota=InMemoryTenantQuota(TenantQuota(
+        quota=InMemoryGatewayQuota(GatewayQuota(
             guarantee=BudgetGuarantee.STRICT_BUDGET,
         )),
     )
@@ -103,7 +103,7 @@ def test_strict_budget_rejects_unknown_max_output_before_provider() -> None:
 def test_strict_budget_records_guarantee_limit_and_price_version() -> None:
     provider = BudgetProvider({"input_tokens": 2, "output_tokens": 1})
     metrics = InMemoryGatewayMetrics()
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         guarantee=BudgetGuarantee.STRICT_BUDGET,
     ))
     gateway = LLMGateway(
@@ -128,7 +128,7 @@ def test_actual_over_reserved_downgrades_strict_guarantee(caplog) -> None:
     metrics = InMemoryGatewayMetrics()
     gateway = LLMGateway(
         {"budget": provider},
-        quota=InMemoryTenantQuota(TenantQuota(
+        quota=InMemoryGatewayQuota(GatewayQuota(
             guarantee=BudgetGuarantee.STRICT_BUDGET,
         )),
         metrics=metrics,
@@ -152,12 +152,11 @@ def test_actual_over_reserved_downgrades_strict_guarantee(caplog) -> None:
 
 def test_unknown_usage_holds_budget_until_reconciliation() -> None:
     price = _price()
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         guarantee=BudgetGuarantee.STRICT_BUDGET,
     ))
     request = quota.begin_request(
-        "tenant-budget",
-        request_id="unknown-request",
+                request_id="unknown-request",
         estimated_tokens=10,
         estimated_cost_usd=1.0,
         max_billable_tokens=10,
@@ -167,7 +166,6 @@ def test_unknown_usage_holds_budget_until_reconciliation() -> None:
     )
     attempt_decision = quota.begin_attempt(
         request.reservation_id,
-        "tenant-budget",
         attempt_id="attempt-1",
         attempt_index=0,
         estimated_tokens=10,
@@ -188,8 +186,8 @@ def test_unknown_usage_holds_budget_until_reconciliation() -> None:
     assert attempt.status is QuotaReservationStatus.UNKNOWN_HOLD
     assert request.status is QuotaReservationStatus.UNKNOWN_HOLD
     assert request.unknown_hold is True
-    assert quota.snapshot("tenant-budget")["active"] == 1
-    assert quota.snapshot("tenant-budget")["tokens_in_window"] == 10
+    assert quota.snapshot()["active"] == 1
+    assert quota.snapshot()["tokens_in_window"] == 10
 
     reconciled = quota.reconcile(BudgetReconciliationRecord(
         reservation_id=attempt_id,
@@ -199,16 +197,16 @@ def test_unknown_usage_holds_budget_until_reconciliation() -> None:
         price_version=price,
     ))
     assert reconciled.status is QuotaReservationStatus.SETTLED
-    assert quota.snapshot("tenant-budget")["active"] == 0
-    assert quota.snapshot("tenant-budget")["tokens_in_window"] == 4
+    assert quota.snapshot()["active"] == 0
+    assert quota.snapshot()["tokens_in_window"] == 4
 
 
 def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
     org = BudgetScopeRef(BudgetScopeKind.ORGANIZATION, "org-1")
     project = BudgetScopeRef(BudgetScopeKind.PROJECT, "project-1")
     task = BudgetScopeRef(BudgetScopeKind.TASK, "task-1")
-    quota = InMemoryTenantQuota(
-        TenantQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
         grants=(
             BudgetGrant(org, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(project, max_tokens=50, max_cost_usd=5.0),
@@ -219,8 +217,7 @@ def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
 
     with pytest.raises(QuotaReservationDenied):
         quota.begin_request(
-            "tenant-budget",
-            request_id="too-large",
+                        request_id="too-large",
             estimated_tokens=40,
             estimated_cost_usd=0.4,
             max_billable_tokens=40,
@@ -236,8 +233,7 @@ def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
     )
 
     request = quota.begin_request(
-        "tenant-budget",
-        request_id="fits",
+                request_id="fits",
         estimated_tokens=20,
         estimated_cost_usd=0.2,
         max_billable_tokens=20,
@@ -248,7 +244,6 @@ def test_hierarchical_scope_failure_rolls_back_every_layer() -> None:
     )
     attempt = quota.begin_attempt(
         request.reservation_id,
-        "tenant-budget",
         attempt_id="attempt-fits",
         attempt_index=0,
         max_billable_tokens=20,
@@ -297,12 +292,11 @@ def test_price_version_and_cache_breakdown_are_explicit() -> None:
 
 
 def test_request_unknown_usage_without_attempt_stays_on_hold() -> None:
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         guarantee=BudgetGuarantee.STRICT_BUDGET,
     ))
     request = quota.begin_request(
-        "tenant-budget",
-        request_id="no-attempt",
+                request_id="no-attempt",
         estimated_tokens=10,
         estimated_cost_usd=1.0,
         max_billable_tokens=10,
@@ -320,8 +314,7 @@ def test_request_unknown_usage_without_attempt_stays_on_hold() -> None:
 
     assert settled.status is QuotaReservationStatus.UNKNOWN_HOLD
     assert settled.unknown_hold
-    assert quota.snapshot("tenant-budget") == {
-        "tenant_id": "tenant-budget",
+    assert quota.snapshot() == {
         "layer": "llm",
         "active": 1,
         "requests_in_window": 1,
@@ -334,8 +327,8 @@ def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> Non
     org = BudgetScopeRef(BudgetScopeKind.ORGANIZATION, "org-bill")
     project = BudgetScopeRef(BudgetScopeKind.PROJECT, "project-bill")
     task = BudgetScopeRef(BudgetScopeKind.TASK, "task-bill")
-    quota = InMemoryTenantQuota(
-        TenantQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
         grants=(
             BudgetGrant(org, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(project, max_tokens=100, max_cost_usd=10.0),
@@ -344,8 +337,7 @@ def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> Non
     )
     price = _price()
     request = quota.begin_request(
-        "tenant-budget",
-        request_id="bill-request",
+                request_id="bill-request",
         task_id="task-bill",
         estimated_tokens=10,
         estimated_cost_usd=0.1,
@@ -357,7 +349,6 @@ def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> Non
     )
     attempt = quota.begin_attempt(
         request.reservation_id,
-        "tenant-budget",
         attempt_id="bill-attempt",
         attempt_index=0,
         max_billable_tokens=10,
@@ -386,7 +377,7 @@ def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> Non
     assert reconciled.actual_tokens == 6
     assert repeated.actual_tokens == 6
     assert repeated.reconciliation_source == "supplier_bill"
-    assert quota.snapshot("tenant-budget")["tokens_in_window"] == 6
+    assert quota.snapshot()["tokens_in_window"] == 6
     assert quota.scopes_snapshot()[org.key]["tokens"] == 6
     assert quota.scopes_snapshot()[project.key]["tokens"] == 6
     assert quota.scopes_snapshot()[task.key]["tokens"] == 6
@@ -394,13 +385,12 @@ def test_supplier_reconciliation_is_idempotent_and_updates_scope_totals() -> Non
 
 def test_bounded_hard_budget_degrades_only_after_its_bounded_overage() -> None:
     def settle(tokens: int) -> BudgetGuarantee:
-        quota = InMemoryTenantQuota(TenantQuota(
+        quota = InMemoryGatewayQuota(GatewayQuota(
             guarantee=BudgetGuarantee.BOUNDED_HARD_BUDGET,
             bounded_overage_ratio=0.25,
         ))
         request = quota.begin_request(
-            "tenant-budget",
-            request_id=f"bounded-{tokens}",
+                        request_id=f"bounded-{tokens}",
             estimated_tokens=10,
             estimated_cost_usd=0.1,
             max_billable_tokens=10,
@@ -425,8 +415,8 @@ def test_scope_commit_failure_rolls_back_reservation_and_every_scope(
     org = BudgetScopeRef(BudgetScopeKind.ORGANIZATION, "org-rollback")
     project = BudgetScopeRef(BudgetScopeKind.PROJECT, "project-rollback")
     task = BudgetScopeRef(BudgetScopeKind.TASK, "task-rollback")
-    quota = InMemoryTenantQuota(
-        TenantQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
+    quota = InMemoryGatewayQuota(
+        GatewayQuota(guarantee=BudgetGuarantee.STRICT_BUDGET),
         grants=(
             BudgetGrant(org, max_tokens=100, max_cost_usd=10.0),
             BudgetGrant(project, max_tokens=100, max_cost_usd=10.0),
@@ -442,8 +432,7 @@ def test_scope_commit_failure_rolls_back_reservation_and_every_scope(
 
     with pytest.raises(RuntimeError, match="injected"):
         quota.begin_request(
-            "tenant-budget",
-            request_id="rollback",
+                        request_id="rollback",
             task_id="task-rollback",
             estimated_tokens=5,
             estimated_cost_usd=0.05,
@@ -454,8 +443,8 @@ def test_scope_commit_failure_rolls_back_reservation_and_every_scope(
             price_version=_price(),
         )
 
-    assert quota.snapshot("tenant-budget")["active"] == 0
-    assert quota.snapshot("tenant-budget")["tokens_in_window"] == 0
+    assert quota.snapshot()["active"] == 0
+    assert quota.snapshot()["tokens_in_window"] == 0
     assert all(
         item["tokens"] == 0 and item["cost_usd"] == 0
         for item in quota.scopes_snapshot().values()
@@ -471,7 +460,7 @@ def test_gateway_uses_catalog_price_and_cache_factors_for_actual_cost() -> None:
     }
     provider = BudgetProvider(usage)
     metrics = InMemoryGatewayMetrics()
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         guarantee=BudgetGuarantee.STRICT_BUDGET,
     ))
     gateway = LLMGateway(

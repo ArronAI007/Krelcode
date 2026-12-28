@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping, Sequence, Set
 from typing import Protocol
 from krelcode.contracts.gateway_decision import GatewayLayer
-from krelcode.contracts.gateway_ports import TenantQuotaPort
+from krelcode.contracts.gateway_ports import GatewayQuotaPort
 
 
 class MCPGatewayError(RuntimeError):
@@ -75,21 +75,16 @@ def _tool_entry_allows(value: object, tool: str) -> bool:
 
 
 def _release_quota(
-    quota: TenantQuotaPort,
-    tenant_id: str,
+    quota: GatewayQuotaPort,
 ) -> None:
     release = getattr(quota, "release", None)
     if not callable(release):
         return
-    try:
-        release(tenant_id, layer=GatewayLayer.MCP)
-    except TypeError:
-        release(tenant_id)
+    release(layer=GatewayLayer.MCP)
 
 
 def _settle_quota(
-    quota: TenantQuotaPort,
-    tenant_id: str,
+    quota: GatewayQuotaPort,
     reservation_id: str,
     *,
     tokens: int | None = None,
@@ -108,4 +103,4 @@ def _settle_quota(
             return
         except KeyError:
             pass
-    _release_quota(quota, tenant_id)
+    _release_quota(quota)

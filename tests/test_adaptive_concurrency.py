@@ -17,7 +17,7 @@ from krelcode.scheduling.bootstrap.composition.providers import (
 from krelcode.scheduling.bootstrap.parser import build_parser
 from krelcode.scheduling.gateway.health import LocalProviderHealth
 from krelcode.scheduling.gateway.llm import LLMGateway
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.scheduling.gateway.quota_models import (
     AdaptiveConcurrencyLimiter,
 )
@@ -108,13 +108,13 @@ def test_quota_enforces_shared_adaptive_concurrency_and_releases() -> None:
         },
         adaptive_limiter=limiter,
     )
-    assert isinstance(quota, InMemoryTenantQuota)
+    assert isinstance(quota, InMemoryGatewayQuota)
     assert quota.adaptive_limiter is limiter
     first = quota.begin_request(
-        "local", request_id="r1", estimated_tokens=10, provider="primary")
+        request_id="r1", estimated_tokens=10, provider="primary")
     with pytest.raises(Exception) as denied:
         quota.begin_request(
-            "local", request_id="r2", estimated_tokens=10,
+            request_id="r2", estimated_tokens=10,
             provider="primary")
     decision = getattr(denied.value, "decision", None)
     assert decision is not None
@@ -129,12 +129,12 @@ def test_quota_enforces_shared_adaptive_concurrency_and_releases() -> None:
     limiter.record_success("primary", latency_ms=10.0)
     assert limiter.effective_limit("primary") == 2
     third = quota.begin_request(
-        "local", request_id="r3", estimated_tokens=10, provider="primary")
+        request_id="r3", estimated_tokens=10, provider="primary")
     fourth = quota.begin_request(
-        "local", request_id="r4", estimated_tokens=10, provider="primary")
+        request_id="r4", estimated_tokens=10, provider="primary")
     with pytest.raises(Exception):
         quota.begin_request(
-            "local", request_id="r5", estimated_tokens=10,
+            request_id="r5", estimated_tokens=10,
             provider="primary")
     quota.settle_request(
         third.reservation_id, tokens=10, cost_usd=0.0, usage_known=True)
@@ -156,7 +156,7 @@ def test_build_llm_shares_adaptive_limiter_between_quota_and_health() -> None:
     args = parser.parse_args(["--provider", "openai"])
     llm = build_llm(args, config)
     assert isinstance(llm, LLMGateway)
-    assert isinstance(llm.quota, InMemoryTenantQuota)
+    assert isinstance(llm.quota, InMemoryGatewayQuota)
     assert isinstance(llm.health, LocalProviderHealth)
     assert llm.quota.adaptive_limiter is llm.health.adaptive_limiter
     assert llm.health.adaptive_effective_limit("openai") == 1

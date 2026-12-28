@@ -19,7 +19,7 @@ __all__ = [
     "QuotaReservationDenied",
     "QuotaReservationScope",
     "QuotaReservationStatus",
-    "TenantQuota",
+    "GatewayQuota",
 ]
 
 
@@ -77,7 +77,7 @@ class GatewayDecision:
         )
 
 @dataclass(frozen=True)
-class TenantQuota:
+class GatewayQuota:
     max_concurrent: int = 2
     max_requests_per_minute: int = 60
     max_tokens_per_minute: int = 200_000
@@ -115,7 +115,6 @@ class TenantQuota:
 @dataclass(frozen=True)
 class QuotaReservation:
     reservation_id: str
-    tenant_id: str
     layer: GatewayLayer
     estimated_tokens: int = 0
     estimated_cost_usd: float = 0.0
@@ -147,9 +146,9 @@ class QuotaReservation:
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name in ("reservation_id", "tenant_id"):
-            object.__setattr__(
-                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "reservation_id",
+            str(getattr(self, "reservation_id") or "").strip())
         if not self.reservation_id:
             raise ValueError("QuotaReservation.reservation_id 不能为空")
         object.__setattr__(self, "layer", GatewayLayer(self.layer))

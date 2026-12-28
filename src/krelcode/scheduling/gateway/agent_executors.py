@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 from krelcode.contracts.gateway_decision import GatewayLayer
-from krelcode.contracts.gateway_ports import TenantQuotaPort
+from krelcode.contracts.gateway_ports import GatewayQuotaPort
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 
@@ -13,8 +13,7 @@ class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
     def __init__(
         self,
         executor: RuntimeTaskExecutorPort,
-        quota: Optional[TenantQuotaPort],
-        tenant_id: str,
+        quota: Optional[GatewayQuotaPort],
         reservation_id: str = "",
         on_settled: Optional[
             Callable[[RuntimeTask, Optional[str], Optional[BaseException]], None]
@@ -22,7 +21,6 @@ class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
     ) -> None:
         self.executor = executor
         self.quota = quota
-        self.tenant_id = tenant_id
         self.reservation_id = reservation_id
         self.on_settled = on_settled
         self._released = False
@@ -60,7 +58,4 @@ class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
         release = getattr(self.quota, "release", None)
         if not callable(release):
             return
-        try:
-            release(self.tenant_id, layer=GatewayLayer.AGENT)
-        except TypeError:
-            release(self.tenant_id)
+        release(layer=GatewayLayer.AGENT)

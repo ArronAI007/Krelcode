@@ -11,7 +11,7 @@ import pytest
 from krelcode.contracts.gateway_decision import (
     GatewayDependencyMode,
     QuotaReservationStatus,
-    TenantQuota,
+    GatewayQuota,
 )
 from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.core.messages import Message
@@ -20,7 +20,7 @@ from krelcode.scheduling.gateway.health import LocalProviderHealth
 from krelcode.scheduling.gateway.llm import LLMGateway, LLMGatewayDenied
 from krelcode.scheduling.gateway.mcp import MCPGateway
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
-from krelcode.scheduling.gateway.quota import InMemoryTenantQuota
+from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, ProviderCapabilities, StreamFinished, TextDelta, ToolSpec
 
 
@@ -107,7 +107,7 @@ def test_llm_gateway_records_correlation_ttft_idle_and_settles_usage() -> None:
     provider = GatewayProvider("primary", delay=0.01)
     audit = InMemoryGatewayAudit()
     metrics = InMemoryGatewayMetrics()
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_concurrent=2,
         max_requests_per_minute=10,
         max_tokens_per_minute=100,
@@ -141,7 +141,7 @@ def test_llm_gateway_records_correlation_ttft_idle_and_settles_usage() -> None:
     assert reservation is not None
     assert reservation.status is QuotaReservationStatus.SETTLED
     assert reservation.actual_tokens == 3
-    assert quota.snapshot("tenant-a")["tokens_in_window"] == 3
+    assert quota.snapshot()["tokens_in_window"] == 3
     complete = next(
         item for item in audit.records if item.action == "llm.complete")
     assert complete.correlation.to_dict() == stream.correlation.to_dict()
@@ -205,7 +205,7 @@ def test_llm_execution_audit_failure_does_not_retry_provider() -> None:
     gateway = LLMGateway(
         {"primary": provider},
         audit=PostExecutionAudit(),  # type: ignore[arg-type]
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         request_policy=lambda _request: (True, ""),
         dependency_mode=GatewayDependencyMode.STRICT,
     )
@@ -251,22 +251,19 @@ def test_stream_idle_timeout_is_observable() -> None:
 
 
 def test_quota_settles_reservation_and_enforces_cumulative_task_cost() -> None:
-    quota = InMemoryTenantQuota(TenantQuota(
+    quota = InMemoryGatewayQuota(GatewayQuota(
         max_cost_usd_per_task=1.0,
     ))
     first = quota.reserve(
-        "tenant-a",
-        cost_usd=0.6,
+                cost_usd=0.6,
         task_id="task-a",
     )
     second = quota.reserve(
-        "tenant-a",
-        cost_usd=0.6,
+                cost_usd=0.6,
         task_id="task-a",
     )
     other = quota.reserve(
-        "tenant-a",
-        cost_usd=0.6,
+                cost_usd=0.6,
         task_id="task-b",
     )
     assert first.allowed
@@ -345,7 +342,7 @@ def test_strict_mode_fails_closed_for_missing_dependencies() -> None:
     strict_gateway = LLMGateway(
         {"primary": provider},
         audit=NullGatewayAudit(),
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         request_policy=lambda _request: (True, ""),
         dependency_mode=GatewayDependencyMode.STRICT,
     )
@@ -355,7 +352,7 @@ def test_strict_mode_fails_closed_for_missing_dependencies() -> None:
     mcp = MCPGateway(
         _Supervisor(),
         audit=InMemoryGatewayAudit(),
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         dependency_mode=GatewayDependencyMode.STRICT,
     )
     result = asyncio.run(mcp.execute(MCPGatewayRequest(
@@ -380,7 +377,7 @@ def test_strict_mode_propagates_audit_write_failure_before_provider() -> None:
     gateway = LLMGateway(
         {"primary": provider},
         audit=BrokenAudit(),  # type: ignore[arg-type]
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         request_policy=lambda _request: (True, ""),
         dependency_mode=GatewayDependencyMode.STRICT,
     )
@@ -396,7 +393,7 @@ def test_mcp_audit_uses_tool_call_correlation() -> None:
         _Supervisor(),
         allowed_tools={"github": {"search"}},
         audit=audit,
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
     )
     result = asyncio.run(gateway.execute(MCPGatewayRequest(
         context=_context(),
@@ -478,7 +475,7 @@ def test_mcp_execution_audit_failure_preserves_success_result() -> None:
         _Supervisor(),
         allowed_tools={"github": {"search"}},
         audit=PostExecutionAudit(),  # type: ignore[arg-type]
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         tool_policy=lambda _request: True,
         dependency_mode=GatewayDependencyMode.STRICT,
     )
@@ -500,7 +497,7 @@ def test_mcp_dependency_rejection_is_audited() -> None:
     gateway = MCPGateway(
         _Supervisor(),
         audit=audit,
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         dependency_mode=GatewayDependencyMode.STRICT,
     )
     result = asyncio.run(gateway.execute(MCPGatewayRequest(
@@ -518,7 +515,7 @@ def test_mcp_enterprise_rejects_local_identity() -> None:
     gateway = MCPGateway(
         _Supervisor(),
         allowed_tools={"github": {"search"}},
-        quota=InMemoryTenantQuota(),
+        quota=InMemoryGatewayQuota(),
         audit=audit,
         enterprise_mode=True,
     )

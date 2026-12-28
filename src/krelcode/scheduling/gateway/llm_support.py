@@ -11,7 +11,7 @@ from typing import Callable, Optional, Protocol, cast
 from krelcode.contracts.gateway_routing import ModelRouteCandidate
 from krelcode.contracts.gateway_decision import GatewayLayer
 from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest, LLMGatewayRoute
-from krelcode.contracts.gateway_ports import ProviderHealthPort, TenantQuotaPort
+from krelcode.contracts.gateway_ports import ProviderHealthPort, GatewayQuotaPort
 from krelcode.core.tokens import estimate_text_tokens
 from krelcode.core.messages import ImageBlock, Message
 from krelcode.decision.llm.base import EvidenceChannel, LLMEvent, LLMProvider, PreparedLLMRequest, TextDelta, ThinkingDelta, ToolCallArgumentsDelta, ToolCallReady, ToolCallStartedDelta, ToolSpec, supports_keyword_argument
@@ -511,21 +511,16 @@ def ttft_ms(started_at: float, first_token_at: float) -> Optional[float]:
 
 
 def release_quota(
-    quota: TenantQuotaPort,
-    tenant_id: str,
-    layer: GatewayLayer,
+    quota: GatewayQuotaPort,
+    layer: GatewayLayer = GatewayLayer.LLM,
 ) -> None:
     release = getattr(quota, "release", None)
     if callable(release):
-        try:
-            release(tenant_id, layer=layer)
-        except TypeError:
-            release(tenant_id)
+        release(layer=layer)
 
 
 def settle_quota(
-    quota: TenantQuotaPort,
-    tenant_id: str,
+    quota: GatewayQuotaPort,
     reservation_id: str,
     *,
     layer: GatewayLayer = GatewayLayer.LLM,
@@ -545,7 +540,7 @@ def settle_quota(
             return
         except KeyError:
             pass
-    release_quota(quota, tenant_id, layer)
+    release_quota(quota, layer)
 
 
 def string_values(value: object) -> tuple[str, ...]:
