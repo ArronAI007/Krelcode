@@ -78,9 +78,9 @@ max_unlisted_lines = 800
 "execution/tools/code_graph.py" = 802
 "execution/tools/builtin/database_migration.py" = 890
 "interfaces/ui/diff_review.py" = 899
-"scheduling/gateway/agent.py" = 1131
+"scheduling/gateway/agent.py" = 1130
 "scheduling/gateway/llm.py" = 1924
-"scheduling/gateway/quota.py" = 902
+"scheduling/gateway/quota.py" = 897
 
 [loop_dynamic_access]
 limits = {}

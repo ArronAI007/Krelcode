@@ -31,6 +31,7 @@ from krelcode.contracts.runtime_state import (
     RuntimeTaskStatus,
     validate_task_status_transition,
 )
+from krelcode.contracts.capacity import resolve_scheduling_class
 from krelcode.contracts.runtime_task import (
     RuntimeTask,
     TaskPriority,
@@ -467,27 +468,11 @@ class TaskSubmissionMixin:
         return await self._run_task(task_id, task)
 
     def _scheduling_class(self, task: RuntimeTask) -> TaskSchedulingClass:
-        raw = str(task.metadata.get("scheduling_class") or "").strip()
-        if raw:
-            try:
-                return TaskSchedulingClass(raw)
-            except ValueError:
-                pass
-        priority = TaskPriority(task.priority)
-        if (
-            priority is not TaskPriority.NORMAL
-            or "task_submission" in task.metadata
-        ):
-            if priority in {TaskPriority.URGENT, TaskPriority.HIGH}:
-                return TaskSchedulingClass.INTERACTIVE
-            if priority is TaskPriority.LOW:
-                return TaskSchedulingClass.BACKGROUND
-            return TaskSchedulingClass.NORMAL
-        if bool(task.metadata.get("interactive", False)):
-            return TaskSchedulingClass.INTERACTIVE
-        if task.parent_task_id:
-            return TaskSchedulingClass.BACKGROUND
-        return TaskSchedulingClass.NORMAL
+        return resolve_scheduling_class(
+            TaskPriority(task.priority),
+            metadata=task.metadata,
+            parent_task_id=task.parent_task_id,
+        )
 
     def _new_queued_state(self, task_id: str, task: RuntimeTask) -> RuntimeTaskState:
         now = time.time()

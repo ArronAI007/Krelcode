@@ -31,6 +31,7 @@ class GatewayQuotaSettings:
     window_seconds: float = 60.0
     provider_max_requests_per_minute: int = 60
     provider_max_tokens_per_minute: int = 200_000
+    priority_reserve_ratio: float = 0.2
 
     @classmethod
     def from_config(
@@ -53,6 +54,8 @@ class GatewayQuotaSettings:
                 0, r.number("provider_max_requests_per_minute", 60)),
             provider_max_tokens_per_minute=max(
                 0, r.number("provider_max_tokens_per_minute", 200_000)),
+            priority_reserve_ratio=min(
+                0.95, max(0.0, r.real("priority_reserve_ratio", 0.2))),
         )
 
 

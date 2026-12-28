@@ -172,6 +172,8 @@ class TurnRuntimeState:
     current_business_task_id: str = ""
     current_runtime_execution_id: str = ""
     current_parent_task_id: str = ""
+    current_priority: str = "normal"
+    current_scheduling_class: str = "normal"
     current_action_id: str = ""
     input_counter: Iterator[int] = field(default_factory=lambda: count(1))
     turn_prepared: bool = False

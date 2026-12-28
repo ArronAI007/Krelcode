@@ -233,6 +233,14 @@ class RuntimeStateView:
     def current_call_id(self) -> str:
         return self.runtime_state.turn.current_call_id
 
+    @property
+    def current_priority(self) -> str:
+        return self.runtime_state.turn.current_priority
+
+    @property
+    def current_scheduling_class(self) -> str:
+        return self.runtime_state.turn.current_scheduling_class
+
     def bind_call_context(
         self,
         call_id: str,
@@ -241,6 +249,8 @@ class RuntimeStateView:
         business_task_id: str = "",
         runtime_execution_id: str = "",
         parent_task_id: str = "",
+        priority: str = "",
+        scheduling_class: str = "",
     ) -> None:
         turn = self.runtime_state.turn
         turn.current_call_id = str(call_id or "").strip()
@@ -250,6 +260,9 @@ class RuntimeStateView:
         turn.current_runtime_execution_id = str(
             runtime_execution_id or task_id or "").strip()
         turn.current_parent_task_id = str(parent_task_id or "").strip()
+        turn.current_priority = str(priority or "normal").strip().lower()
+        turn.current_scheduling_class = str(
+            scheduling_class or "normal").strip().lower()
 
     @property
     def _current_turn_id(self) -> str:

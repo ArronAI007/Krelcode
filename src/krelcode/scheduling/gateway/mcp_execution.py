@@ -642,6 +642,8 @@ class MCPGatewayExecutionMixin:
                 layer=GatewayLayer.MCP,
                 task_id=request.context.task_id,
                 attribution=request.context.usage_attribution(),
+                priority=request.context.priority,
+                scheduling_class=request.context.scheduling_class,
             )
         except TypeError:
             decision = reserve(

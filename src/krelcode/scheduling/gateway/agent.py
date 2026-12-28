@@ -8,7 +8,6 @@ import uuid
 from dataclasses import replace
 from collections.abc import Set
 from typing import Mapping, Optional, Sequence
-
 from krelcode.contracts.application import (
     RiskLevel,
     TaskBudget,
@@ -24,7 +23,8 @@ from krelcode.contracts.dependency_policy import (
 from krelcode.contracts.gateway_decision import GatewayDependencyMode, GatewayDecision, GatewayLayer
 from krelcode.contracts.gateway_request import AgentGatewayRequest, AgentGatewayResult, GatewayCorrelation
 from krelcode.contracts.gateway_ports import AgentGatewayPort, GatewayAuditPort, TenantQuotaPort
-from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask
+from krelcode.contracts.capacity import TaskSchedulingClass, resolve_scheduling_class
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask, TaskPriority
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
@@ -48,27 +48,18 @@ from .principal import (
 )
 from .quota import normalize_quota_decision
 from .runtime_metrics import build_task_runtime_metrics
-
-
 class AgentGatewayError(RuntimeError):
     """Base error for agent-task gateway execution."""
-
-
 # re-exported from .agent_executors (public surface preserved)
 from .agent_executors import (
     _QuotaReleasingExecutor as _QuotaReleasingExecutor,
 )
-
-
-
 class AgentGateway(AgentGatewayPort):
     """Task-scoped gateway over a production ``RuntimeTaskRuntimePort``.
-
     It does not assemble prompts, execute tools or inspect Sandbox internals.
     It admits a task, selects an agent route and hands a ``RuntimeTask`` to the
     runtime, which owns queueing, leases, timeout and recovery.
     """
-
     def __init__(
         self,
         runtime: RuntimeTaskRuntimePort,
@@ -134,7 +125,6 @@ class AgentGateway(AgentGatewayPort):
         self._task_correlations: dict[str, GatewayCorrelation] = {}
         self._task_releases: dict[str, HarnessReleaseIdentity] = {}
         self.last_execution_audit_error = ""
-
     async def submit(
         self,
         request: AgentGatewayRequest,
@@ -406,6 +396,7 @@ class AgentGateway(AgentGatewayPort):
             if workspace_hint:
                 attribution = attribution.merged(
                     project_id=stable_project_id(workspace_hint))
+        task_priority, task_scheduling = _task_priority(request)
         task = RuntimeTask(
             turn_id=turn_id,
             message=request.message,
@@ -419,6 +410,7 @@ class AgentGateway(AgentGatewayPort):
             retry_policy=self.retry_policy,
             sandbox=contract.sandbox,
             deadline_at=deadline_at,
+            priority=task_priority,
             agent_contract=contract,
             business_task_id=request.context.task_id,
             runtime_execution_id=request.context.execution_id,
@@ -440,6 +432,8 @@ class AgentGateway(AgentGatewayPort):
                 "project_id": attribution.project_id,
                 "workload_id": attribution.workload_id,
                 "task_type": attribution.task_type,
+                "priority": task_priority.value,
+                "scheduling_class": task_scheduling.value,
                 **dict(route.metadata),
                 **dict(request.metadata),
                 "agent_contract_id": contract.contract_id,
@@ -541,13 +535,10 @@ class AgentGateway(AgentGatewayPort):
                 "usage_attribution": attribution.to_dict(),
             },
         )
-
     def inspect(self, task_id: str) -> RuntimeTaskState:
         return self.runtime.inspect(task_id)
-
     def bind_affinity_store(self, affinity_store: object) -> None:
         self.affinity_store = affinity_store
-
     def register_task_correlation(
         self,
         correlation: GatewayCorrelation,
@@ -559,7 +550,6 @@ class AgentGateway(AgentGatewayPort):
                 "Gateway task correlation 需要 "
                 "runtime_execution_id 或 task_id")
         self._task_correlations[runtime_execution_id] = correlation
-
     def runtime_metrics(
         self,
         *,
@@ -602,7 +592,6 @@ class AgentGateway(AgentGatewayPort):
             "event_window_limited_tasks": event_window_limited_tasks,
             "event_window_limit": max(1, int(event_limit)),
         })
-
     def concurrency_snapshot(self) -> ConcurrencySnapshot:
         runtime_metrics = self.runtime_metrics()
         runtime_queued = runtime_metrics.queued_tasks
@@ -653,16 +642,12 @@ class AgentGateway(AgentGatewayPort):
                 ),
             },
         )
-
     async def cancel(self, task_id: str) -> bool:
         return await self.runtime.cancel(task_id)
-
     async def pause(self, task_id: str) -> bool:
         return await self.runtime.pause(task_id)
-
     async def resume(self, task_id: str) -> bool:
         return await self.runtime.resume(task_id)
-
     async def prepare_release_rollback(
         self,
         batch_id: str,
@@ -743,7 +728,6 @@ class AgentGateway(AgentGatewayPort):
                     "unavailable_per_task" if affected else "not_applicable"),
             },
         )
-
     def _select_route(
         self,
         request: AgentGatewayRequest,
@@ -755,7 +739,6 @@ class AgentGateway(AgentGatewayPort):
             policy_reason=lambda route: self._policy_reason(request, route),
             affinity_store=self.affinity_store,
         )
-
     def _release_routing(
         self,
         request: AgentGatewayRequest,
@@ -795,7 +778,6 @@ class AgentGateway(AgentGatewayPort):
                 "error_type": type(exc).__name__,
                 "reason": str(exc),
             }
-
     @staticmethod
     def _trusted_release_routing_key(
         request: AgentGatewayRequest,
@@ -824,7 +806,6 @@ class AgentGateway(AgentGatewayPort):
             subject,
         ))
         return hashlib.sha256(material.encode("utf-8")).hexdigest(), source
-
     def _route_release(
         self,
         route: AgentRoute,
@@ -834,7 +815,6 @@ class AgentGateway(AgentGatewayPort):
         if route.harness_release is None:
             raise RuntimeError("Canary AgentRoute 缺少完整 Release 身份")
         return route.harness_release
-
     def _policy_reason(
         self,
         request: AgentGatewayRequest,
@@ -857,7 +837,6 @@ class AgentGateway(AgentGatewayPort):
         ):
             return "agent 不在 gateway 允许列表"
         return ""
-
     def _request_identity(self, request: AgentGatewayRequest) -> RuntimeIdentity:
         verified = request.context.verified_principal
         principal_id = (
@@ -880,7 +859,6 @@ class AgentGateway(AgentGatewayPort):
             ),
             scopes=(verified.scopes if verified is not None else ()),
         )
-
     def _reserve(
         self,
         request: AgentGatewayRequest,
@@ -899,6 +877,7 @@ class AgentGateway(AgentGatewayPort):
                 allowed=True,
                 route="quota:unavailable",
             )
+        priority, scheduling = _task_priority(request)
         try:
             decision = reserve(
                 request.context.tenant_id,
@@ -916,6 +895,8 @@ class AgentGateway(AgentGatewayPort):
                     task_type=str(
                         request.metadata.get("task_type") or ""),
                 ),
+                priority=priority.value,
+                scheduling_class=scheduling.value,
             )
         except TypeError:
             decision = reserve(
@@ -928,7 +909,6 @@ class AgentGateway(AgentGatewayPort):
                 ),
             )
         return normalize_quota_decision(decision, GatewayLayer.AGENT)
-
     def _dependency_reason(
         self,
         request: AgentGatewayRequest,
@@ -975,7 +955,6 @@ class AgentGateway(AgentGatewayPort):
                 else "gateway dependency unavailable"
             ),
         )
-
     def _audit(
         self,
         request: AgentGatewayRequest,
@@ -1006,7 +985,6 @@ class AgentGateway(AgentGatewayPort):
                     metadata.get("runtime_execution_id") or ""),
             ),
         )
-
     def _audit_execution_settled(
         self,
         request: AgentGatewayRequest,
@@ -1082,7 +1060,6 @@ class AgentGateway(AgentGatewayPort):
                 agent_id=route,
             ),
         )
-
     def _audit_execution_settled_safe(
         self,
         request: AgentGatewayRequest,
@@ -1100,8 +1077,6 @@ class AgentGateway(AgentGatewayPort):
         except Exception as exc:
             self.last_execution_audit_error = (
                 f"{type(exc).__name__}: {exc}")
-
-
 def _deadline(*timeouts: Optional[float]) -> Optional[float]:
     resolved = [
         float(value) for value in timeouts
@@ -1110,8 +1085,6 @@ def _deadline(*timeouts: Optional[float]) -> Optional[float]:
     if not resolved:
         return None
     return time.time() + min(resolved)
-
-
 def _string_values(value: object) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,)
@@ -1121,8 +1094,34 @@ def _string_values(value: object) -> tuple[str, ...]:
     ):
         return tuple(str(item) for item in value if str(item))
     return ()
-
-
+def _task_priority(
+    request: AgentGatewayRequest,
+) -> tuple[TaskPriority, TaskSchedulingClass]:
+    application = request.application
+    app_metadata = (
+        application.metadata
+        if application is not None and hasattr(application, "metadata")
+        else {}
+    )
+    raw = (
+        request.metadata.get("priority")
+        or request.context.priority
+        or (app_metadata.get("priority") if isinstance(app_metadata, Mapping) else "")
+        or TaskPriority.NORMAL.value
+    )
+    try:
+        priority = TaskPriority(str(raw).strip().lower())
+    except ValueError:
+        priority = TaskPriority.NORMAL
+    combined = dict(app_metadata) if isinstance(app_metadata, Mapping) else {}
+    combined.update(request.metadata)
+    scheduling = resolve_scheduling_class(
+        priority,
+        metadata=combined,
+        parent_task_id=str(
+            request.context.metadata.get("parent_task_id") or ""),
+    )
+    return priority, scheduling
 __all__ = [
     "AgentGateway",
     "AgentGatewayError",

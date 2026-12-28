@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Mapping, cast
 
 from krelcode.contracts.application import TaskBudget
+from krelcode.contracts.degradation import model_degradation_threshold
 from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.events import ModelRouteSelected
 
@@ -71,16 +72,42 @@ class GatewayRouteTurnMixin:
             if isinstance(existing, GatewayContext) else {}
         )
         signals = self.routing_tracker.signals(step)
+        state = getattr(self, "runtime_state", None)
+        turn_state = getattr(state, "turn", None)
+        app_metadata = (
+            getattr(self.application_request, "metadata", {})
+            if self.application_request is not None else {}
+        )
+        priority = str(
+            (app_metadata.get("priority")
+             if isinstance(app_metadata, Mapping) else "")
+            or getattr(turn_state, "current_priority", "normal")
+            or "normal"
+        ).strip().lower()
+        scheduling_class = str(
+            (app_metadata.get("scheduling_class")
+             if isinstance(app_metadata, Mapping) else "")
+            or getattr(turn_state, "current_scheduling_class", "normal")
+            or "normal"
+        ).strip().lower()
+        threshold = model_degradation_threshold(priority, scheduling_class)
         ledger = getattr(self, "budget_ledger", None)
         should_degrade = getattr(ledger, "should_degrade_model", None)
-        if callable(should_degrade) and bool(should_degrade()):
+        if callable(should_degrade) and bool(should_degrade(threshold)):
             signals = replace(signals, budget_pressure=True)
             ratio_getter = getattr(ledger, "token_budget_ratio", None)
             ratio = ratio_getter() if callable(ratio_getter) else None
             metadata.update({
                 "economy_enabled": True,
-                "route_switch_reason": "token_budget_over_70_percent",
+                "route_switch_reason": (
+                    "low_priority_token_budget_degradation"
+                    if threshold < 0.70
+                    else "token_budget_over_70_percent"
+                ),
                 "token_budget_ratio": round(float(ratio or 0.0), 4),
+                "degradation_threshold": threshold,
+                "priority": priority,
+                "scheduling_class": scheduling_class,
             })
         step_id = signals.step_id
         call_id = self.current_call_id or f"{self._current_turn_id}:{step_id}"
@@ -90,6 +117,8 @@ class GatewayRouteTurnMixin:
             "call_id": call_id,
             "context_cache_epoch": self.routing_tracker.cache_epoch,
             "routing_task_family": self.routing_tracker.task_family,
+            "priority": priority,
+            "scheduling_class": scheduling_class,
         })
         if callable(getattr(ledger, "retry_tokens_remaining", None)):
             metadata["retry_token_budget"] = ledger
@@ -98,6 +127,8 @@ class GatewayRouteTurnMixin:
             request_id=f"{self._current_turn_id}:{step_id}",
             tenant_id=attribution.tenant_id or "local",
             principal_id=attribution.principal_id or "local",
+            priority=priority,
+            scheduling_class=scheduling_class,
             budget=(
                 existing.budget
                 if isinstance(existing, GatewayContext) else (

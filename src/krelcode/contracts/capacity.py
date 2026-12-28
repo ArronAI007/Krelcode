@@ -16,6 +16,7 @@ from .architecture import (
     ExecutionPlane,
 )
 from .concurrency import FairnessMetrics
+from .runtime_task import TaskPriority
 
 
 class TaskReadyStage(str, Enum):
@@ -56,6 +57,35 @@ class TaskSchedulingClass(str, Enum):
     INTERACTIVE = "interactive"
     NORMAL = "normal"
     BACKGROUND = "background"
+
+
+def resolve_scheduling_class(
+    priority: TaskPriority | str = TaskPriority.NORMAL,
+    *,
+    metadata: Mapping[str, object] | None = None,
+    parent_task_id: str = "",
+) -> TaskSchedulingClass:
+    """Deterministically derive scheduling class from task priority metadata."""
+    if isinstance(metadata, Mapping):
+        raw = str(metadata.get("scheduling_class") or "").strip()
+        if raw:
+            try:
+                return TaskSchedulingClass(raw)
+            except ValueError:
+                pass
+    resolved = TaskPriority(priority)
+    if resolved in {TaskPriority.URGENT, TaskPriority.HIGH}:
+        return TaskSchedulingClass.INTERACTIVE
+    if resolved is TaskPriority.LOW:
+        return TaskSchedulingClass.BACKGROUND
+    if isinstance(metadata, Mapping):
+        if "task_submission" in metadata:
+            return TaskSchedulingClass.NORMAL
+        if bool(metadata.get("interactive", False)):
+            return TaskSchedulingClass.INTERACTIVE
+    if parent_task_id:
+        return TaskSchedulingClass.BACKGROUND
+    return TaskSchedulingClass.NORMAL
 
 
 class BackpressureMode(str, Enum):
@@ -540,6 +570,7 @@ def _strings(value: object) -> tuple[str, ...]:
 
 
 __all__ = [
+    "resolve_scheduling_class",
     "BackpressureMode",
     "BackpressureSnapshot",
     "CapacityDecision",

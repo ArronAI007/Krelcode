@@ -9,6 +9,22 @@ from typing import Mapping
 
 
 MODEL_DEGRADATION_TOKEN_USAGE_RATIO = 0.70
+LOW_PRIORITY_MODEL_DEGRADATION_TOKEN_USAGE_RATIO = 0.50
+
+
+def model_degradation_threshold(
+    priority: str = "normal",
+    scheduling_class: str = "normal",
+) -> float:
+    """Low/background work degrades earlier to protect interactive headroom."""
+    normalized_priority = str(priority or "").strip().lower()
+    normalized_class = str(scheduling_class or "").strip().lower()
+    if (
+        normalized_priority == "low"
+        or normalized_class == "background"
+    ):
+        return LOW_PRIORITY_MODEL_DEGRADATION_TOKEN_USAGE_RATIO
+    return MODEL_DEGRADATION_TOKEN_USAGE_RATIO
 
 
 class DegradationLevel(str, Enum):
@@ -177,7 +193,9 @@ __all__ = [
     "DegradationDecision",
     "DegradationLevel",
     "FEATURE_DEGRADATION_PROFILES",
+    "LOW_PRIORITY_MODEL_DEGRADATION_TOKEN_USAGE_RATIO",
     "MODEL_DEGRADATION_TOKEN_USAGE_RATIO",
+    "model_degradation_threshold",
     "FeatureDegradationProfile",
     "apply_feature_degradation",
     "feature_degradation_profile",

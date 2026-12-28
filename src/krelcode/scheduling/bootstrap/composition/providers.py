@@ -55,6 +55,7 @@ def build_gateway_quota(
             quota_settings.provider_max_requests_per_minute),
         provider_max_tokens_per_minute=(
             quota_settings.provider_max_tokens_per_minute),
+        priority_reserve_ratio=quota_settings.priority_reserve_ratio,
     )
 
 

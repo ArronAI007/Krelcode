@@ -455,6 +455,7 @@ max_cost_usd_per_task = 0            # 0 表示不限制单任务成本
 window_seconds = 60                  # 滑动窗口秒数
 provider_max_requests_per_minute = 60     # 每个 provider 独立请求速率上限（0 关闭）
 provider_max_tokens_per_minute = 200000   # 每个 provider 独立 token 速率上限（0 关闭）
+priority_reserve_ratio = 0.2         # 为高优先级保留的并发/请求/token 配额比例；0 关闭
 
 [environment]
 strict_contract = true               # Contract 能力不满足时 fail-closed

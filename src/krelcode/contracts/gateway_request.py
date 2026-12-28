@@ -115,6 +115,8 @@ class GatewayContext:
     request_id: str
     tenant_id: str = "local"
     principal_id: str = "local"
+    priority: str = "normal"
+    scheduling_class: str = "normal"
     budget: TaskBudget = field(default_factory=TaskBudget)
     metadata: Mapping[str, object] = field(default_factory=dict)
     session_id: str = ""
@@ -139,6 +141,8 @@ class GatewayContext:
             "request_id",
             "tenant_id",
             "principal_id",
+            "priority",
+            "scheduling_class",
             "session_id",
             "turn_id",
             "step_id",
@@ -152,6 +156,11 @@ class GatewayContext:
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "priority", self.priority or "normal")
+        object.__setattr__(
+            self, "scheduling_class",
+            self.scheduling_class or "normal")
         if self.traceparent:
             trace = TraceContext.from_traceparent(
                 self.traceparent, trace_state=self.trace_state)
@@ -179,6 +188,8 @@ class GatewayContext:
             "request_id": self.request_id,
             "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
+            "priority": self.priority,
+            "scheduling_class": self.scheduling_class,
             "session_id": self.session_id,
             "turn_id": self.turn_id,
             "step_id": self.step_id,

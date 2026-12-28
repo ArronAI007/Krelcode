@@ -31,6 +31,7 @@ class _QuotaScopeMixin:
     _grants: dict[str, BudgetGrant]
     _scope_totals: dict[str, tuple[int, float]]
     _provider_limiter: ProviderRateLimiter
+    priority_reserve_ratio: float
 
     if TYPE_CHECKING:
         def _find_locked(
@@ -67,6 +68,57 @@ class _QuotaScopeMixin:
             source: str = "gateway",
             observed_at: float = 0.0,
         ) -> QuotaReservation: ...
+
+    def _priority_limits_locked(
+        self,
+        priority: str,
+        scheduling_class: str,
+    ) -> tuple[int, int, int, bool, str, str]:
+        priority_name = (
+            str(priority or "normal").strip().lower() or "normal")
+        scheduling_name = (
+            str(scheduling_class or "normal").strip().lower() or "normal")
+        ratio = min(
+            0.95, max(0.0, float(self.priority_reserve_ratio)))
+        background = (
+            priority_name == "low" or scheduling_name == "background")
+        if not background or ratio <= 0.0:
+            return (
+                self.quota.max_concurrent,
+                self.quota.max_requests_per_minute,
+                self.quota.max_tokens_per_minute,
+                False,
+                priority_name,
+                scheduling_name,
+            )
+        return (
+            max(0, int(self.quota.max_concurrent * (1.0 - ratio))),
+            max(0, int(self.quota.max_requests_per_minute * (1.0 - ratio))),
+            max(0, int(self.quota.max_tokens_per_minute * (1.0 - ratio))),
+            True,
+            priority_name,
+            scheduling_name,
+        )
+
+    @staticmethod
+    def _deny(
+        layer: GatewayLayer,
+        tenant: str,
+        reason: str,
+        *,
+        remaining: int | None,
+        guarantee: BudgetGuarantee = BudgetGuarantee.SOFT_BUDGET,
+        metadata: dict[str, object] | None = None,
+    ) -> GatewayDecision:
+        return GatewayDecision(
+            layer=layer,
+            allowed=False,
+            reason=reason,
+            route=f"tenant:{tenant}",
+            quota_remaining=remaining,
+            budget_guarantee=guarantee,
+            metadata={"tenant_id": tenant, **(metadata or {})},
+        )
 
     def _check_provider_rate_locked(
         self,

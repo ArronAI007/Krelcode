@@ -114,6 +114,8 @@ class LLMGatewayBudgetMixin:
                         if request.billing_estimate is not None else None
                     ),
                     attribution=context.usage_attribution(),
+                    priority=context.priority,
+                    scheduling_class=context.scheduling_class,
                 )
             except TypeError:
                 decision = reserve(
@@ -170,6 +172,9 @@ class LLMGatewayBudgetMixin:
                 }
                 if supports_keyword_argument(begin_request, "provider"):
                     kwargs["provider"] = provider
+                if supports_keyword_argument(begin_request, "priority"):
+                    kwargs["priority"] = context.priority
+                    kwargs["scheduling_class"] = context.scheduling_class
                 reservation = begin_request(
                     context.tenant_id,
                     **kwargs,

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from krelcode.contracts.runtime_task import RuntimeTask
+from krelcode.contracts.capacity import resolve_scheduling_class
+from krelcode.contracts.runtime_task import RuntimeTask, TaskPriority
 from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeContinuationPort, RuntimeTaskExecutorPort
 
 
@@ -56,12 +57,20 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
     def bind_recovery_context(self, task: RuntimeTask) -> None:
         self.turn.bind_session(
             self.session_id or task.origin_session_id or None)
+        priority = TaskPriority(task.priority)
+        scheduling_class = resolve_scheduling_class(
+            priority,
+            metadata=task.metadata,
+            parent_task_id=task.parent_task_id,
+        )
         self.turn.bind_call_context(
             self.call_id or task.call_id,
             task_id=task.task_id,
             business_task_id=task.business_task_id,
             runtime_execution_id=task.runtime_execution_id,
             parent_task_id=task.parent_task_id,
+            priority=priority.value,
+            scheduling_class=scheduling_class.value,
         )
         self.turn.bind_runtime_identity(task.identity)
         self.turn.bind_environment(task.environment)

@@ -82,6 +82,8 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         business_task_id: str = "",
         runtime_execution_id: str = "",
         parent_task_id: str = "",
+        priority: str = "",
+        scheduling_class: str = "",
     ) -> None:
         self._loop.bind_call_context(
             call_id,
@@ -89,6 +91,8 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
             business_task_id=business_task_id,
             runtime_execution_id=runtime_execution_id,
             parent_task_id=parent_task_id,
+            priority=priority,
+            scheduling_class=scheduling_class,
         )
 
     def bind_runtime_identity(self, identity: RuntimeIdentity) -> None:
