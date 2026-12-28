@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Awaitable, Callable, Mapping, Optional, Protocol, Sequence, cast
 
 from krelcode.core.events import EventBus, LoopPhaseChanged, RunStarted, TaskStateChanged
+from krelcode.core.event_dispatch import SubscriberPolicy
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import CompactCheckpointCreated, ContextCheckpointCreated
 from krelcode.contracts.loop import WaitCondition, WaitKind
@@ -388,7 +389,13 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self._unsubscribe_checkpoints = self.bus.subscribe(
             self._record_checkpoint_event)
         self._unsubscribe_side_effects = self.bus.subscribe(
-            self._record_side_effect_event)
+            self._record_side_effect_event,
+            policy=SubscriberPolicy(
+                name=f"side-effect-ledger-{id(self)}",
+                timeout_seconds=5.0,
+                critical=True,
+            ),
+        )
         self._unsubscribe_directives = self.bus.subscribe(
             self._record_directive_event)
         self._unsubscribe_routing = self.bus.subscribe(

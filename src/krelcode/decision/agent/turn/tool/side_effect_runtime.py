@@ -16,7 +16,10 @@ from krelcode.contracts.side_effects import (
     SideEffectSubmissionCertainty,
     TaskSideEffectRecord,
 )
-from krelcode.contracts.side_effects_derivation import advance_side_effect_commit_phase
+from krelcode.contracts.side_effects_derivation import (
+    advance_side_effect_commit_phase,
+    evaluate_side_effect_replay,
+)
 from krelcode.contracts.checkpoint import CheckpointTrigger
 from krelcode.contracts.tool import SideEffectKind, ToolDescriptor
 from krelcode.core.events import SideEffectConfirmationRequired, ToolCallCompleted, ToolCallStarted
@@ -49,7 +52,25 @@ def _begin_side_effect_attempt(
     contract = descriptor.side_effect
     identity = _side_effect_identity(runtime, tool_call, contract)
     state = runtime.task_runtime.inspect(runtime._query.task_id)
-    if any(item.effect_id == identity.effect_id for item in state.side_effects):
+    existing = next(
+        (item for item in state.side_effects
+         if item.effect_id == identity.effect_id),
+        None,
+    )
+    if existing is not None:
+        replay = evaluate_side_effect_replay((existing,))
+        if replay.allowed:
+            return
+        capability = _idempotency_capability(contract)
+        committed_idempotent = (
+            SideEffectStatus(existing.status) is SideEffectStatus.COMMITTED
+            and contract.replay_safe
+            and contract.idempotent
+            and bool(existing.idempotency_key)
+            and capability is not SideEffectIdempotencyCapability.NONE
+        )
+        if not committed_idempotent:
+            raise RuntimeSideEffectRecoveryRequired(replay)
         return
     capability = _idempotency_capability(contract)
     scope = _idempotency_scope(contract, runtime._query.task_id)

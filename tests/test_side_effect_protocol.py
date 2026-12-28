@@ -534,6 +534,9 @@ def test_logical_operation_id_stabilizes_effect_identity_across_call_ids() -> No
         first = ToolCall(id="call-1", name="job_kill", arguments={"job_id": "job_42"})
         retry = ToolCall(id="call-2", name="job_kill", arguments={"job_id": "job_42"})
         await record_side_effect_event(runtime, ToolCallStarted(first), loop)
+        original = task_runtime.state.side_effects[0]
+        task_runtime.update_side_effect(
+            "task-1", original.effect_id, SideEffectStatus.NOT_APPLIED)
         await record_side_effect_event(runtime, ToolCallStarted(retry), loop)
         effects = task_runtime.state.side_effects
         assert len(effects) == 1, "同一逻辑操作（同一 job_id）不应重复登记 effect"
@@ -657,6 +660,9 @@ def test_explicit_operation_id_argument_overrides_path_and_call_id() -> None:
         first = ToolCall(id="call-1", name="write_file", arguments=dict(args))
         retry = ToolCall(id="call-2", name="write_file", arguments=dict(args))
         await record_side_effect_event(runtime, ToolCallStarted(first), loop)
+        original = task_runtime.effects[0]
+        task_runtime.update_side_effect(
+            "task-1", original.effect_id, SideEffectStatus.NOT_APPLIED)
         await record_side_effect_event(runtime, ToolCallStarted(retry), loop)
         assert len(task_runtime.effects) == 1
         expected = SideEffectIdentity.derive(
@@ -723,5 +729,65 @@ def test_reconcile_authoritative_effects_records_runtime_counters() -> None:
             assert runtime.side_effect_reconcile_queries == 1
             assert runtime.side_effect_reconcile_recovered == expected_recovered
             assert runtime.side_effect_reconcile_failures == expected_failures
+
+    asyncio.run(scenario())
+
+
+def test_pending_or_unknown_side_effect_blocks_duplicate_logical_call() -> None:
+    from krelcode.execution.tools.builtin.write_file import WriteFileTool
+
+    class Registry:
+        def descriptor(self, name: str) -> ToolDescriptor | None:
+            if name != "write_file":
+                return None
+            return ToolDescriptor.from_tool(WriteFileTool())
+
+    class TaskRuntime:
+        def __init__(self) -> None:
+            self.effects: list[TaskSideEffectRecord] = []
+            self.checkpoints = 0
+
+        def inspect(self, task_id: str) -> object:
+            return SimpleNamespace(side_effects=tuple(self.effects))
+
+        def record_side_effect(self, task_id: str, effect: TaskSideEffectRecord) -> None:
+            self.effects.append(effect)
+
+        def update_side_effect(
+            self, task_id: str, effect_id: str,
+            status: SideEffectStatus | str, **updates: object,
+        ) -> None:
+            index = next(
+                i for i, item in enumerate(self.effects)
+                if item.effect_id == effect_id)
+            self.effects[index] = replace(
+                self.effects[index], status=SideEffectStatus(status), **updates)
+
+        def request_checkpoint(self, task_id: str, trigger: object, **kwargs: object) -> RuntimeCheckpointRef:
+            self.checkpoints += 1
+            return RuntimeCheckpointRef(
+                checkpoint_id=f"checkpoint-{self.checkpoints}",
+                kind="runtime",
+                task_id=task_id,
+            )
+
+    async def scenario() -> None:
+        task_runtime = TaskRuntime()
+        runtime = SimpleNamespace(
+            _query=SimpleNamespace(task_id="task-1", turn_id="turn-1"),
+            task_runtime=task_runtime,
+            bus=SimpleNamespace(),
+        )
+        loop = SimpleNamespace(
+            services=SimpleNamespace(core=SimpleNamespace(registry=Registry())))
+        args = {"path": "src/a.py", "content": "same"}
+        first = ToolCall(id="call-1", name="write_file", arguments=dict(args))
+        duplicate = ToolCall(id="call-2", name="write_file", arguments=dict(args))
+        await record_side_effect_event(runtime, ToolCallStarted(first), loop)
+        with pytest.raises(RuntimeSideEffectRecoveryRequired):
+            await record_side_effect_event(
+                runtime, ToolCallStarted(duplicate), loop)
+        assert len(task_runtime.effects) == 1
+        assert task_runtime.effects[0].status is SideEffectStatus.PENDING
 
     asyncio.run(scenario())
