@@ -173,7 +173,6 @@ class A2ARemoteAgentTransport:
             remote_task_id=task.task_id,
             agent_id=request.agent_id,
             protocol="a2a",
-            tenant_id=request.tenant_id,
             principal_id=request.principal_id,
             session_id=request.session_id,
             context_id=task.context_id or context_id,

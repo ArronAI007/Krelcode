@@ -110,7 +110,7 @@ class AuditFindingStore:
                 not str(getattr(query, name) or "")
                 or entities.get(name) == str(getattr(query, name))
                 for name in (
-                    "tenant_id", "principal_id", "session_id", "task_id",
+                    "principal_id", "session_id", "task_id",
                     "run_id", "agent_id", "delegation_id", "tool_call_id",
                     "call_id", "attempt_id", "artifact_id",
                     "environment_id", "verifier_id",
@@ -658,7 +658,7 @@ def _entities(
     for record in records:
         correlation = _correlation(record)
         for kind in (
-            "tenant_id", "principal_id", "session_id", "task_id", "run_id",
+            "principal_id", "session_id", "task_id", "run_id",
             "agent_id", "delegation_id", "tool_call_id", "call_id",
             "attempt_id", "artifact_id", "environment_id", "verifier_id",
             "context_manifest_id",
@@ -672,7 +672,6 @@ def _entities(
 def _finding_scope(finding: AuditFinding) -> dict[str, str]:
     values = {item.kind: item.entity_id for item in finding.entities}
     return {
-        "tenant_id": values.get("tenant_id", ""),
         "principal_id": values.get("principal_id", ""),
         "session_id": values.get("session_id", ""),
         "task_id": values.get("task_id", ""),

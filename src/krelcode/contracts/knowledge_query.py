@@ -34,7 +34,6 @@ class KnowledgeQuery:
     limit: int = 8
     scopes: tuple[KnowledgeScope, ...] = ()
     principal: str = "local"
-    tenant_id: str = ""
     organization_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
@@ -64,7 +63,7 @@ class KnowledgeQuery:
             self, "tags", tuple(dict.fromkeys(str(item) for item in self.tags if str(item))))
         object.__setattr__(self, "principal", str(self.principal or "local"))
         for name in (
-            "tenant_id", "organization_id", "project_id",
+            "organization_id", "project_id",
             "workspace_id", "agent_id", "execution_id",
             "session_id", "task_id",
         ):
@@ -92,7 +91,6 @@ class KnowledgeAccessScope:
     """Caller identity that must be applied before semantic scoring."""
 
     principal_id: str = "local"
-    tenant_id: str = ""
     organization_id: str = ""
     project_id: str = ""
     session_id: str = ""
@@ -100,7 +98,7 @@ class KnowledgeAccessScope:
 
     def __post_init__(self) -> None:
         for name in (
-            "principal_id", "tenant_id", "organization_id",
+            "principal_id", "organization_id",
             "project_id", "session_id", "task_id",
         ):
             object.__setattr__(
@@ -112,7 +110,6 @@ class KnowledgeAccessScope:
     def from_query(cls, query: "KnowledgeQuery") -> "KnowledgeAccessScope":
         return cls(
             principal_id=query.principal,
-            tenant_id=query.tenant_id,
             organization_id=query.organization_id,
             project_id=query.project_id,
             session_id=query.session_id,
@@ -129,13 +126,12 @@ class KnowledgeAccessScope:
             return True
         allowed, _reason = asset.allows_identity(
             principal_id=self.principal_id,
-            tenant_id=self.tenant_id,
             organization_id=self.organization_id,
             project_id=self.project_id,
             session_id=self.session_id,
             task_id=self.task_id,
             require_scope_context=any((
-                self.principal_id, self.tenant_id,
+                self.principal_id, "",
                 self.organization_id, self.project_id,
                 self.session_id, self.task_id,
             )),
@@ -192,7 +188,6 @@ class KnowledgeHit:
             owner=document.owner,
             authority_level=document.authority_level,
             scope=KnowledgeScope(document.scope),
-            tenant_id=str(asset.tenant_id if asset is not None else ""),
             project_id=str(asset.project_id if asset is not None else ""),
             permission_scope=self.access_reason or "asset-scope",
             retrieval_reason=self.retrieval_reason or "lexical-relevance",
@@ -245,7 +240,6 @@ class KnowledgeEvidence:
     owner: str = ""
     authority_level: str = "reference"
     scope: KnowledgeScope | str = KnowledgeScope.PROJECT
-    tenant_id: str = ""
     project_id: str = ""
     permission_scope: str = ""
     retrieval_reason: str = ""
@@ -260,7 +254,7 @@ class KnowledgeEvidence:
     def __post_init__(self) -> None:
         for name in (
             "evidence_id", "source_id", "document_id", "version", "owner",
-            "authority_level", "tenant_id", "project_id", "permission_scope",
+            "authority_level", "project_id", "permission_scope",
             "retrieval_reason", "citation", "query_trace",
         ):
             object.__setattr__(
@@ -302,7 +296,6 @@ class KnowledgeEvidence:
             "owner": self.owner,
             "authority_level": self.authority_level,
             "scope": KnowledgeScope(self.scope).value,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "permission_scope": self.permission_scope,
             "retrieval_reason": self.retrieval_reason,

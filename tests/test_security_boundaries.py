@@ -312,13 +312,11 @@ def test_agent_identity_lifecycle_and_governance(tmp_path: Path) -> None:
     registry = AgentIdentityRegistry(tmp_path / "agents.json")
     registry.register(
         "agent-1",
-        tenant_id="tenant-1",
         owner_principal_id="user-1",
         display_name="Coding Agent",
     )
     assert registry.evidence(
         "agent-1",
-        tenant_id="tenant-1",
         principal_id="user-1",
     ).valid is True
 
@@ -336,11 +334,9 @@ def test_agent_identity_lifecycle_and_governance(tmp_path: Path) -> None:
     registry.activate("agent-1")
     registry.transfer_owner(
         "agent-1",
-        tenant_id="tenant-2",
         owner_principal_id="user-2",
     )
     reloaded = AgentIdentityRegistry(tmp_path / "agents.json")
-    assert reloaded.evidence("agent-1").tenant_id == "tenant-2"
     reloaded.revoke("agent-1")
     assert reloaded.evidence("agent-1").valid is False
     try:

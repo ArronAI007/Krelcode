@@ -170,7 +170,6 @@ EnvironmentReleaseMixin):
     ) -> tuple[bool, str]:
         return self._verify_workspace_scope(
             ticket.workspace_id,
-            tenant_id=ticket.tenant_id,
             principal_id=ticket.principal_id,
             project_id=ticket.project_id,
         )

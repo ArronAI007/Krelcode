@@ -89,13 +89,7 @@ class EnvironmentStartMixin:
                 await asyncio.gather(*pending_finishes, return_exceptions=True)
             metadata = dict(contract.metadata)
             principal_id = str(
-                getattr(self.runtime_identity, "principal_id", "") or "")
-            tenant_id = str(
-                getattr(self.runtime_identity, "tenant_id", "")
-                or getattr(self.runtime_identity, "organization_id", "")
-                or metadata.get("tenant_id")
-                or metadata.get("organization_id")
-                or ""
+                getattr(self.runtime_identity, "principal_id", "") or ""
             )
             project_id = str(metadata.get("project_id") or "")
             raw_dependency_snapshot = metadata.get("dependency_snapshot")
@@ -122,7 +116,6 @@ class EnvironmentStartMixin:
                 metadata.get("workspace_id")
                 or (affinity.workspace_id if affinity is not None else "")
                 or workspace_id_for_scope(
-                    tenant_id=tenant_id,
                     project_id=project_id,
                     session_id=resolved_session_id,
                     principal_id=principal_id,
@@ -138,7 +131,6 @@ class EnvironmentStartMixin:
                 workspace = self.workspace_store.get_or_create(
                     workspace_id,
                     principal_id=principal_id,
-                    tenant_id=tenant_id,
                     project_id=project_id,
                     session_id=resolved_session_id,
                     retention=str(metadata.get("retention") or "project"),
@@ -164,7 +156,6 @@ class EnvironmentStartMixin:
                     workspace_id=workspace_id,
                     metadata={
                         "workspace_id": workspace_id,
-                        "tenant_id": tenant_id,
                         "principal_id": principal_id,
                         "project_id": project_id,
                         "capability_grant": (
@@ -182,7 +173,6 @@ class EnvironmentStartMixin:
                     restore_snapshot=restore_snapshot,
                     metadata={
                         "workspace_id": workspace_id,
-                        "tenant_id": tenant_id,
                         "principal_id": principal_id,
                         "project_id": project_id,
                         "capability_grant": (
@@ -223,7 +213,6 @@ class EnvironmentStartMixin:
                         "execution_epoch": workspace_lease.execution_epoch,
                         "fence_token": workspace_lease.fence_token,
                         "principal_id": principal_id,
-                        "tenant_id": tenant_id,
                         "project_id": project_id,
                         "dependency_layer_id": str(
                             metadata.get("dependency_layer_id")
@@ -254,7 +243,6 @@ class EnvironmentStartMixin:
                         lease.instance,
                         mount_policies,
                         principal_id=principal_id,
-                        tenant_id=tenant_id,
                         project_id=project_id,
                     )
                     lease = replace(

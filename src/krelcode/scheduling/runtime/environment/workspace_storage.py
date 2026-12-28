@@ -85,7 +85,6 @@ class LocalWorkspaceViewResolver:
             },
             metadata={
                 "workspace_status": str(getattr(workspace, "status", "")),
-                "tenant_id": str(getattr(workspace, "tenant_id", "")),
                 "principal_id": str(
                     getattr(workspace, "owner_principal_id", "")),
                 "project_id": str(getattr(workspace, "project_id", "")),
@@ -284,15 +283,12 @@ class LocalWorkspaceMaterializer:
                         platform="",
                         architecture="",
                         data=data,
-                        tenant_id=str(
-                            layer.metadata.get("tenant_id") or ""),
+                        
                         project_id=str(
                             layer.metadata.get("project_id") or ""),
                         metadata={
                             "digest": digest,
                             "object_key": key,
-                            "tenant_id": str(
-                                layer.metadata.get("tenant_id") or ""),
                             "project_id": str(
                                 layer.metadata.get("project_id") or ""),
                         },
@@ -339,15 +335,6 @@ def _workspace_cache_scope(view: WorkspaceView) -> StorageAccessScope:
         for item in layers
         if item is not None
     )
-    tenant_id = str(
-        view.metadata.get("tenant_id")
-        or next((
-            item.get("tenant_id")
-            for item in layer_metadata
-            if item.get("tenant_id")
-        ), "")
-        or ""
-    )
     project_id = str(
         view.metadata.get("project_id")
         or next((
@@ -359,10 +346,9 @@ def _workspace_cache_scope(view: WorkspaceView) -> StorageAccessScope:
     )
     strict = bool(view.metadata.get("strict_storage_scope", False))
     return StorageAccessScope(
-        tenant_id=tenant_id,
         project_id=project_id,
         strict=strict,
-        required_fields=("tenant_id", "project_id") if strict else (),
+        required_fields=("project_id",) if strict else (),
     )
 
 

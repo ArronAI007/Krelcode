@@ -31,7 +31,6 @@ class ProjectWorkspaceStorePort(Protocol):
         workspace_id: str,
         *,
         principal_id: str = "",
-        tenant_id: str = "",
         project_id: str = "",
         session_id: str = "",
         retention: str = "project",
@@ -103,13 +102,11 @@ class WorkspaceMountPort(Protocol):
         policies: tuple[WorkspaceMountPolicy, ...],
         *,
         principal_id: str,
-        tenant_id: str,
         project_id: str,
     ) -> tuple[WorkspaceMountResult, ...]: ...
 
 def workspace_id_for_scope(
     *,
-    tenant_id: str,
     project_id: str,
     session_id: str,
     principal_id: str = "",
@@ -124,9 +121,6 @@ def workspace_id_for_scope(
         scope_id = f"principal:{principal_id}"
     else:
         scope_id = f"session:{session_id or 'default'}"
-    scope = "\0".join((
-        str(tenant_id or "local"),
-        scope_id,
-    ))
+    scope = scope_id
     return "workspace-" + hashlib.sha256(
         scope.encode("utf-8")).hexdigest()[:24]

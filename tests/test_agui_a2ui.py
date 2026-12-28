@@ -133,7 +133,7 @@ class FakeTaskPort:
 def binding() -> ChannelBinding:
     return ChannelBinding(
         thread=ChannelThreadRef("agui", "thread-1"),
-        principal=RuntimeIdentity("user-1", "tenant-1"),
+        principal=RuntimeIdentity("user-1"),
         session_id="agui:thread-1",
         active_task_id="task-1",
         capabilities=ChannelCapabilities(
@@ -249,13 +249,11 @@ def test_viewer_policy_separates_operator_and_observer_detail() -> None:
     ), sequence=2)
     observer = ViewerContext(
         "user-1",
-        "tenant-1",
         roles=(ViewerRole.OBSERVER,),
         detail_level=DetailLevel.BUSINESS,
     )
     operator = ViewerContext(
         "operator-1",
-        "tenant-1",
         roles=(ViewerRole.OPERATOR,),
         detail_level=DetailLevel.DEBUG,
     )
@@ -295,7 +293,7 @@ def test_delivery_policy_coalesces_only_lossy_events() -> None:
         progress_interval_seconds=1.0,
         clock=lambda: now[0],
     )
-    viewer = ViewerContext("user-1", "tenant-1")
+    viewer = ViewerContext("user-1")
     first = session_event(ProgressUpdated(stage="running"), sequence=1)
     second = session_event(ProgressUpdated(stage="running"), sequence=2)
     critical = session_event(RunFinished("done", "turn-1"), sequence=3)
@@ -551,7 +549,6 @@ def test_agui_gateway_routes_a2ui_approval_and_user_input(
             source_component_id="allow",
             thread_id="thread-1",
             user_id="user-1",
-            tenant_id="tenant-1",
             context={
                 "kind": "approval",
                 "requestId": "approval-1",
@@ -564,7 +561,6 @@ def test_agui_gateway_routes_a2ui_approval_and_user_input(
             source_component_id="submit",
             thread_id="thread-1",
             user_id="user-1",
-            tenant_id="tenant-1",
             context={
                 "kind": "user_input",
                 "requestId": "input-1",
@@ -599,7 +595,6 @@ def test_agui_rejects_unissued_or_forged_a2ui_action(
                 source_component_id="allow",
                 thread_id="thread-1",
                 user_id="user-1",
-                tenant_id="tenant-1",
                 context={
                     "kind": "approval",
                     "requestId": "approval-1",

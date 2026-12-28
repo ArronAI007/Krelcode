@@ -31,7 +31,6 @@ def _binding(
         binding_id=binding_id,
         task_id="task-a",
         session_id=session_id,
-        tenant_id="tenant-a",
         principal_id="principal-a",
         authority_ref="task-session-grant",
         authority_verified=True,
@@ -55,7 +54,6 @@ def test_task_session_binding_survives_process_restart(
         binding_id=binding.binding_id,
         task_id="task-a",
         session_id="session-b",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         checkpoint_id="checkpoint-a",
         workspace_id="workspace-a",
@@ -65,7 +63,6 @@ def test_task_session_binding_survives_process_restart(
         binding_id=binding.binding_id,
         task_id="task-a",
         session_id="session-c",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         checkpoint_id="checkpoint-a",
         workspace_id="workspace-a",
@@ -151,7 +148,6 @@ def test_cross_session_recovery_requires_explicit_binding(
             task_session_bindings=bindings,
             runtime_identity=RuntimeIdentity(
                 principal_id="local",
-                tenant_id="local",
             ),
         )
         runtime.bind_session("session-b")
@@ -165,7 +161,6 @@ def test_cross_session_recovery_requires_explicit_binding(
             binding_id="cross-session-binding",
             task_id=handle.task_id,
             session_id="session-b",
-            tenant_id="local",
             principal_id="local",
             authority_ref="local-session-handoff",
             authority_verified=True,

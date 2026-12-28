@@ -44,7 +44,7 @@ def query_catalog(
         if tags and not tags.issubset(item_tag_set):
             continue
         for field in (
-            "tenant_id",
+            
             "project_id",
             "workspace_id",
         ):
@@ -83,8 +83,6 @@ def _metadata_visible(
     visibility = item.metadata_visibility
     if visibility is MetadataVisibility.PUBLIC:
         return True
-    if visibility is MetadataVisibility.TENANT:
-        return bool(query.tenant_id and query.tenant_id == item.tenant_id)
     if visibility is MetadataVisibility.ORGANIZATION:
         return bool(
             query.organization_id

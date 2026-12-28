@@ -426,7 +426,6 @@ class AuditFindingView:
 
 @dataclass(frozen=True)
 class AuditEntityQuery:
-    tenant_id: str = ""
     principal_id: str = ""
     session_id: str = ""
     task_id: str = ""
@@ -447,7 +446,7 @@ class AuditEntityQuery:
 
     def __post_init__(self) -> None:
         for name in (
-            "tenant_id", "principal_id", "session_id", "task_id", "run_id",
+            "principal_id", "session_id", "task_id", "run_id",
             "agent_id", "delegation_id", "tool_call_id", "call_id",
             "attempt_id", "artifact_id", "environment_id", "verifier_id",
             "context_manifest_id", "event_type",
@@ -465,7 +464,7 @@ class AuditEntityQuery:
         return {
             name: str(getattr(self, name))
             for name in (
-                "tenant_id", "principal_id", "session_id", "task_id",
+                "principal_id", "session_id", "task_id",
                 "run_id", "agent_id", "delegation_id", "tool_call_id",
                 "call_id", "attempt_id", "artifact_id", "environment_id",
                 "verifier_id", "context_manifest_id", "event_type",

@@ -421,7 +421,6 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 dependency_lock_digest
                 or instance.metadata.get("dependency_lock_digest", "")
                 or ""),
-            tenant_id=str(instance.metadata.get("tenant_id") or ""),
             principal_id=str(
                 instance.metadata.get("principal_id") or ""),
             project_id=str(instance.metadata.get("project_id") or ""),
@@ -472,7 +471,6 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 object_id=snapshot.snapshot_id,
                 object_kind=StorageObjectKind.SNAPSHOT,
                 scope=StorageScope(
-                    tenant_id=snapshot.tenant_id,
                     principal_id=snapshot.principal_id,
                     project_id=snapshot.project_id,
                     task_id=snapshot.task_id,
@@ -502,7 +500,6 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                     event_type="recorded",
                     object_kind=StorageObjectKind.SNAPSHOT,
                     object_id=snapshot.snapshot_id,
-                    tenant_id=snapshot.tenant_id,
                     size_bytes=snapshot.size_bytes,
                 ))
         except Exception:

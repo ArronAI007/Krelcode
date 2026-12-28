@@ -200,8 +200,6 @@ instructions.
             or ""
         )
         capability_grant = getattr(ctx.runtime, "capability_grant", None)
-        tenant_id = str(getattr(
-            capability_grant, "tenant_id", "") or "")
         project_id = str(ctx.workspace_root.resolve())
         memory_access: MemoryAccessGrant | None = (
             getattr(capability_grant, "memory_access", None)
@@ -263,7 +261,6 @@ instructions.
                     as_of=as_of_ts,
                     identity_filter=bool(principal_id or session_id),
                     principal_id=principal_id,
-                    tenant_id=tenant_id,
                     project_id=project_id,
                     session_id=session_id,
                 )
@@ -288,7 +285,6 @@ instructions.
                 scopes=scopes,
                 limit=search_limit,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 project_id=project_id,
                 session_id=session_id,
                 workspace_id=str(ctx.runtime.workspace_id or ""),

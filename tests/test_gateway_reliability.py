@@ -71,7 +71,6 @@ def _context(
 ) -> GatewayContext:
     return GatewayContext(
         request_id="request-reliability",
-        tenant_id="tenant-a",
         task_id="task-a",
         metadata={
             "max_output_tokens": 10,

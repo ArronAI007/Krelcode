@@ -24,7 +24,6 @@ class OutcomeAuthorityStatus(str, Enum):
 class OutcomeAuthorityGrant:
     grant_id: str
     task_id: str
-    tenant_id: str
     issuer_id: str
     subject_id: str
     allowed_statuses: tuple[OutcomeStatus | str, ...]
@@ -39,12 +38,12 @@ class OutcomeAuthorityGrant:
 
     def __post_init__(self) -> None:
         for name in (
-            "grant_id", "task_id", "tenant_id", "issuer_id", "subject_id",
+            "grant_id", "task_id", "issuer_id", "subject_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         if not all((
-            self.grant_id, self.task_id, self.tenant_id,
+            self.grant_id, self.task_id,
             self.issuer_id, self.subject_id,
         )):
             raise ValueError("OutcomeAuthorityGrant 缺少必要身份或作用域")
@@ -110,7 +109,6 @@ class OutcomeAuthorityGrant:
         return {
             "grant_id": self.grant_id,
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "issuer_id": self.issuer_id,
             "subject_id": self.subject_id,
             "allowed_statuses": [
@@ -279,7 +277,6 @@ def outcome_decision_digest(outcome: BusinessOutcome) -> str:
     payload = {
         "outcome_id": outcome.outcome_id,
         "task_id": outcome.task_id,
-        "tenant_id": outcome.tenant_id,
         "status": OutcomeStatus(outcome.status).value,
         "acceptance_result_digest": outcome.acceptance_result_digest,
         "evidence_refs": list(outcome.evidence_refs),

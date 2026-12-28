@@ -91,7 +91,6 @@ class CallerAuthenticator:
             raise PermissionError("invalid credential")
         return CallerIdentity(
             principal_id="alice",
-            tenant_id="authenticated-tenant",
             auth_method="oidc",
             authenticated=True,
             claims_digest="claims-v1",
@@ -104,7 +103,7 @@ def test_mcp_gateway_executes_allowed_tool_and_audits() -> None:
         allowed_tools={"github": {"search"}},
     )
     request = MCPGatewayRequest(
-        context=GatewayContext(request_id="req-1", tenant_id="tenant"),
+        context=GatewayContext(request_id="req-1"),
         server="github",
         tool="search",
         arguments={"q": "krelcode"},
@@ -126,7 +125,6 @@ def test_mcp_task_handle_remains_separate_from_runtime_task() -> None:
     request = MCPGatewayRequest(
         context=GatewayContext(
             request_id="req-task",
-            tenant_id="tenant",
             task_id="runtime-task-1",
             tool_call_id="tool-call-1",
         ),
@@ -170,7 +168,7 @@ def test_mcp_request_quota_does_not_consume_llm_tokens() -> None:
     gateway = MCPGateway(FakeSupervisor(), quota=quota)
 
     result = asyncio.run(gateway.execute(MCPGatewayRequest(
-        context=GatewayContext(request_id="req-1", tenant_id="tenant"),
+        context=GatewayContext(request_id="req-1"),
         server="github",
         tool="search",
     )))
@@ -183,7 +181,7 @@ def test_mcp_request_quota_does_not_consume_llm_tokens() -> None:
 def test_gateway_passes_enterprise_execution_lease() -> None:
     gateway = MCPGateway(GatedSupervisor())
     result = asyncio.run(gateway.execute(MCPGatewayRequest(
-        context=GatewayContext(request_id="req-lease", tenant_id="tenant"),
+        context=GatewayContext(request_id="req-lease"),
         server="github",
         tool="search",
     )))
@@ -204,7 +202,6 @@ def test_external_entry_authenticates_caller_and_builds_forwarding_plan() -> Non
     result = asyncio.run(gateway.execute(MCPGatewayRequest(
         context=GatewayContext(
             request_id="req-auth",
-            tenant_id="caller-supplied",
             principal_id="caller-supplied",
         ),
         server="github",
@@ -226,8 +223,6 @@ def test_external_entry_authenticates_caller_and_builds_forwarding_plan() -> Non
         "legacy_name_mirror_not_applicable")
     complete = next(
         item for item in audit.records if item.action == "mcp.complete")
-    assert complete.correlation.tenant_id == "authenticated-tenant"
-    assert complete.tenant_id == "authenticated-tenant"
     assert "verified-token" not in str(complete.as_dict())
 
 
@@ -273,7 +268,6 @@ def test_modern_protocol_context_is_not_silently_bridged() -> None:
         tool="search",
         caller_identity=CallerIdentity(
             principal_id="alice",
-            tenant_id="tenant",
             auth_method="oidc",
             authenticated=True,
         ),
@@ -296,7 +290,6 @@ def test_protocol_metadata_must_match_negotiated_endpoint() -> None:
         tool="search",
         caller_identity=CallerIdentity(
             principal_id="alice",
-            tenant_id="tenant",
             auth_method="oidc",
             authenticated=True,
         ),

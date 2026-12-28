@@ -100,7 +100,6 @@ def _setup(
     workspace_store.get_or_create(
         "workspace-api",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
     pool = EnvironmentPool(
@@ -139,14 +138,12 @@ def _request(idempotency_key: str = "api-1") -> EnvironmentApiCreateRequest:
         version="1.0.0",
         workspace_id="workspace-api",
         task_id="task-api",
-        tenant_id="tenant-1",
         principal_id="principal-1",
         project_id="project-1",
         idempotency_key=idempotency_key,
         capability_grant=TaskCapabilityGrant(
             grant_id="",
             task_id="task-api",
-            tenant_id="tenant-1",
             package_install=False,
             browser=False,
         ),

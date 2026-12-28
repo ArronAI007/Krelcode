@@ -103,7 +103,6 @@ def test_project_workspace_index_persists_lease_and_snapshot(
     store = LocalProjectWorkspaceStore(path)
     workspace = store.get_or_create(
         "workspace-project-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
     lease = WorkspaceLease(
@@ -282,7 +281,6 @@ def test_session_affinity_persists_active_mapping(tmp_path: Path) -> None:
         session_id="session-affinity",
         workspace_id="workspace-affinity",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
         active_environment_id="env-1",
         active_environment_lease_id="lease-env",
@@ -330,7 +328,6 @@ def test_workspace_mount_policy_copies_with_principal_authorization(
         instance,
         (policy,),
         principal_id="principal-1",
-        tenant_id="",
         project_id="",
     )
 
@@ -341,7 +338,6 @@ def test_workspace_mount_policy_copies_with_principal_authorization(
             instance,
             (policy,),
             principal_id="principal-2",
-            tenant_id="",
             project_id="",
         )
     except WorkspaceMountError as exc:
@@ -352,14 +348,12 @@ def test_workspace_mount_policy_copies_with_principal_authorization(
 
 def test_workspace_id_is_stable_across_environment_revisions() -> None:
     first = workspace_id_for_scope(
-        tenant_id="tenant-1",
         project_id="project-1",
         session_id="session-1",
         principal_id="principal-1",
         contract_digest="revision-1",
     )
     second = workspace_id_for_scope(
-        tenant_id="tenant-1",
         project_id="project-1",
         session_id="session-2",
         principal_id="principal-1",

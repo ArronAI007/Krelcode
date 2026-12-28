@@ -225,9 +225,7 @@ Sandbox and safety:
                             actor_id=str(
                                 getattr(ctx.principal, "subject", "")
                                 or "local"),
-                            tenant_id=str(
-                                getattr(ctx.principal, "tenant_id", "")
-                                or "local"),
+                            
                             task_id=ctx.runtime.turn_id or "",
                             action_id=(
                                 f"{ctx.runtime.turn_id or 'turn'}:{self.name}"),

@@ -37,7 +37,6 @@ class KnowledgeContextSource:
             query=query_text,
             limit=4,
             principal=request.principal.principal_id,
-            tenant_id=request.principal.tenant_id,
             organization_id=request.principal.organization_id,
             project_id=request.project_id,
             session_id=request.session_id,

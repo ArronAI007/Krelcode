@@ -402,7 +402,6 @@ def test_skill_runtime_context_update_preserves_tools_and_identity(tmp_path):
     manager.set_runtime_context(
         available_tools=("read_file",),
         model="old-model",
-        tenant_id="tenant-a",
         project_id="/project",
     )
     manager.update_runtime_context(model="new-model")
@@ -412,7 +411,6 @@ def test_skill_runtime_context_update_preserves_tools_and_identity(tmp_path):
     )
     assert decision.missing_tools == ("run_command",)
     assert decision.skill_name == "deploy"
-    assert manager.selection_request().tenant_id == "tenant-a"
     assert manager.selection_request().project_id == "/project"
 
 

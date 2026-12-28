@@ -79,7 +79,6 @@ class RemoteMicroVMEnvironmentProvisioner(EnvironmentRuntimePort):
                 + "; ".join(compatibility.errors))
         handle = await self.remote.create(
             task_id=request.task_id,
-            tenant_id=str(request.metadata.get("tenant_id") or ""),
             image_digest=request.contract.image.digest,
             profile=IsolationRuntimeProfile(
                 shared_host_kernel=False,

@@ -397,9 +397,7 @@ async def start_daemon_environment(
         state_object_catalog,
         workspace_root=loop.tool_context.workspace_root,
         workspace_id=str(loop.tool_context.runtime.workspace_id or ""),
-        tenant_id=str(getattr(
-            getattr(loop.tool_context.runtime, "capability_grant", None),
-            "tenant_id", "") or ""),
+        
         principal_id=str(
             loop.tool_context.principal.subject
             if loop.tool_context.principal is not None else "local"),
@@ -529,8 +527,8 @@ async def start_daemon_environment(
     agent_runtime.shared_workspace_cache = LocalWorkspaceSharedCache(
         layout.shared_cache,
         max_bytes=int(shared_cache_config.get("max_bytes", 0) or 0),
-        tenant_quota_bytes=int(
-            shared_cache_config.get("tenant_quota_bytes", 0) or 0),
+        quota_bytes=int(
+            shared_cache_config.get("quota_bytes", 0) or 0),
         metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
         state_object_catalog=state_object_catalog,

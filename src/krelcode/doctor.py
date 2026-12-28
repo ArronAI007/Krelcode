@@ -246,7 +246,7 @@ def check_telemetry(
     if not policy.allow_telemetry:
         return CheckResult(
             "匿名遥测", STATUS_OK,
-            "managed 策略禁止（off；content_collection=never）")
+            "personal 策略禁止（off；content_collection=never）")
     if status["last_error"]:
         return CheckResult("匿名遥测", STATUS_FAIL, status["last_error"])
     if not status["effective_enabled"]:

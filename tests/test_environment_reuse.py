@@ -129,7 +129,6 @@ def _ticket(
         contract_digest=template.contract.digest,
         workspace_id="workspace-reuse",
         task_id=task_id,
-        tenant_id="tenant-1",
         principal_id="principal-1",
         project_id="project-1",
         rollout_id=f"rollout-{task_id}",
@@ -149,7 +148,6 @@ def test_acquire_template_requires_matching_workspace_ownership(
     workspace_store.get_or_create(
         "workspace-reuse",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
 
@@ -171,7 +169,6 @@ def test_acquire_template_requires_matching_workspace_ownership(
             contract_digest=template.contract.digest,
             workspace_id="workspace-reuse",
             task_id="task-denied",
-            tenant_id="tenant-1",
             principal_id="other-principal",
             project_id="project-1",
             expires_at=10**12,
@@ -190,7 +187,6 @@ def test_cleanup_certificate_allows_pinned_snapshot_reuse(
     workspace_store.get_or_create(
         "workspace-reuse",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
 
@@ -262,7 +258,6 @@ def test_secure_pool_disposes_environment_without_cleanup_certificate(
     workspace_store.get_or_create(
         "workspace-reuse",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
 
@@ -289,7 +284,6 @@ def test_high_risk_environment_is_disposed_even_with_cleanup_evidence(
     workspace_store.get_or_create(
         "workspace-reuse",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
 
@@ -331,7 +325,6 @@ def test_unconfirmed_side_effects_block_idle_reuse(tmp_path: Path) -> None:
     workspace_store.get_or_create(
         "workspace-reuse",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
 
@@ -370,7 +363,6 @@ def test_idle_environment_is_not_reused_across_template_versions(
     workspace_store.get_or_create(
         "workspace-reuse",
         principal_id="principal-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
     next_template = EnvironmentTemplateManifest(

@@ -20,7 +20,6 @@ class TaskSessionBinding:
     binding_id: str
     task_id: str
     session_id: str
-    tenant_id: str
     principal_id: str
     authority_ref: str
     authority_verified: bool = False
@@ -35,7 +34,7 @@ class TaskSessionBinding:
 
     def __post_init__(self) -> None:
         for name in (
-            "binding_id", "task_id", "session_id", "tenant_id",
+            "binding_id", "task_id", "session_id", 
             "principal_id", "authority_ref", "task_state_digest",
             "checkpoint_id",
         ):
@@ -43,7 +42,7 @@ class TaskSessionBinding:
                 self, name, str(getattr(self, name) or "").strip())
         if not all((
             self.binding_id, self.task_id, self.session_id,
-            self.tenant_id, self.principal_id, self.authority_ref,
+            self.principal_id, self.authority_ref,
         )):
             raise ValueError("TaskSessionBinding 缺少身份或作用域")
         for name in ("allowed_workspace_ids", "allowed_environment_ids"):
@@ -81,7 +80,6 @@ class TaskSessionBinding:
             "binding_id": self.binding_id,
             "task_id": self.task_id,
             "session_id": self.session_id,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "authority_ref": self.authority_ref,
             "authority_verified": self.authority_verified,
@@ -106,7 +104,6 @@ class TaskSessionBinding:
             binding_id=str(raw.get("binding_id") or ""),
             task_id=str(raw.get("task_id") or ""),
             session_id=str(raw.get("session_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             authority_ref=str(raw.get("authority_ref") or ""),
             authority_verified=bool(
@@ -185,7 +182,6 @@ class TaskSessionBindingStorePort(Protocol):
         binding_id: str,
         task_id: str,
         session_id: str,
-        tenant_id: str,
         principal_id: str,
         task_state_digest: str = "",
         checkpoint_id: str = "",

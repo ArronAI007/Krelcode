@@ -87,7 +87,6 @@ def _capability_grant_for_task(
     return TaskCapabilityGrant(
         grant_id="",
         task_id=task_id,
-        tenant_id=task.identity.tenant_id,
         network_domains=contract.network.allowed_domains,
         mount_ids=tuple(
             str(item.metadata.get("mount_id") or item.target)

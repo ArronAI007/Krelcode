@@ -281,7 +281,6 @@ def test_caller_token_checks_audience_scope_and_delegation():
         "iss": _ISSUER,
         "aud": "mcp://srv",
         "sub": "user-1",
-        "tenant_id": "tenant-1",
         "scope": "repo:read repo:write",
         "delegated_by": "task-service",
         "exp": int(time.time()) + 600,
@@ -300,7 +299,6 @@ def test_caller_token_checks_audience_scope_and_delegation():
         context=GatewayContext(
             request_id="r1",
             principal_id="user-1",
-            tenant_id="tenant-1",
         ),
         server="srv",
         tool="srv__search",

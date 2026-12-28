@@ -191,7 +191,6 @@ class ComplianceAuditor:
         path: Path,
         *,
         organization: str = "",
-        tenant_id: str = "",
         principal: str = "",
         session_id: str = "",
         policy_version: str = "",
@@ -205,7 +204,6 @@ class ComplianceAuditor:
     ) -> None:
         self.path = Path(path)
         self.organization = str(organization)
-        self.tenant_id = str(tenant_id or organization)
         self.principal = str(principal)
         self.session_id = str(session_id)
         self.policy_version = str(policy_version)
@@ -235,7 +233,6 @@ class ComplianceAuditor:
         *,
         workspace: Path,
         organization: str = "",
-        tenant_id: str = "",
         principal: str = "",
         session_id: str = "",
         policy_version: str = "",
@@ -257,7 +254,6 @@ class ComplianceAuditor:
         return cls(
             config.path,
             organization=organization,
-            tenant_id=tenant_id or organization,
             principal=principal,
             session_id=session_id,
             policy_version=policy_version,
@@ -368,7 +364,6 @@ class ComplianceAuditor:
             "source_timestamp": source,
             "observed_at": float(observed_at or observed),
             "org": self.organization,
-            "tenant_id": self.tenant_id,
             "policy_version": self.policy_version,
             "principal": self.principal,
             "session_id": self.session_id,
@@ -492,7 +487,6 @@ class ComplianceAuditor:
                 if not isinstance(raw, dict):
                     continue
                 if scope is not None and not scope.allows({
-                    "tenant_id": raw.get("tenant_id") or raw.get("org", ""),
                     "principal_id": raw.get("principal", ""),
                     "session_id": raw.get("session_id", ""),
                 }):

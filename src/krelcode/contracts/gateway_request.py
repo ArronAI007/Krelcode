@@ -48,7 +48,6 @@ class GatewayCorrelation:
     session_id: str = ""
     execution_id: str = ""
     workspace_id: str = ""
-    tenant_id: str = ""
     project_id: str = ""
     root_task_id: str = ""
     work_item_id: str = ""
@@ -70,7 +69,7 @@ class GatewayCorrelation:
             "session_id",
             "execution_id",
             "workspace_id",
-            "tenant_id",
+            
             "project_id",
             "root_task_id",
             "work_item_id",
@@ -99,7 +98,6 @@ class GatewayCorrelation:
             "session_id": self.session_id,
             "execution_id": self.execution_id,
             "workspace_id": self.workspace_id,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "root_task_id": self.root_task_id,
             "work_item_id": self.work_item_id,
@@ -110,10 +108,9 @@ class GatewayCorrelation:
 
 @dataclass(frozen=True)
 class GatewayContext:
-    """Identity, tenant and budget shared by every gateway layer."""
+    """Identity and budget shared by every gateway layer."""
 
     request_id: str
-    tenant_id: str = "local"
     principal_id: str = "local"
     priority: str = "normal"
     scheduling_class: str = "normal"
@@ -139,7 +136,7 @@ class GatewayContext:
     def __post_init__(self) -> None:
         for name in (
             "request_id",
-            "tenant_id",
+            
             "principal_id",
             "priority",
             "scheduling_class",
@@ -186,7 +183,6 @@ class GatewayContext:
     def as_dict(self) -> dict[str, object]:
         return {
             "request_id": self.request_id,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "priority": self.priority,
             "scheduling_class": self.scheduling_class,
@@ -232,7 +228,6 @@ class GatewayContext:
         )
         return UsageAttribution(
             principal_id=self.principal_id,
-            tenant_id=self.tenant_id,
             organization_id=str(
                 self.metadata.get("organization_id") or ""),
             project_id=(
@@ -304,7 +299,6 @@ class GatewayContext:
             session_id=self.session_id,
             execution_id=execution_id or self.execution_id,
             workspace_id=workspace_id or self.workspace_id,
-            tenant_id=attribution.tenant_id,
             project_id=attribution.project_id,
             root_task_id=str(self.metadata.get("root_task_id") or ""),
             work_item_id="",

@@ -46,7 +46,6 @@ def _digest(value: object) -> str:
 @dataclass(frozen=True)
 class CallerIdentity:
     principal_id: str = ""
-    tenant_id: str = ""
     organization_id: str = ""
     auth_method: str = ""
     authenticated: bool = False
@@ -56,7 +55,7 @@ class CallerIdentity:
     def __post_init__(self) -> None:
         for name in (
             "principal_id",
-            "tenant_id",
+            
             "organization_id",
             "auth_method",
             "claims_digest",
@@ -66,11 +65,10 @@ class CallerIdentity:
         object.__setattr__(self, "authenticated", bool(self.authenticated))
         if self.authenticated and (
             not self.principal_id
-            or not self.tenant_id
             or not self.auth_method
         ):
             raise ValueError(
-                "已认证 CallerIdentity 需要 principal/tenant/auth_method")
+                "已认证 CallerIdentity 需要 principal/auth_method")
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -78,7 +76,6 @@ class CallerIdentity:
     def identity_digest(self) -> str:
         return _digest({
             "principal_id": self.principal_id,
-            "tenant_id": self.tenant_id,
             "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "authenticated": self.authenticated,
@@ -88,7 +85,6 @@ class CallerIdentity:
     def to_dict(self) -> dict[str, object]:
         return {
             "principal_id": self.principal_id,
-            "tenant_id": self.tenant_id,
             "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "authenticated": self.authenticated,
@@ -100,7 +96,6 @@ class CallerIdentity:
     def audit_record(self) -> dict[str, object]:
         return {
             "principal_id": self.principal_id,
-            "tenant_id": self.tenant_id,
             "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "authenticated": self.authenticated,

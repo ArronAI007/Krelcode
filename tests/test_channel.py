@@ -119,7 +119,6 @@ def identity_event(
         sender=ChannelIdentity(
             "im",
             "external-alice",
-            tenant_id="tenant-a",
         ),
         kind=kind,
         text=text,
@@ -136,15 +135,12 @@ def make_service(
     resolver = StaticChannelIdentityResolver({
         ("im", "external-alice"): ChannelIdentityRule(
             platform_principal_id="alice",
-            tenant_id="tenant-a",
         ),
         ("cli", "external-alice"): ChannelIdentityRule(
             platform_principal_id="alice",
-            tenant_id="tenant-a",
         ),
         ("stream-json", "external-alice"): ChannelIdentityRule(
             platform_principal_id="alice",
-            tenant_id="tenant-a",
         ),
     })
     return ChannelService(
@@ -244,7 +240,7 @@ def test_channel_routes_steering_approval_and_control(tmp_path: Path) -> None:
 def test_channel_policy_rejects_rate_and_oversized_inputs() -> None:
     binding = ChannelBinding(
         thread=ChannelThreadRef("im", "thread-1"),
-        principal=RuntimeIdentity("alice", "tenant-a"),
+        principal=RuntimeIdentity("alice"),
         capabilities=ChannelCapabilities(),
     )
     normalizer = ChannelInputNormalizer(ChannelPolicy(
@@ -286,7 +282,7 @@ def test_channel_resumes_task_in_another_entrypoint(tmp_path: Path) -> None:
 def test_channel_renders_card_and_suppresses_debug_events() -> None:
     binding = ChannelBinding(
         thread=ChannelThreadRef("im", "thread-1"),
-        principal=RuntimeIdentity("alice", "tenant-a"),
+        principal=RuntimeIdentity("alice"),
         capabilities=ChannelCapabilities(
             supports_cards=True,
             supports_buttons=True,
@@ -415,13 +411,13 @@ def test_agent_runtime_channel_task_port_submits_durable_query(
     port = AgentRuntimeChannelTaskPort(runtime)
     binding = ChannelBinding(
         thread=ChannelThreadRef("web", "thread-1"),
-        principal=RuntimeIdentity("alice", "tenant-a"),
+        principal=RuntimeIdentity("alice"),
         session_id="session-1",
     )
     event = ChannelInputEvent(
         thread=binding.thread,
         sender=ChannelIdentity(
-            "web", "external-alice", tenant_id="tenant-a"),
+            "web", "external-alice"),
         kind=ChannelInputKind.MESSAGE,
         text="hello",
     )
@@ -445,7 +441,7 @@ def test_dashboard_exposes_channel_binding(tmp_path: Path) -> None:
         tmp_path / ".krelcode" / "channel" / "bindings.json")
     bindings.save(ChannelBinding(
         thread=thread,
-        principal=RuntimeIdentity("alice", "tenant-1"),
+        principal=RuntimeIdentity("alice"),
         session_id="session-1",
         active_task_id="task-1",
         event_cursor="task-1:9",
@@ -524,7 +520,7 @@ def test_repl_runner_attaches_channel_binding_and_delivers(
     service, bindings = make_service(tmp_path, tasks)
     delivery = Delivery()
     thread = ChannelThreadRef("cli", "cli-thread")
-    identity = ChannelIdentity("cli", "external-alice", tenant_id="tenant-a")
+    identity = ChannelIdentity("cli", "external-alice")
     runner = ReplSessionRunner(
         controller,
         SessionViewState(),
@@ -570,7 +566,7 @@ def test_stream_json_runner_attaches_channel_binding_and_delivers(
     delivery = Delivery()
     thread = ChannelThreadRef("stream-json", "stream-thread")
     identity = ChannelIdentity(
-        "stream-json", "external-alice", tenant_id="tenant-a")
+        "stream-json", "external-alice")
     bridge = StreamChannelBridge(
         service=service,  # type: ignore[arg-type]
         thread=thread,

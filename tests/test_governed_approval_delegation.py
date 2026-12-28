@@ -144,7 +144,6 @@ class _Runtime(RuntimeTaskRuntimePort):
 def _verified() -> VerifiedPrincipal:
     return VerifiedPrincipal(
         principal_id="alice",
-        tenant_id="tenant-a",
         auth_method="sso",
         source=PrincipalVerificationSource.RUNTIME_CONTEXT,
         trust_domain="runtime",
@@ -190,7 +189,6 @@ def test_agent_gateway_enterprise_accepts_verified_principal() -> None:
         context=GatewayContext(
             request_id="verified-request",
             principal_id="alice",
-            tenant_id="tenant-a",
             task_id="business-1",
             execution_id="execution-1",
             verified_principal=_verified(),
@@ -232,7 +230,6 @@ def test_delegation_permissions_narrow_and_revoke(
     grant = issue_delegation_grant(
         contract,
         issuer_principal_id="alice",
-        issuer_tenant_id="tenant-a",
         audience="reviewer",
         authority=requested,
         now=100.0,
@@ -368,7 +365,6 @@ def test_approval_revalidation_checks_identity_and_delegation(
         grant,
         action,
         actor_id="mallory",
-        tenant_id="tenant-a",
         principal_digest="changed-principal",
         delegation_id="delegation-1",
         delegation_digest="changed-hash",
@@ -585,6 +581,5 @@ def test_action_reserves_and_settles_single_use_grant(
 
 class _Principal:
     subject = "alice"
-    tenant_id = "tenant-a"
     auth_method = "sso"
     identity_digest = "principal-1"

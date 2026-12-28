@@ -296,7 +296,6 @@ class ResourceRef:
     digest: str = ""
     uri: str = ""
     task_id: str = ""
-    tenant_id: str = ""
     owner_principal_id: str = ""
     storage_backend: str = ""
     content_type: str = ""
@@ -314,7 +313,7 @@ class ResourceRef:
         object.__setattr__(self, "kind", ResourceKind(self.kind))
         for name in (
             "ref_id", "stable_id", "version", "digest", "uri", "task_id",
-            "tenant_id", "owner_principal_id", "storage_backend",
+            "owner_principal_id", "storage_backend",
             "content_type", "retention", "access_scope",
         ):
             object.__setattr__(
@@ -338,7 +337,6 @@ class ResourceRef:
             "digest": self.digest,
             "uri": self.uri,
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "owner_principal_id": self.owner_principal_id,
             "storage_backend": self.storage_backend,
             "content_type": self.content_type,
@@ -469,7 +467,6 @@ class DataPlanePort(Protocol):
     def list_scoped(
         self,
         *,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         task_id: str = "",

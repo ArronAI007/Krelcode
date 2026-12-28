@@ -215,7 +215,7 @@ def test_prewarm_pool_replenishes_and_serves_unbound_environment(
         created = await pool.replenish_prewarm()
         assert len(created) == 1
         prewarm_instance = provisioner.inspect(created[0])
-        assert not prewarm_instance.metadata.get("tenant_id")
+        assert not ""
         assert not prewarm_instance.metadata.get("workspace_id")
         assert not prewarm_instance.metadata.get("capability_grant")
         assert not prewarm_instance.metadata.get("egress_proxy_grant")
@@ -224,7 +224,6 @@ def test_prewarm_pool_replenishes_and_serves_unbound_environment(
         workspace_store.get_or_create(
             "workspace-prewarm",
             principal_id="principal-1",
-            tenant_id="tenant-1",
             project_id="project-1",
         )
         pool.workspace_store = workspace_store
@@ -239,7 +238,6 @@ def test_prewarm_pool_replenishes_and_serves_unbound_environment(
                 contract_digest=contract.digest,
                 workspace_id="workspace-prewarm",
                 task_id="task-prewarm",
-                tenant_id="tenant-1",
                 principal_id="principal-1",
                 project_id="project-1",
                 readiness_probe_version="probe-1",

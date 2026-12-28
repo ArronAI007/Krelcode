@@ -33,7 +33,6 @@ def _auditor(path: Path, *, capture: str = "enterprise") -> ComplianceAuditor:
     return ComplianceAuditor(
         path,
         organization="org",
-        tenant_id="tenant-1",
         principal="user-1",
         session_id="session-1",
         capture_policy=ContentCapturePolicy.profile_defaults(capture),
@@ -155,7 +154,6 @@ def test_entity_query_and_timeline_use_verified_evidence(
             "execution": {"side_effect_observed": True},
         },
         correlation={
-            "tenant_id": "tenant-1",
             "session_id": "session-1",
             "task_id": "task-1",
             "tool_call_id": "tool-1",
@@ -171,7 +169,6 @@ def test_entity_query_and_timeline_use_verified_evidence(
             "status": "committed",
         },
         correlation={
-            "tenant_id": "tenant-1",
             "session_id": "session-1",
             "task_id": "task-1",
             "artifact_id": "artifact-1",
@@ -181,10 +178,9 @@ def test_entity_query_and_timeline_use_verified_evidence(
     )
     archive = AuditArchive(path)
     scope = StorageAccessScope(
-        tenant_id="tenant-1",
         session_id="session-1",
         strict=True,
-        required_fields=("tenant_id", "session_id"),
+        required_fields=("session_id",),
     )
 
     records = archive.query(
@@ -234,7 +230,6 @@ def test_audit_cli_timeline_and_findings(
             },
         },
         correlation={
-            "tenant_id": "tenant-1",
             "session_id": "session-1",
             "task_id": "task-1",
         },

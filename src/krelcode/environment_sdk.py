@@ -170,7 +170,6 @@ class HttpEnvironmentClient(EnvironmentApiPort):
             "version": request.version,
             "workspace_id": request.workspace_id,
             "task_id": request.task_id,
-            "tenant_id": request.tenant_id,
             "principal_id": request.principal_id,
             "project_id": request.project_id,
             "idempotency_key": request.idempotency_key,

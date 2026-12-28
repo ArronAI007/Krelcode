@@ -189,7 +189,6 @@ class EnvironmentApiCreateRequest:
     version: str = ""
     workspace_id: str = ""
     task_id: str = ""
-    tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     idempotency_key: str = ""
@@ -202,7 +201,7 @@ class EnvironmentApiCreateRequest:
     def __post_init__(self) -> None:
         for name in (
             "template_id", "version", "workspace_id", "task_id",
-            "tenant_id", "principal_id", "project_id",
+            "principal_id", "project_id",
             "idempotency_key",
             "fence_token",
         ):

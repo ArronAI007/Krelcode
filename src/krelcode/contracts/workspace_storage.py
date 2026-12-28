@@ -41,7 +41,6 @@ class WorkspaceCollaborationScope(str, Enum):
     TASK = "task"
     SESSION = "session"
     PROJECT = "project"
-    TENANT = "tenant"
     PLATFORM = "platform"
 
 
@@ -211,7 +210,6 @@ class WorkspaceStoragePolicy:
                 if (
                     collaboration in {
                         WorkspaceCollaborationScope.PROJECT,
-                        WorkspaceCollaborationScope.TENANT,
                         WorkspaceCollaborationScope.PLATFORM,
                     }
                     and shared_filesystem_available

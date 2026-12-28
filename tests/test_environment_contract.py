@@ -140,7 +140,6 @@ def test_action_scoped_credential_grant_is_not_serialized() -> None:
         grant = await broker.issue(CredentialUseRequest(
             references=(reference,),
             actor_id="user-1",
-            tenant_id="tenant-1",
             tool_name="run_command",
             purpose="test",
         ))

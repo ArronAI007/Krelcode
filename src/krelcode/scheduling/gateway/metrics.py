@@ -100,7 +100,6 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             tokens=metrics.input_tokens + metrics.output_tokens,
             amount_usd=metrics.actual_cost_usd if usage_known else 0.0,
             dimensions=CostDimensions(
-                tenant_id=correlation.tenant_id,
                 principal_id=correlation.principal_id,
                 project_id=correlation.project_id,
                 workspace_id=correlation.workspace_id,
@@ -160,14 +159,14 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
 
     def record_step_outcome(self, outcome: StepRoutingOutcome) -> None:
         key = (
-            outcome.tenant_id,
+            "",
             outcome.task_id,
             outcome.step_id,
         )
         self.step_outcomes = [
             item for item in self.step_outcomes
             if (
-                item.tenant_id,
+                "",
                 item.task_id,
                 item.step_id,
             ) != key

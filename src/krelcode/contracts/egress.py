@@ -79,7 +79,6 @@ class EgressAuditRecord:
     audit_id: str
     grant_id: str
     task_id: str
-    tenant_id: str
     url: str
     domain: str
     resolved_ips: tuple[str, ...]
@@ -91,7 +90,7 @@ class EgressAuditRecord:
 
     def __post_init__(self) -> None:
         for name in (
-            "audit_id", "grant_id", "task_id", "tenant_id",
+            "audit_id", "grant_id", "task_id", 
             "url", "domain", "reason", "redirect_from",
         ):
             object.__setattr__(
@@ -120,7 +119,6 @@ class EgressAuditRecord:
             "audit_id": self.audit_id,
             "grant_id": self.grant_id,
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "url": self.url,
             "domain": self.domain,
             "resolved_ips": list(self.resolved_ips),
@@ -140,7 +138,6 @@ class EgressProxyGrant:
     token: str = field(default="", repr=False)
     allowed_domains: tuple[str, ...] = ()
     task_id: str = ""
-    tenant_id: str = ""
     issued_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
     enforcement_evidence: EgressEnforcementEvidence | None = None
@@ -152,7 +149,7 @@ class EgressProxyGrant:
             "grant_id",
             str(self.grant_id or f"egress-{uuid.uuid4().hex[:16]}").strip(),
         )
-        for name in ("proxy_url", "token", "task_id", "tenant_id"):
+        for name in ("proxy_url", "token", "task_id"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         if not self.proxy_url:
@@ -199,7 +196,6 @@ class EgressProxyGrant:
             "proxy_url": self.proxy_url,
             "allowed_domains": list(self.allowed_domains),
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "issued_at": self.issued_at,
             "expires_at": self.expires_at,
             "enforcement_evidence": (
@@ -266,7 +262,6 @@ class EgressProxyPort(Protocol):
         self,
         *,
         task_id: str,
-        tenant_id: str,
         environment_id: str = "",
         allowed_domains: Sequence[str],
         ttl_seconds: int = 300,

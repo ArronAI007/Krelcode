@@ -54,14 +54,12 @@ def _task(
     attribution = (
         UsageAttribution(
             principal_id="alice",
-            tenant_id="tenant-a",
             project_id="project-a",
             business_task_id=business_task_id,
         )
         if business_task_id
         else UsageAttribution(
             principal_id="alice",
-            tenant_id="tenant-a",
             project_id="project-a",
         )
     )
@@ -72,7 +70,6 @@ def _task(
             "sdk", goal="implement"),
         identity=RuntimeIdentity(
             principal_id="alice",
-            tenant_id="tenant-a",
         ),
         attribution=attribution,
         task_id=task_id,
@@ -204,7 +201,6 @@ def test_gateway_attempt_is_primary_and_deduplicated(
             call_id="call-1",
             task_id="business-1",
             execution_id="execution-1",
-            tenant_id="tenant-a",
         ),
         request_reservation_id="reservation-1",
         attempt_id="attempt-1",

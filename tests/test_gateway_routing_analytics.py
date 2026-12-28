@@ -34,14 +34,12 @@ def _attempt(
     savings: float = 0.0,
     overhead: float = 0.0,
     cache_fallback: bool = False,
-    tenant_id: str = "local",
 ) -> GatewayAttemptMetrics:
     return GatewayAttemptMetrics(
         correlation=GatewayCorrelation(
             request_id=f"request-{task_id}-{index}",
             task_id=task_id,
             trace_id=f"trace-{task_id}",
-            tenant_id=tenant_id,
         ),
         request_reservation_id=f"request-reservation-{task_id}",
         attempt_id=attempt_id,
@@ -81,14 +79,12 @@ def _stream(
     fallback_count: int,
     outcome: str = "completed",
     attempt_ids: tuple[str, ...] = (),
-    tenant_id: str = "local",
 ) -> GatewayStreamMetrics:
     return GatewayStreamMetrics(
         correlation=GatewayCorrelation(
             request_id=f"request-{task_id}",
             task_id=task_id,
             trace_id=f"trace-{task_id}",
-            tenant_id=tenant_id,
         ),
         provider="fallback" if fallback_count else "primary",
         model="fallback-model" if fallback_count else "primary-model",
@@ -106,7 +102,6 @@ def _outcome(
     *,
     accepted: bool = True,
     recorded_at: float = 1.0,
-    tenant_id: str = "local",
 ) -> BusinessOutcome:
     return BusinessOutcome(
         trace_id=f"trace-{task_id}",
@@ -116,7 +111,6 @@ def _outcome(
         use_context=OutcomeUseContext.COST_ACCEPTANCE,
         admission_status=OutcomeAdmissionStatus.ACCEPTED,
         user_feedback=UserFeedback(accepted=accepted),
-        tenant_id=tenant_id,
         recorded_at=recorded_at,
     )
 
@@ -266,7 +260,7 @@ def test_latest_outcome_controls_acceptance_while_rework_remains_visible() -> No
     assert report.cache_modes[0].cost_per_accepted_task_usd == 0.25
 
 
-def test_same_task_id_across_tenants_is_not_joined() -> None:
+def test_same_task_id_shared_across_attempts() -> None:
     metrics = InMemoryGatewayMetrics()
     metrics.record_attempt(_attempt(
         "shared-task",
@@ -278,7 +272,6 @@ def test_same_task_id_across_tenants_is_not_joined() -> None:
         started_at=1.0,
         duration_ms=100,
         cost_usd=0.10,
-        tenant_id="tenant-a",
     ))
     metrics.record_attempt(_attempt(
         "shared-task",
@@ -290,21 +283,19 @@ def test_same_task_id_across_tenants_is_not_joined() -> None:
         started_at=1.1,
         duration_ms=100,
         cost_usd=0.90,
-        tenant_id="tenant-b",
     ))
     metrics.record_outcome(_outcome(
         "shared-task",
         OutcomeStatus.SUCCESS,
-        tenant_id="tenant-a",
     ))
 
     report = metrics.routing_analytics()
 
-    assert report.tasks_with_gateway_attempts == 2
+    assert report.tasks_with_gateway_attempts == 1
     assert report.tasks_with_outcomes == 1
     assert report.accepted_tasks == 1
     assert report.gateway_cost_usd == 1.0
-    assert report.cost_per_accepted_task_usd == 0.1
+    assert report.cost_per_accepted_task_usd == 1.0
 
 
 def test_cache_creation_cost_can_make_net_savings_negative() -> None:

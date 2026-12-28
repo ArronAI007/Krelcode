@@ -110,7 +110,6 @@ class MediaMemoryServicePort(Protocol):
         turn_id: str = "",
         session_id: str = "",
         project_id: str = "",
-        tenant_id: str = "",
         principal_id: str = "",
     ) -> tuple[object, ...]: ...
 
@@ -124,7 +123,6 @@ class MediaMemoryServicePort(Protocol):
         tool_call_id: str = "",
         session_id: str = "",
         project_id: str = "",
-        tenant_id: str = "",
         principal_id: str = "",
     ) -> tuple[object, ...]: ...
 
@@ -176,7 +174,6 @@ class SkillServicePort(Protocol):
         available_tools: Optional[Iterable[str]] = None,
         model: Optional[str] = None,
         principal_id: Optional[str] = None,
-        tenant_id: Optional[str] = None,
         organization_id: Optional[str] = None,
         project_id: Optional[str] = None,
         session_id: Optional[str] = None,

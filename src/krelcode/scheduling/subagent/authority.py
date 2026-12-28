@@ -100,7 +100,6 @@ def child_capability_grant(
     parent_grant: Optional[TaskCapabilityGrant],
     definition: object | None,
     task_id: str,
-    tenant_id: str,
 ) -> Optional[TaskCapabilityGrant]:
     """Narrow the parent's capability grant to the child's memory access."""
     memory_access = narrow_memory_access_grant(
@@ -118,7 +117,6 @@ def child_capability_grant(
     return TaskCapabilityGrant(
         grant_id="",
         task_id=task_id,
-        tenant_id=tenant_id,
         memory_access=memory_access,
     )
 

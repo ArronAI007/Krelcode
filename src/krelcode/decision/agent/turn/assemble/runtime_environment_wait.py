@@ -334,8 +334,7 @@ class EnvironmentWaitMixin:
                         mount_policies,
                         principal_id=str(
                             previous.metadata.get("principal_id") or ""),
-                        tenant_id=str(
-                            previous.metadata.get("tenant_id") or ""),
+                        
                         project_id=str(
                             previous.metadata.get("project_id") or ""),
                     )

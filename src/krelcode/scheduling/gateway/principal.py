@@ -40,27 +40,19 @@ def resolve_gateway_principal(
         and fallback.principal_id not in {"", "local"}
         else context.principal_id
     )
-    tenant_id = (
-        fallback.tenant_id
-        if context.tenant_id in {"", "local"}
-        and fallback.tenant_id not in {"", "local"}
-        else context.tenant_id
-    )
     auth_method = (
         str(context.metadata.get("auth_method") or "").strip()
         or fallback.auth_method
     )
     local = (
         principal_id in {"", "local"}
-        or tenant_id in {"", "local"}
         or auth_method in {"", "local"}
     )
     if enterprise_mode and local:
         raise PrincipalVerificationError(
-            "企业模式拒绝 principal/tenant/auth_method 的 local 回退")
+            "企业模式拒绝 principal/auth_method 的 local 回退")
     principal = VerifiedPrincipal(
         principal_id=principal_id or "local",
-        tenant_id=tenant_id or "local",
         organization_id=(
             str(context.metadata.get("organization_id") or "").strip()
             or fallback.organization_id
@@ -81,7 +73,6 @@ def resolve_gateway_principal(
     return replace(
         context,
         principal_id=principal.principal_id,
-        tenant_id=principal.tenant_id,
         verified_principal=principal,
     ), principal
 
@@ -100,7 +91,6 @@ def verified_principal_from_caller(
     )
     return VerifiedPrincipal(
         principal_id=caller.principal_id,
-        tenant_id=caller.tenant_id,
         organization_id=caller.organization_id,
         auth_method=caller.auth_method,
         source=source,
@@ -122,12 +112,6 @@ def _validate_projection(
     ):
         raise PrincipalVerificationError(
             "GatewayContext principal 与 VerifiedPrincipal 不一致")
-    if (
-        context.tenant_id not in {"", "local"}
-        and context.tenant_id != principal.tenant_id
-    ):
-        raise PrincipalVerificationError(
-            "GatewayContext tenant 与 VerifiedPrincipal 不一致")
 
 
 def _scopes(value: object) -> tuple[str, ...]:

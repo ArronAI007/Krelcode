@@ -297,7 +297,6 @@ class SharedCacheEntry:
     version: str = ""
     platform: str = ""
     architecture: str = ""
-    tenant_id: str = ""
     project_id: str = ""
     created_at: float = 0.0
     last_accessed_at: float = 0.0
@@ -312,7 +311,6 @@ class SharedCacheEntry:
             "version": self.version,
             "platform": self.platform,
             "architecture": self.architecture,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "created_at": self.created_at,
             "last_accessed_at": self.last_accessed_at,

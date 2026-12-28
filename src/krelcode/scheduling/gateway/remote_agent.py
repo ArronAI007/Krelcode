@@ -101,7 +101,6 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             agent_id=self.agent_id,
             contract=contract,
             application=task.application,
-            tenant_id=task.identity.tenant_id,
             principal_id=task.identity.principal_id,
             session_id=task.origin_session_id,
             context_id=str(task.metadata.get("remote_context_id") or ""),

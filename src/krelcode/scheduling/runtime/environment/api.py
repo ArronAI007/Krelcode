@@ -94,7 +94,6 @@ class LocalEnvironmentApi:
                 contract_digest=template.contract.digest,
                 workspace_id=request.workspace_id,
                 task_id=task_id,
-                tenant_id=request.tenant_id,
                 principal_id=request.principal_id,
                 project_id=request.project_id,
                 base_snapshot_id=str(

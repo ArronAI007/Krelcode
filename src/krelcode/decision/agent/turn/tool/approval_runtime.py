@@ -103,8 +103,7 @@ async def apply_action_approval(
         current_versions=current_versions,
         actor_id=str(
             getattr(context.principal, "subject", "") or ""),
-        tenant_id=str(
-            getattr(context.principal, "tenant_id", "") or ""),
+        
         principal_digest=context.principal_digest,
         policy_version=(
             governance_decision.security_decision.policy_version),

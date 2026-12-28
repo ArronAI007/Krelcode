@@ -104,7 +104,6 @@ class ArtifactRef:
     task_id: str = ""
     permission_scope: str = "task"
     expires_at: float | None = None
-    tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     retention_class: StorageRetentionClass | str = (
@@ -137,7 +136,7 @@ class ArtifactRef:
         for name in (
             "creator", "source", "session_id", "task_id",
             "permission_scope", "version_group_id", "previous_artifact_id",
-            "tenant_id", "principal_id", "project_id",
+            "principal_id", "project_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -189,7 +188,6 @@ class ArtifactRef:
             "task_id": self.task_id,
             "permission_scope": self.permission_scope,
             "expires_at": self.expires_at,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "project_id": self.project_id,
             "retention_class": StorageRetentionClass(
@@ -225,7 +223,6 @@ class ArtifactRef:
             task_id=str(raw.get("task_id") or ""),
             permission_scope=str(raw.get("permission_scope") or "task"),
             expires_at=_optional_float(raw.get("expires_at")),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             retention_class=str(
@@ -292,7 +289,6 @@ class ArtifactStorePort(Protocol):
         task_id: str = "",
         permission_scope: str = "task",
         expires_at: float | None = None,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         retention_class: StorageRetentionClass | str = (
@@ -321,7 +317,6 @@ class ArtifactStorePort(Protocol):
         self,
         *,
         limit: int = 100,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         task_id: str = "",

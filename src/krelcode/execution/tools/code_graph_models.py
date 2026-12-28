@@ -157,7 +157,6 @@ def snapshot_from_dict(raw: Mapping[str, object]) -> CodeGraphSnapshot:
             entity_type=str(item.get("entity_type") or ""),
             name=str(item.get("name") or ""),
             scope=str(item.get("scope") or StateScope.PROJECT.value),
-            tenant_id=str(item.get("tenant_id") or ""),
             project_id=str(item.get("project_id") or ""),
             source=str(item.get("source") or ""),
             version=str(item.get("version") or ""),

@@ -366,7 +366,7 @@ def test_feishu_task_pump_persists_cursor_and_delivers(
     bindings = LocalChannelBindingStore(tmp_path / "bindings.json")
     bindings.save(ChannelBinding(
         thread=ChannelThreadRef("feishu", "oc-chat-1"),
-        principal=RuntimeIdentity("ou-user-1", "tenant-1"),
+        principal=RuntimeIdentity("ou-user-1"),
         session_id="feishu:oc-chat-1",
         active_task_id="task-1",
         capabilities=ChannelCapabilities(

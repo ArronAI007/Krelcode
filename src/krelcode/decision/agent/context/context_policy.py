@@ -120,7 +120,7 @@ class ContextPolicy:
     version: str = "1"
     category_order: tuple[str, ...] = CATEGORY_ORDER
     retrieval_scopes: tuple[str, ...] = (
-        "global", "tenant", "organization", "project", "user",
+        "global", "organization", "project", "user",
         "session", "task",
     )
     tool_disclosure: str = "progressive"

@@ -74,7 +74,6 @@ class LocalCredentialBroker(CredentialBrokerPort):
             expires_at=time.time() + ttl,
             metadata={
                 "actor_id": request.actor_id,
-                "tenant_id": request.tenant_id,
                 "task_id": request.task_id,
                 "action_id": request.action_id,
                 "tool_name": request.tool_name,

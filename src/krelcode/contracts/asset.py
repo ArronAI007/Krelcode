@@ -10,7 +10,6 @@ from typing import Mapping
 
 class AssetScope(str, Enum):
     GLOBAL = "global"
-    TENANT = "tenant"
     ORGANIZATION = "organization"
     PROJECT = "project"
     USER = "user"
@@ -107,7 +106,6 @@ class AssetEnvelope:
     asset_type: str
     scope: AssetScope | str = AssetScope.SESSION
     owner: str = ""
-    tenant_id: str = ""
     organization_id: str = ""
     project_id: str = ""
     user_id: str = ""
@@ -130,7 +128,7 @@ class AssetEnvelope:
 
     def __post_init__(self) -> None:
         for name in (
-            "asset_id", "asset_type", "owner", "tenant_id",
+            "asset_id", "asset_type", "owner", 
             "organization_id", "project_id", "user_id", "session_id",
             "task_id", "version", "content_digest", "policy_version",
             "deletion_reason",
@@ -172,7 +170,6 @@ class AssetEnvelope:
         self,
         *,
         principal_id: str = "",
-        tenant_id: str = "",
         organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
@@ -182,7 +179,6 @@ class AssetEnvelope:
         if AssetStatus(self.status) is not AssetStatus.ACTIVE:
             return False, f"asset-{AssetStatus(self.status).value}"
         checks = (
-            ("tenant", self.tenant_id, tenant_id),
             ("organization", self.organization_id, organization_id),
             ("project", self.project_id, project_id),
             ("session", self.session_id, session_id),
@@ -202,7 +198,6 @@ class AssetEnvelope:
     def scope_identity_issues(self) -> tuple[str, ...]:
         scope = AssetScope(self.scope)
         required = {
-            AssetScope.TENANT: "tenant_id",
             AssetScope.ORGANIZATION: "organization_id",
             AssetScope.PROJECT: "project_id",
             AssetScope.USER: "user_id",
@@ -218,38 +213,20 @@ class AssetEnvelope:
         child_scope = AssetScope(self.scope)
         if parent_scope is AssetScope.GLOBAL:
             return True, ""
-        if parent_scope is AssetScope.TENANT:
-            if self.tenant_id != parent.tenant_id:
-                return False, "tenant-mismatch"
-        elif parent_scope is AssetScope.ORGANIZATION:
-            if (
-                self.tenant_id != parent.tenant_id
-                or self.organization_id != parent.organization_id
-            ):
+        if parent_scope is AssetScope.ORGANIZATION:
+            if self.organization_id != parent.organization_id:
                 return False, "organization-mismatch"
         elif parent_scope is AssetScope.PROJECT:
-            if (
-                self.tenant_id != parent.tenant_id
-                or self.project_id != parent.project_id
-            ):
+            if self.project_id != parent.project_id:
                 return False, "project-mismatch"
         elif parent_scope is AssetScope.USER:
-            if (
-                self.tenant_id != parent.tenant_id
-                or self.user_id != parent.user_id
-            ):
+            if self.user_id != parent.user_id:
                 return False, "user-mismatch"
         elif parent_scope is AssetScope.SESSION:
-            if (
-                self.tenant_id != parent.tenant_id
-                or self.session_id != parent.session_id
-            ):
+            if self.session_id != parent.session_id:
                 return False, "session-mismatch"
         elif parent_scope is AssetScope.TASK:
-            if (
-                self.tenant_id != parent.tenant_id
-                or self.task_id != parent.task_id
-            ):
+            if self.task_id != parent.task_id:
                 return False, "task-mismatch"
         if child_scope is AssetScope.GLOBAL:
             return False, "global-cannot-derive-scoped-content"
@@ -267,7 +244,6 @@ class AssetEnvelope:
             asset_type=self.asset_type,
             scope=self.scope,
             owner=self.owner,
-            tenant_id=self.tenant_id,
             organization_id=self.organization_id,
             project_id=self.project_id,
             user_id=self.user_id,
@@ -296,7 +272,6 @@ class AssetEnvelope:
             "asset_type": self.asset_type,
             "scope": AssetScope(self.scope).value,
             "owner": self.owner,
-            "tenant_id": self.tenant_id,
             "organization_id": self.organization_id,
             "project_id": self.project_id,
             "user_id": self.user_id,
@@ -328,7 +303,6 @@ class AssetEnvelope:
             asset_type=str(raw.get("asset_type") or ""),
             scope=str(raw.get("scope") or AssetScope.SESSION.value),
             owner=str(raw.get("owner") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             organization_id=str(raw.get("organization_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             user_id=str(raw.get("user_id") or ""),

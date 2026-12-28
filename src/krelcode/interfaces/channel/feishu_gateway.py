@@ -59,11 +59,9 @@ class FeishuGatewayConfig:
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
     allowed_user_ids: tuple[str, ...] = ()
     allowed_chat_ids: tuple[str, ...] = ()
-    allowed_tenant_ids: tuple[str, ...] = ()
     allow_all_users: bool = False
-    identity_tenant_id: str = ""
     identity_rules: Mapping[
-        str, tuple[str, str, tuple[str, ...]]] = field(default_factory=dict)
+        str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)
     bindings_path: Optional[Path] = None
     state_path: Optional[Path] = None
     poll_interval_seconds: float = 0.5
@@ -73,7 +71,7 @@ class FeishuGatewayConfig:
     def __post_init__(self) -> None:
         object.__setattr__(
             self, "workspace", Path(self.workspace).expanduser().resolve())
-        for name in ("host", "path", "encrypt_key", "identity_tenant_id"):
+        for name in ("host", "path", "encrypt_key"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         if not self.host:
@@ -91,7 +89,6 @@ class FeishuGatewayConfig:
         for name in (
             "allowed_user_ids",
             "allowed_chat_ids",
-            "allowed_tenant_ids",
         ):
             object.__setattr__(
                 self,
@@ -181,7 +178,7 @@ class FeishuGatewayConfig:
         )
         encrypt_key = _env_or_raw(
             env, "KRELCODE_FEISHU_ENCRYPT_KEY", raw.get("encrypt_key"))
-        rules: dict[str, tuple[str, str, tuple[str, ...]]] = {}
+        rules: dict[str, tuple[str, tuple[str, ...]]] = {}
         raw_rules = raw.get("identity_rules")
         if isinstance(raw_rules, Mapping):
             for external_id, value in raw_rules.items():
@@ -189,7 +186,6 @@ class FeishuGatewayConfig:
                     continue
                 rules[str(external_id)] = (
                     str(value.get("principal_id") or external_id),
-                    str(value.get("tenant_id") or ""),
                     _strings(value.get("scopes")),
                 )
         return cls(
@@ -207,9 +203,7 @@ class FeishuGatewayConfig:
                 raw.get("max_body_bytes"), DEFAULT_MAX_BODY_BYTES),
             allowed_user_ids=_strings(raw.get("allowed_user_ids")),
             allowed_chat_ids=_strings(raw.get("allowed_chat_ids")),
-            allowed_tenant_ids=_strings(raw.get("allowed_tenant_ids")),
             allow_all_users=bool(raw.get("allow_all_users", False)),
-            identity_tenant_id=str(raw.get("tenant_id") or ""),
             identity_rules=rules,
             bindings_path=_optional_path(raw.get("bindings_path")),
             state_path=_optional_path(raw.get("state_path")),
@@ -239,12 +233,6 @@ class FeishuAccessPolicy:
     def require(self, event: ChannelInputEvent) -> None:
         if self.config.allow_all_users:
             return
-        tenant_id = event.sender.tenant_id
-        if (
-            self.config.allowed_tenant_ids
-            and tenant_id not in self.config.allowed_tenant_ids
-        ):
-            raise FeishuAccessDenied("Feishu tenant 不在允许列表")
         if (
             self.config.allowed_user_ids
             and event.sender.external_user_id
@@ -555,7 +543,6 @@ def build_feishu_gateway(
         _identity_rules(config),
         fallback_template=RuntimeIdentity(
             principal_id="feishu-user",
-            tenant_id=config.identity_tenant_id or "feishu",
             auth_method="channel",
         ),
     )
@@ -660,12 +647,10 @@ def _identity_rules(
     return {
         (FEISHU_CHANNEL_ID, external_id): ChannelIdentityRule(
             platform_principal_id=principal_id,
-            tenant_id=tenant_id or config.identity_tenant_id or "feishu",
             scopes=scopes,
         )
         for external_id, (
             principal_id,
-            tenant_id,
             scopes,
         ) in config.identity_rules.items()
     }

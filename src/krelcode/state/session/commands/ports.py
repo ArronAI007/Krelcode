@@ -296,7 +296,6 @@ class SkillManagerPort(Protocol):
         available_tools: Optional[Iterable[str]] = None,
         model: Optional[str] = None,
         principal_id: Optional[str] = None,
-        tenant_id: Optional[str] = None,
         organization_id: Optional[str] = None,
         project_id: Optional[str] = None,
         session_id: Optional[str] = None,

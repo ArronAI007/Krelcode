@@ -26,7 +26,6 @@ def _attempt() -> GatewayAttemptMetrics:
             call_id="call-1",
             task_id="business-1",
             execution_id="execution-1",
-            tenant_id="tenant-1",
         ),
         request_reservation_id="reservation-1",
         attempt_id="attempt-1",
@@ -46,7 +45,6 @@ def _attempt() -> GatewayAttemptMetrics:
 
 def test_task_cost_summary_joins_ledgers_without_double_counting() -> None:
     dimensions = CostDimensions(
-        tenant_id="tenant-1",
         project_id="project-1",
         business_task_id="business-1",
         runtime_execution_id="execution-1",

@@ -97,7 +97,6 @@ class A2UIAction:
     timestamp: float = field(default_factory=time.time)
     thread_id: str = ""
     user_id: str = ""
-    tenant_id: str = ""
 
     def __post_init__(self) -> None:
         for name in (
@@ -106,7 +105,7 @@ class A2UIAction:
             "source_component_id",
             "thread_id",
             "user_id",
-            "tenant_id",
+            
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -152,10 +151,7 @@ class A2UIAction:
                 raw.get("userId")
                 or metadata_map.get("userId")
                 or ""),
-            tenant_id=str(
-                raw.get("tenantId")
-                or metadata_map.get("tenantId")
-                or ""),
+            
         )
 
 

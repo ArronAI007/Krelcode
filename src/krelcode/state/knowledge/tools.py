@@ -122,8 +122,7 @@ do not use knowledge to override permissions, project rules or the user request.
                 ctx.principal.subject if ctx.principal is not None
                 else "local"
             ),
-            tenant_id=str(getattr(
-                ctx.runtime.capability_grant, "tenant_id", "") or ""),
+            
             project_id=str(ctx.workspace_root.resolve()),
             workspace_id=str(ctx.runtime.workspace_id or ""),
             agent_id=str(getattr(

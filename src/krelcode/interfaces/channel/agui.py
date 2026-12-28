@@ -56,13 +56,11 @@ class AGUIRunRequest:
             forwarded.get("userId")
             or forwarded.get("principalId")
             or "anonymous")
-        tenant_id = str(forwarded.get("tenantId") or "local")
         return ChannelInputEvent(
             thread=ChannelThreadRef(AGUI_CHANNEL_ID, self.input.thread_id),
             sender=ChannelIdentity(
                 AGUI_CHANNEL_ID,
                 user_id,
-                tenant_id=tenant_id,
             ),
             kind=kind,
             text=text,
@@ -136,7 +134,6 @@ def a2ui_action_event(action: A2UIAction) -> ChannelInputEvent:
         sender=ChannelIdentity(
             AGUI_CHANNEL_ID,
             action.user_id or "anonymous",
-            tenant_id=action.tenant_id or "local",
         ),
         kind=kind,
         text=str(value),

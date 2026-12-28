@@ -216,7 +216,7 @@ def build_routing_analytics(
                 if route_histograms else
                 "bounded_in_memory_sample"),
             "turn_metric_scope": (
-                "trusted tenant/session/turn attempts; attempt retries are "
+                "trusted session/turn attempts; attempt retries are "
                 "ordered by route decision"),
             "cache_epoch_change_formula": (
                 "distinct cache_epoch transitions per routed turn"),
@@ -371,7 +371,7 @@ def _turn_analytics(
         turn_id = attempt.correlation.turn_id
         if turn_id:
             key = "\0".join((
-                attempt.correlation.tenant_id or "local",
+                "" or "local",
                 attempt.correlation.session_id,
                 turn_id,
             ))
@@ -521,7 +521,7 @@ def _step_analytics(
 def _latest_step_outcomes(
     outcomes: Sequence[StepRoutingOutcome],
 ) -> tuple[StepRoutingOutcome, ...]:
-    selected: dict[tuple[str, str, str], StepRoutingOutcome] = {}
+    selected: dict[tuple[str, str], StepRoutingOutcome] = {}
     for item in outcomes:
         key = _step_outcome_key(item)
         existing = selected.get(key)
@@ -534,7 +534,7 @@ def _accepted_step_costs(
     accepted: Sequence[StepRoutingOutcome],
     attempts: Sequence[GatewayAttemptMetrics],
 ) -> tuple[float, int]:
-    by_step: dict[tuple[str, str, str], list[GatewayAttemptMetrics]] = (
+    by_step: dict[tuple[str, str], list[GatewayAttemptMetrics]] = (
         defaultdict(list))
     for attempt in attempts:
         key = _attempt_step_key(attempt)
@@ -638,24 +638,19 @@ def _accepted(outcome: BusinessOutcome) -> bool:
 
 
 def _attempt_task_key(attempt: GatewayAttemptMetrics) -> str:
-    task = attempt.correlation.task_id
-    tenant = attempt.correlation.tenant_id or "local"
-    return f"{tenant}\0{task}" if task else ""
+    return attempt.correlation.task_id
 
 
 def _record_task_key(record: GatewayStreamMetrics) -> str:
-    task = record.correlation.task_id
-    tenant = record.correlation.tenant_id or "local"
-    return f"{tenant}\0{task}" if task else ""
+    return record.correlation.task_id
 
 
 def _attempt_step_key(
     attempt: GatewayAttemptMetrics,
-) -> tuple[str, str, str] | None:
+) -> tuple[str, str] | None:
     if not attempt.step_id:
         return None
     return (
-        attempt.correlation.tenant_id or "local",
         attempt.correlation.task_id,
         attempt.step_id,
     )
@@ -663,16 +658,15 @@ def _attempt_step_key(
 
 def _step_outcome_key(
     outcome: StepRoutingOutcome,
-) -> tuple[str, str, str]:
+) -> tuple[str, str]:
     return (
-        outcome.tenant_id or "local",
         outcome.task_id,
         outcome.step_id,
     )
 
 
 def _step_task_key(outcome: StepRoutingOutcome) -> str:
-    return f"{outcome.tenant_id or 'local'}\0{outcome.task_id}"
+    return outcome.task_id
 
 
 def _routing_plan_matches(
@@ -694,9 +688,7 @@ def _routing_plan_matches(
 
 
 def _outcome_task_key(outcome: BusinessOutcome) -> str:
-    task = outcome.task_id
-    tenant = outcome.tenant_id or "local"
-    return f"{tenant}\0{task}" if task else ""
+    return outcome.task_id
 
 
 def _model_route_key(attempt: GatewayAttemptMetrics) -> str:

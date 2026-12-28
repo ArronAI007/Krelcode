@@ -151,7 +151,7 @@ class KnowledgeSemanticIndexPort(Protocol):
     """Filter-aware ANN/vector boundary.
 
     Implementations must apply ``access_scope`` before candidate generation,
-    or select candidates from a pre-existing tenant/ACL namespace partition.
+    or select candidates from a pre-existing ACL namespace partition.
     Post-filtering an unrestricted ANN candidate set does not satisfy this
     contract.
     """

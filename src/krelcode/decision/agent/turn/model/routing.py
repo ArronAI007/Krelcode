@@ -56,7 +56,6 @@ class HarnessRoutingTracker:
         self.task_id = ""
         self.session_id = ""
         self.turn_id = ""
-        self.tenant_id = ""
         self.task_family = ""
         self.task_type = ""
         self.cache_epoch = "0"
@@ -318,7 +317,6 @@ class HarnessRoutingTracker:
             step_id=step.step_id,
             status=step.status,
             route_decision_id=step.route_decision_id,
-            tenant_id=self.tenant_id,
             turn_id=self.turn_id,
             session_id=self.session_id,
             model_route_id=step.model_route_id,

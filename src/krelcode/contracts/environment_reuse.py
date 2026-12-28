@@ -22,7 +22,6 @@ class EnvironmentReuseTicket:
     contract_digest: str
     workspace_id: str
     task_id: str
-    tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     rollout_id: str = ""
@@ -46,7 +45,7 @@ class EnvironmentReuseTicket:
         for name in (
             "ticket_id", "template_id", "template_version",
             "template_digest", "contract_digest", "workspace_id", "task_id",
-            "tenant_id", "principal_id", "project_id", "rollout_id",
+            "principal_id", "project_id", "rollout_id",
             "base_snapshot_id", "base_snapshot_digest",
             "external_state_policy_digest", "readiness_probe_version",
         ):
@@ -59,13 +58,12 @@ class EnvironmentReuseTicket:
             self.contract_digest,
             self.workspace_id,
             self.task_id,
-            self.tenant_id,
             self.principal_id,
             self.project_id,
         )):
             raise ValueError(
                 "EnvironmentReuseTicket 缺少 template/workspace/task/"
-                "tenant/principal/project 绑定")
+                "principal/project 绑定")
         object.__setattr__(self, "reset_mode", ResetMode(self.reset_mode))
         object.__setattr__(
             self, "reset_generation",
@@ -103,7 +101,6 @@ class EnvironmentReuseTicket:
             "contract_digest": self.contract_digest,
             "workspace_id": self.workspace_id,
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "project_id": self.project_id,
             "rollout_id": self.rollout_id,
@@ -133,7 +130,6 @@ class EnvironmentReuseTicket:
             contract_digest=str(raw.get("contract_digest") or ""),
             workspace_id=str(raw.get("workspace_id") or ""),
             task_id=str(raw.get("task_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             rollout_id=str(raw.get("rollout_id") or ""),

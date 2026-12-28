@@ -222,7 +222,6 @@ def test_outcome_store_and_evaluator_link_business_feedback(
         source=OutcomeSource.USER,
         agent_release_id="release-1",
         model="mock",
-        tenant_id="tenant-1",
         user_feedback=UserFeedback(
             accepted=True,
             rating=5,
@@ -237,7 +236,6 @@ def test_outcome_store_and_evaluator_link_business_feedback(
         source=OutcomeSource.TICKET,
         agent_release_id="release-1",
         model="mock",
-        tenant_id="tenant-1",
         user_feedback=UserFeedback(accepted=False, rating=2),
     ))
     events = {
@@ -318,7 +316,6 @@ def test_business_outcome_records_release_and_canary_assignment() -> None:
         release_assignment_digest="assignment-digest",
         release_assignment_source="authenticated_task_id",
         model="mock",
-        tenant_id="tenant-1",
     )
     restored = BusinessOutcome.from_mapping(outcome.to_dict())
 
@@ -392,7 +389,6 @@ def test_dashboard_store_exposes_outcomes_and_slo(tmp_path: Path) -> None:
         },
         "agent_release_id": "release-1",
         "model": "mock",
-        "tenant_id": "tenant-1",
     })
     snapshot = store.slo()
 

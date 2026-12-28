@@ -11,7 +11,6 @@ from typing import Mapping
 
 class MetadataVisibility(str, Enum):
     PUBLIC = "public"
-    TENANT = "tenant"
     ORGANIZATION = "organization"
     PROJECT = "project"
     PRIVATE = "private"
@@ -101,7 +100,6 @@ class CatalogLineageEvent:
     action: CatalogLineageAction | str
     subject_id: str
     related_ids: tuple[str, ...] = ()
-    tenant_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
     agent_id: str = ""
@@ -119,7 +117,7 @@ class CatalogLineageEvent:
         for name in (
             "event_id",
             "subject_id",
-            "tenant_id",
+            
             "project_id",
             "workspace_id",
             "agent_id",
@@ -153,7 +151,6 @@ class CatalogLineageEvent:
             "action": CatalogLineageAction(self.action).value,
             "subject_id": self.subject_id,
             "related_ids": list(self.related_ids),
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "workspace_id": self.workspace_id,
             "agent_id": self.agent_id,
@@ -174,7 +171,6 @@ class CatalogQuery:
     object_ids: tuple[str, ...] = ()
     kinds: tuple[str, ...] = ()
     statuses: tuple[str, ...] = ()
-    tenant_id: str = ""
     organization_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
@@ -204,7 +200,7 @@ class CatalogQuery:
                 )),
             )
         for name in (
-            "tenant_id",
+            
             "organization_id",
             "project_id",
             "workspace_id",

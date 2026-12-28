@@ -360,7 +360,6 @@ def test_external_accepted_before_local_result_is_queried_not_replayed(
             events=(),
             viewer=ViewerContext(
                 principal_id="local",
-                tenant_id="local",
                 roles=(ViewerRole.OBSERVER,),
             ),
         )

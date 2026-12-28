@@ -25,7 +25,6 @@ class GatewayAuditRecord:
     layer: GatewayLayer
     action: str
     request_id: str
-    tenant_id: str
     principal_id: str
     allowed: bool
     reason: str
@@ -49,7 +48,6 @@ class GatewayAuditRecord:
             "layer": self.layer.value,
             "action": self.action,
             "request_id": self.request_id,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "principal_digest": self.principal_digest,
             "principal_source": self.principal_source,
@@ -112,7 +110,6 @@ class InMemoryGatewayAudit(GatewayAuditPort):
             layer=GatewayLayer(layer),
             action=str(action or ""),
             request_id=context.request_id,
-            tenant_id=context.tenant_id,
             principal_id=context.principal_id,
             allowed=decision.allowed,
             reason=decision.reason,
@@ -157,7 +154,6 @@ class EventLogGatewayAudit(GatewayAuditPort):
             layer=GatewayLayer(layer),
             action=str(action or ""),
             request_id=context.request_id,
-            tenant_id=context.tenant_id,
             principal_id=context.principal_id,
             allowed=decision.allowed,
             reason=decision.reason,
@@ -244,7 +240,6 @@ class ComplianceAuditGatewayAdapter(GatewayAuditPort):
             layer=GatewayLayer(layer),
             action=str(action or ""),
             request_id=context.request_id,
-            tenant_id=context.tenant_id,
             principal_id=context.principal_id,
             allowed=decision.allowed,
             reason=decision.reason,

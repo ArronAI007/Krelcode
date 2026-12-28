@@ -602,7 +602,6 @@ class MemoryEntry:
                     MemoryScope.SESSION: AssetScope.SESSION,
                 }[scope],
                 owner=str(metadata.get("owner") or ""),
-                tenant_id=str(metadata.get("tenant_id") or ""),
                 organization_id=str(
                     metadata.get("organization_id") or ""),
                 project_id=str(metadata.get("project_id") or ""),
@@ -843,7 +842,6 @@ def memory_asset_allowed(
     entry: MemoryEntry,
     *,
     principal_id: str = "",
-    tenant_id: str = "",
     organization_id: str = "",
     project_id: str = "",
     session_id: str = "",
@@ -860,13 +858,12 @@ def memory_asset_allowed(
         return True
     allowed, _reason = asset.allows_identity(
         principal_id=principal_id,
-        tenant_id=tenant_id,
         organization_id=organization_id,
         project_id=project_id,
         session_id=session_id,
         task_id=task_id,
         require_scope_context=any((
-            principal_id, tenant_id, organization_id, project_id,
+            principal_id, "", organization_id, project_id,
             session_id, task_id,
         )),
     )
@@ -885,7 +882,6 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
         object_id=entry.id,
         object_kind=StateObjectKind.MEMORY,
         scope=_memory_state_scope(entry.scope),
-        tenant_id=str(asset.tenant_id if asset is not None else ""),
         principal_id=str(asset.user_id if asset is not None else ""),
         project_id=str(asset.project_id if asset is not None else ""),
         workspace_id=str(metadata.get("workspace_id") or ""),
@@ -945,7 +941,6 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
             version=str(entry.revision),
             digest=str(asset.content_digest if asset is not None else ""),
             uri=f"memory:{entry.id}",
-            tenant_id=str(asset.tenant_id if asset is not None else ""),
             owner_principal_id=str(
                 asset.user_id if asset is not None else ""),
             storage_backend="memory_store",
@@ -993,4 +988,4 @@ def _memory_state_scope(scope: MemoryScope | str) -> StateScope:
         MemoryScope.SESSION: StateScope.SESSION,
         MemoryScope.USER: StateScope.USER,
         MemoryScope.PROJECT: StateScope.PROJECT,
-    }.get(MemoryScope(scope), StateScope.TENANT)
+    }.get(MemoryScope(scope), StateScope.GLOBAL)

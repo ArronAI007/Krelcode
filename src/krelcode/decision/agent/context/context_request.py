@@ -52,7 +52,7 @@ def resolve_runtime_identity(value: object) -> RuntimeIdentity:
     return RuntimeIdentity(
         principal_id=str(
             getattr(value, "principal_id", "local") or "local"),
-        tenant_id=str(getattr(value, "tenant_id", "") or ""),
+        
         organization_id=str(
             getattr(value, "organization_id", "") or ""),
     )

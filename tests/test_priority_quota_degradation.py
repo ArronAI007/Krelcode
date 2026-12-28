@@ -232,7 +232,7 @@ class _DegradeHost(GatewayRouteTurnMixin):
 
     def usage_attribution(self):
         from krelcode.contracts.attribution import UsageAttribution
-        return UsageAttribution(tenant_id="local", principal_id="local")
+        return UsageAttribution( principal_id="local")
 
 
 @pytest.mark.parametrize(

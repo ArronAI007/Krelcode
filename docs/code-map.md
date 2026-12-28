@@ -16,7 +16,7 @@ src/krelcode/
     governance/               #   治理控制面、策略、变更流水线
     application/              #   应用请求、验收契约、触发器
     security_review/          #   安全评审
-    enterprise/               #   企业身份、审计与策略适配（决策侧权威）
+    local_policy.py           #   个人版本地策略（权限上限、工具/路径限制）
   scheduling/                 # 调度层
     runtime/                  #   任务运行时、执行域、环境、调度与恢复
     gateway/                  #   模型网关：路由、降级、预算、计费、健康
@@ -98,7 +98,7 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 
 | 旧顶层包 | 新路径 |
 |---|---|
-| `agent/`、`llm/`、`governance/`、`application/`、`security_review/`、`enterprise/` | `decision/<name>/` |
+| `agent/`、`llm/`、`governance/`、`application/`、`security_review/` | `decision/<name>/` |
 | `runtime/`、`gateway/`、`subagent/`、`daemon/`、`jobs/`、`bootstrap/`、`entrypoints/`、`benchmarks/` | `scheduling/<name>/` |
 | `tools/`、`safety/`、`mcp/`、`skills/`、`plugins/`、`browser/`、`lsp/`、`capabilities/`、`web/`、`builtin_skills/` | `execution/<name>/` |
 | `session/`、`storage/`、`knowledge/` | `state/<name>/` |

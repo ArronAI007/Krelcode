@@ -70,9 +70,7 @@ class TaskCatalogMixin:
             object_id=object_id or f"{state.task_id}:state:{state.sequence}",
             object_kind=kind,
             scope=StateScope.TASK,
-            tenant_id=(
-                self._task_specs[state.task_id].identity.tenant_id
-                if state.task_id in self._task_specs else ""),
+            
             principal_id=(
                 self._task_specs[state.task_id].identity.principal_id
                 if state.task_id in self._task_specs else ""),
@@ -117,7 +115,6 @@ class TaskCatalogMixin:
             metadata.get("agent_id", "")
             if isinstance(metadata, Mapping) else ""
         )
-        tenant_id = str(getattr(grant, "tenant_id", "") or "")
         project_id = (
             task.attribution.project_id
             or str(task.metadata.get("project_id") or "")
@@ -133,7 +130,6 @@ class TaskCatalogMixin:
             object_id=task.task_id,
             object_kind=StateObjectKind.TASK_STATE,
             scope=StateScope.TASK,
-            tenant_id=tenant_id,
             principal_id=task.identity.principal_id,
             project_id=project_id,
             workspace_id=task.workspace_id,
@@ -168,7 +164,6 @@ class TaskCatalogMixin:
             object_id=execution_id,
             object_kind=StateObjectKind.EXECUTION,
             scope=StateScope.TASK,
-            tenant_id=tenant_id,
             principal_id=task.identity.principal_id,
             project_id=project_id,
             workspace_id=task.workspace_id,
@@ -213,7 +208,6 @@ class TaskCatalogMixin:
             object_id=checkpoint.checkpoint_id,
             object_kind=StateObjectKind.CHECKPOINT,
             scope=StateScope.TASK,
-            tenant_id=task.identity.tenant_id if task is not None else "",
             principal_id=(
                 task.identity.principal_id if task is not None else ""),
             task_id=state.task_id,
@@ -491,7 +485,6 @@ class TaskCatalogMixin:
         state = self.inspect(task_id)
         task = self._task_specs.get(task_id)
         values = {
-            "tenant_id": task.identity.tenant_id if task is not None else "",
             "principal_id": (
                 task.identity.principal_id if task is not None else ""),
             "project_id": str(

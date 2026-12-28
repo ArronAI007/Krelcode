@@ -318,9 +318,7 @@ class SubagentSpawnMixin(SubagentSpawnRuntimeMixin):
                 parent_grant=parent_runtime.capability_grant,
                 definition=definition_obj,
                 task_id=parent_runtime.turn_id or f"subagent-{agent_id}",
-                tenant_id=str(
-                    getattr(self.tool_context.principal, "tenant_id", "")
-                    or ""),
+                
             ))
         child_runtime = replace(
             parent_runtime,
@@ -414,8 +412,6 @@ class SubagentSpawnMixin(SubagentSpawnRuntimeMixin):
             network_allowed=bool(getattr(parent_sandbox, "network", False)),
         )
         principal_id = str(getattr(principal, "subject", "") or "local")
-        principal_tenant = str(
-            getattr(principal, "tenant_id", "") or "local")
         provider = self.mcp_servers_provider
         parent_authority = parent_authority_envelope(
             catalog=self.tool_factory(),
@@ -430,9 +426,7 @@ class SubagentSpawnMixin(SubagentSpawnRuntimeMixin):
             grant = self.delegation_grants.put(issue_delegation_grant(
                 scope.effective_contract,
                 issuer_principal_id=principal_id,
-                issuer_tenant_id=principal_tenant,
                 subject_principal_id=principal_id,
-                subject_tenant_id=principal_tenant,
                 audience=preparation.definition_name,
                 ttl_seconds=min(
                     3600.0,

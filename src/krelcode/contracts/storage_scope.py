@@ -11,12 +11,12 @@ class StorageScopeError(ValueError):
 
 
 _DEFAULT_REQUIRED_FIELDS = (
-    "tenant_id",
+    
     "principal_id",
     "workspace_id",
 )
 _SCOPE_FIELDS = (
-    "tenant_id",
+    
     "organization_id",
     "principal_id",
     "project_id",
@@ -38,7 +38,6 @@ class StorageAccessScope:
     boundary.
     """
 
-    tenant_id: str = ""
     organization_id: str = ""
     principal_id: str = ""
     project_id: str = ""
@@ -108,7 +107,6 @@ class StorageAccessScope:
 
 def require_enterprise_access_scope(
     *,
-    tenant_id: str,
     principal_id: str,
     workspace_id: str,
     project_id: str = "",
@@ -117,7 +115,6 @@ def require_enterprise_access_scope(
     execution_id: str = "",
 ) -> StorageAccessScope:
     scope = StorageAccessScope(
-        tenant_id=tenant_id,
         principal_id=principal_id,
         workspace_id=workspace_id,
         project_id=project_id,

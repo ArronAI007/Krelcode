@@ -106,8 +106,7 @@ def _governance_request(
     identity_evidence = (
         identity_registry.evidence(
             agent_id,
-            tenant_id=str(
-                getattr(context.principal, "tenant_id", "") or ""),
+            
             principal_id=str(
                 getattr(context.principal, "subject", "") or ""),
         )

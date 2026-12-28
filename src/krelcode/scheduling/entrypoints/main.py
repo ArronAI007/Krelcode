@@ -486,7 +486,7 @@ def _audit_entity_query(raw: str | None) -> "AuditEntityQuery":
 
     values: dict[str, str] = {}
     allowed = {
-        "tenant_id", "principal_id", "session_id", "task_id", "run_id",
+        "principal_id", "session_id", "task_id", "run_id",
         "agent_id", "delegation_id", "tool_call_id", "call_id",
         "attempt_id", "artifact_id", "environment_id", "verifier_id",
         "context_manifest_id", "event_type",
@@ -500,7 +500,7 @@ def _audit_entity_query(raw: str | None) -> "AuditEntityQuery":
             raise ValueError(f"不支持的审计查询字段: {normalized}")
         values[normalized] = value.strip()
     return AuditEntityQuery(
-        tenant_id=values.get("tenant_id", ""),
+        
         principal_id=values.get("principal_id", ""),
         session_id=values.get("session_id", ""),
         task_id=values.get("task_id", ""),

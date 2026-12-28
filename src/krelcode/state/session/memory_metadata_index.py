@@ -63,10 +63,9 @@ class LocalMemoryMetadataIndex:
                 INSERT INTO memories (
                     id, scope, kind, memory_type, memory_class, origin,
                     stability_layer, review_state, pinned, confidence,
-                    tenant_id, principal_id, organization_id, project_id,
+                    principal_id, organization_id, project_id,
                     session_id, created_at, updated_at, payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                          ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     scope=excluded.scope,
                     kind=excluded.kind,
@@ -77,7 +76,6 @@ class LocalMemoryMetadataIndex:
                     review_state=excluded.review_state,
                     pinned=excluded.pinned,
                     confidence=excluded.confidence,
-                    tenant_id=excluded.tenant_id,
                     principal_id=excluded.principal_id,
                     organization_id=excluded.organization_id,
                     project_id=excluded.project_id,
@@ -97,7 +95,6 @@ class LocalMemoryMetadataIndex:
                     MemoryReviewState(entry.review_state).value,
                     int(entry.pinned),
                     entry.confidence,
-                    str(asset.tenant_id if asset is not None else ""),
                     str(asset.user_id if asset is not None else ""),
                     str(asset.organization_id if asset is not None else ""),
                     str(asset.project_id if asset is not None else ""),
@@ -129,7 +126,6 @@ class LocalMemoryMetadataIndex:
         origins: Sequence[MemoryOrigin | str] = (),
         stability_layers: Sequence[MemoryStabilityLayer | str] = (),
         review_states: Sequence[MemoryReviewState | str] = (),
-        tenant_id: str = "",
         principal_id: str = "",
         organization_id: str = "",
         project_id: str = "",
@@ -150,7 +146,6 @@ class LocalMemoryMetadataIndex:
                 clauses.append(f"{column} IN ({placeholders})")
                 values.extend(normalized)
         for column, value in (
-            ("tenant_id", tenant_id),
             ("principal_id", principal_id),
             ("organization_id", organization_id),
             ("project_id", project_id),
@@ -326,7 +321,6 @@ class LocalMemoryMetadataIndex:
                     review_state TEXT NOT NULL,
                     pinned INTEGER NOT NULL DEFAULT 0,
                     confidence REAL NOT NULL DEFAULT 0,
-                    tenant_id TEXT NOT NULL DEFAULT '',
                     principal_id TEXT NOT NULL DEFAULT '',
                     organization_id TEXT NOT NULL DEFAULT '',
                     project_id TEXT NOT NULL DEFAULT '',
@@ -343,8 +337,6 @@ class LocalMemoryMetadataIndex:
                     ON memories(stability_layer, updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_memories_origin
                     ON memories(origin, updated_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_memories_tenant_updated
-                    ON memories(tenant_id, updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_memories_principal_updated
                     ON memories(principal_id, updated_at DESC);
             """)

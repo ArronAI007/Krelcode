@@ -314,10 +314,8 @@ async def build_core_execution(
     principal = context.principal
     organization = ""
     principal_id = str(getattr(principal, "subject", "") or "local")
-    tenant_id = "local"
     runtime_identity = RuntimeIdentity(
         principal_id=principal_id,
-        tenant_id=tenant_id,
         organization_id=organization,
         auth_method=str(getattr(principal, "auth_method", "") or "local"),
     )
@@ -375,7 +373,7 @@ async def build_core_execution(
                     **{
                         key: str(environment_config[key])
                         for key in (
-                            "tenant_id", "project_id", "workspace_id",
+                            "project_id", "workspace_id",
                             "retention",
                         )
                         if environment_config.get(key) not in (None, "")

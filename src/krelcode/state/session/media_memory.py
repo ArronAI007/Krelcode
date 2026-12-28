@@ -62,7 +62,6 @@ class MediaMemoryService:
         tool_call_id: str = "",
         session_id: str = "",
         project_id: str = "",
-        tenant_id: str = "",
         principal_id: str = "",
         file_refs: Iterable[str] = (),
         symbol_refs: Iterable[str] = (),
@@ -82,7 +81,6 @@ class MediaMemoryService:
             tool_call_id=tool_call_id,
             session_id=session_id,
             project_id=project_id,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             file_refs=file_refs,
             symbol_refs=symbol_refs,
@@ -104,7 +102,6 @@ class MediaMemoryService:
         tool_call_id: str = "",
         session_id: str = "",
         project_id: str = "",
-        tenant_id: str = "",
         principal_id: str = "",
         file_refs: Iterable[str] = (),
         symbol_refs: Iterable[str] = (),
@@ -124,7 +121,6 @@ class MediaMemoryService:
             tool_call_id=tool_call_id,
             session_id=session_id,
             project_id=project_id,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             file_refs=file_refs,
             symbol_refs=symbol_refs,
@@ -146,7 +142,6 @@ class MediaMemoryService:
         tool_call_id: str = "",
         session_id: str = "",
         project_id: str = "",
-        tenant_id: str = "",
         principal_id: str = "",
         file_refs: Iterable[str] = (),
         symbol_refs: Iterable[str] = (),
@@ -166,7 +161,6 @@ class MediaMemoryService:
             tool_call_id=tool_call_id,
             session_id=session_id,
             project_id=project_id,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             file_refs=file_refs,
             symbol_refs=symbol_refs,
@@ -184,7 +178,6 @@ class MediaMemoryService:
         turn_id: str = "",
         session_id: str = "",
         project_id: str = "",
-        tenant_id: str = "",
         principal_id: str = "",
     ) -> tuple[MediaMemoryRecord, ...]:
         records: list[MediaMemoryRecord] = []
@@ -204,7 +197,6 @@ class MediaMemoryService:
                 turn_id=turn_id,
                 session_id=session_id,
                 project_id=project_id,
-                tenant_id=tenant_id,
                 principal_id=principal_id,
             ))
         return tuple(records)
@@ -219,7 +211,6 @@ class MediaMemoryService:
         tool_call_id: str = "",
         session_id: str = "",
         project_id: str = "",
-        tenant_id: str = "",
         principal_id: str = "",
     ) -> tuple[MediaMemoryRecord, ...]:
         source_kind = (
@@ -267,7 +258,6 @@ class MediaMemoryService:
                 tool_call_id=tool_call_id,
                 session_id=session_id,
                 project_id=project_id,
-                tenant_id=tenant_id,
                 principal_id=principal_id,
                 metadata={
                     "tool_name": tool_name,
@@ -361,7 +351,6 @@ class MediaMemoryService:
         tool_call_id: str,
         session_id: str,
         project_id: str,
-        tenant_id: str,
         principal_id: str,
         file_refs: Iterable[str],
         symbol_refs: Iterable[str],
@@ -388,7 +377,6 @@ class MediaMemoryService:
                 session_id=session_id,
                 task_id=task_id,
                 permission_scope="task",
-                tenant_id=tenant_id,
                 principal_id=principal_id,
                 project_id=project_id,
                 retention_class=(
@@ -422,7 +410,6 @@ class MediaMemoryService:
             artifact = self.artifact_store.stat(
                 f"sha256:{digest}",
                 scope=StorageAccessScope(
-                    tenant_id=tenant_id,
                     principal_id=principal_id,
                     project_id=project_id,
                     workspace_id=str(self.workspace_root),
@@ -461,7 +448,6 @@ class MediaMemoryService:
                 task_id=task_id,
                 session_id=session_id,
                 project_id=project_id,
-                tenant_id=tenant_id,
                 principal_id=principal_id,
             ))
         context = capture_memory_validation_context(
@@ -497,7 +483,6 @@ class MediaMemoryService:
             "session_id": session_id,
             "project_id": project_id,
             "workspace_id": str(self.workspace_root),
-            "tenant_id": tenant_id,
             "user_id": principal_id,
             "representations": [
                 item.to_dict() for item in representations],
@@ -558,7 +543,6 @@ class MediaMemoryService:
         task_id: str,
         session_id: str,
         project_id: str,
-        tenant_id: str,
         principal_id: str,
     ) -> str:
         artifact = self.artifact_store.put(
@@ -570,7 +554,6 @@ class MediaMemoryService:
             task_id=task_id,
             session_id=session_id,
             project_id=project_id,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             provenance=ArtifactProvenance(
                 source_task_id=task_id,
@@ -674,7 +657,6 @@ def _scope_from_memory_entry(entry: MemoryEntry) -> StorageAccessScope:
     asset = entry.asset
     metadata = entry.metadata
     return StorageAccessScope(
-        tenant_id=str(asset.tenant_id if asset is not None else ""),
         organization_id=str(
             asset.organization_id if asset is not None else ""),
         principal_id=str(asset.user_id if asset is not None else ""),

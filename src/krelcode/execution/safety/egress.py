@@ -103,7 +103,6 @@ class LocalEgressProxyBroker(EgressProxyPort):
         self,
         *,
         task_id: str,
-        tenant_id: str,
         environment_id: str = "",
         allowed_domains: Sequence[str],
         ttl_seconds: int = 300,
@@ -123,7 +122,6 @@ class LocalEgressProxyBroker(EgressProxyPort):
             token=uuid.uuid4().hex,
             allowed_domains=tuple(str(item) for item in allowed_domains),
             task_id=task_id,
-            tenant_id=tenant_id,
             expires_at=time.time() + ttl,
             enforcement_evidence=evidence,
             metadata={
@@ -304,7 +302,6 @@ class LocalEgressProxyBroker(EgressProxyPort):
             audit_id=audit_id,
             grant_id=grant_id,
             task_id=grant.task_id if grant is not None else "",
-            tenant_id=grant.tenant_id if grant is not None else "",
             url=_audit_url(url),
             domain=domain,
             resolved_ips=resolved_ips,

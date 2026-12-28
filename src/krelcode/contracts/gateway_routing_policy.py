@@ -459,7 +459,6 @@ class StepRoutingOutcome:
     step_id: str
     status: StepScoreStatus | str
     route_decision_id: str = ""
-    tenant_id: str = ""
     turn_id: str = ""
     session_id: str = ""
     model_route_id: str = ""
@@ -481,7 +480,7 @@ class StepRoutingOutcome:
             "task_id",
             "step_id",
             "route_decision_id",
-            "tenant_id",
+            
             "turn_id",
             "session_id",
             "model_route_id",
@@ -546,7 +545,6 @@ class StepRoutingOutcome:
             "step_id": self.step_id,
             "status": StepScoreStatus(self.status).value,
             "route_decision_id": self.route_decision_id,
-            "tenant_id": self.tenant_id,
             "turn_id": self.turn_id,
             "session_id": self.session_id,
             "model_route_id": self.model_route_id,
@@ -576,7 +574,6 @@ class StepRoutingOutcome:
             status=str(raw.get("status") or "unscored"),
             route_decision_id=str(
                 raw.get("route_decision_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             turn_id=str(raw.get("turn_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             model_route_id=str(raw.get("model_route_id") or ""),

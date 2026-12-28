@@ -11,9 +11,9 @@ Hash/HMAC append-only chain     Finding / Disposition / Verification chain
 ```
 
 原始事实在
-[`enterprise/audit.py`](../src/krelcode/decision/enterprise/audit.py)
+[`governance/audit/audit.py`](../src/krelcode/decision/governance/audit/audit.py)
 中写入，派生 Finding 在
-[`enterprise/audit_findings.py`](../src/krelcode/decision/enterprise/audit_findings.py)
+[`governance/audit/audit_findings.py`](../src/krelcode/decision/governance/audit/audit_findings.py)
 中追加。派生记录只引用原始审计的 `seq/hash/event_id`，不会修改证据。
 
 ## 2. 审计事实
@@ -69,7 +69,7 @@ store.resolve_finding(
 
 ```python
 from krelcode.contracts.audit import AuditEntityQuery
-from krelcode.decision.enterprise.audit_archive import AuditArchive
+from krelcode.decision.governance.audit.audit_archive import AuditArchive
 
 archive = AuditArchive(audit_path)
 timeline = archive.timeline(AuditEntityQuery(
@@ -136,8 +136,8 @@ adapter = auditor.runtime_evidence_adapter(
 适配器要求：
 
 - 显式 `high_assurance=True`；
-- `enterprise.audit.enabled=true`；
-- `enterprise.audit.required=true`，即审计写入失败必须 fail-closed；
+- `personal.audit.enabled=true`；
+- `personal.audit.required=true`，即审计写入失败必须 fail-closed；
 - OS 事件必须携带 `tool_call_id` 才能可靠归属，否则产生 `unknown` Finding。
 
 这不是跨平台默认能力。普通本地 Agent 继续使用 Tool execution、Artifact、Environment

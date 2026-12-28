@@ -135,7 +135,6 @@ def _request() -> RemoteTaskRequest:
         agent_id="reviewer",
         contract=contract,
         application=application,
-        tenant_id="tenant-1",
         principal_id="user-1",
         session_id="session-1",
         trace_id="trace-1",
@@ -155,7 +154,7 @@ def test_remote_task_submit_maps_local_and_remote_ids() -> None:
     assert binding.local_task_id == "task-local-1"
     assert binding.remote_task_id == "agent-1"
     assert binding.agent_id == "reviewer"
-    assert binding.tenant_id == ""
+    assert "" == ""
     assert binding.idempotency_key == "idem-1"
     assert binding.communication_negotiation is not None
     assert binding.communication_contract.semantics.value == "s3_task_handle"

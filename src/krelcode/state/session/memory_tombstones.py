@@ -53,7 +53,6 @@ class MemoryTombstone:
     mode: DeletionMode | str = DeletionMode.TOMBSTONE
     reason: str = ""
     policy_version: str = ""
-    tenant_id: str = ""
     project_id: str = ""
     session_id: str = ""
     derived_ids: tuple[str, ...] = ()
@@ -63,7 +62,7 @@ class MemoryTombstone:
     def __post_init__(self) -> None:
         for name in (
             "tombstone_id", "memory_id", "content_digest",
-            "source_event_id", "reason", "policy_version", "tenant_id",
+            "source_event_id", "reason", "policy_version", 
             "project_id", "session_id",
         ):
             object.__setattr__(
@@ -128,7 +127,6 @@ class MemoryTombstone:
             "mode": DeletionMode(self.mode).value,
             "reason": self.reason,
             "policy_version": self.policy_version,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "session_id": self.session_id,
             "derived_ids": list(self.derived_ids),
@@ -150,7 +148,6 @@ class MemoryTombstone:
             mode=str(raw.get("mode") or DeletionMode.TOMBSTONE.value),
             reason=str(raw.get("reason") or ""),
             policy_version=str(raw.get("policy_version") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             derived_ids=(
@@ -219,7 +216,6 @@ class LocalMemoryTombstoneRegistry:
             mode=mode,
             reason=reason,
             policy_version=policy_version,
-            tenant_id=str(asset.tenant_id if asset is not None else ""),
             project_id=str(asset.project_id if asset is not None else ""),
             session_id=str(asset.session_id if asset is not None else ""),
             derived_ids=tuple(derived_ids),

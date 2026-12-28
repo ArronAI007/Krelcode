@@ -106,7 +106,6 @@ class AttemptProvider:
 def _context(**metadata: object) -> GatewayContext:
     return GatewayContext(
         request_id="request-attempts",
-        tenant_id="tenant-a",
         task_id="task-a",
         turn_id="turn-a",
         metadata={"max_output_tokens": 10, **metadata},

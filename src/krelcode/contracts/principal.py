@@ -24,7 +24,6 @@ class VerifiedPrincipal:
     """One trusted policy subject after ingress authentication."""
 
     principal_id: str
-    tenant_id: str
     organization_id: str = ""
     auth_method: str = ""
     source: PrincipalVerificationSource | str = (
@@ -38,7 +37,7 @@ class VerifiedPrincipal:
     def __post_init__(self) -> None:
         for name in (
             "principal_id",
-            "tenant_id",
+            
             "organization_id",
             "auth_method",
             "trust_domain",
@@ -61,18 +60,17 @@ class VerifiedPrincipal:
             self, "metadata", MappingProxyType(dict(self.metadata)))
         if self.authenticated and (
             not self.principal_id
-            or not self.tenant_id
             or not self.auth_method
         ):
             raise ValueError(
                 "VerifiedPrincipal 已认证时必须提供 "
-                "principal/tenant/auth_method")
+                "principal/auth_method")
 
     @property
     def local(self) -> bool:
         return (
             self.principal_id in {"", "local"}
-            or self.tenant_id in {"", "local"}
+            or "" in {"", "local"}
             or self.source is PrincipalVerificationSource.LOCAL
         )
 
@@ -80,7 +78,6 @@ class VerifiedPrincipal:
     def identity_digest(self) -> str:
         payload = {
             "principal_id": self.principal_id,
-            "tenant_id": self.tenant_id,
             "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "source": PrincipalVerificationSource(self.source).value,
@@ -99,7 +96,6 @@ class VerifiedPrincipal:
     def to_dict(self) -> dict[str, object]:
         return {
             "principal_id": self.principal_id,
-            "tenant_id": self.tenant_id,
             "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "source": PrincipalVerificationSource(self.source).value,

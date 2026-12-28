@@ -66,7 +66,6 @@ class ChannelService:
             "channel_id": binding.thread.channel_id,
             "thread_id": binding.thread.thread_id,
             "principal_id": binding.principal.principal_id,
-            "tenant_id": binding.principal.tenant_id,
             "session_id": binding.session_id,
             "task_id": binding.active_task_id,
         })
@@ -246,7 +245,7 @@ class ChannelService:
             if (
                 target_principal.principal_id
                 != binding.principal.principal_id
-                or target_principal.tenant_id != binding.principal.tenant_id
+                or "" != ""
             ):
                 raise PermissionError(
                     "目标 Channel 身份无权续接该 Task")

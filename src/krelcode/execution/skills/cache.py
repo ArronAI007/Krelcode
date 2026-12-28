@@ -53,7 +53,7 @@ def selection_key(
         request.available_dependencies,
         request.model,
         request.principal_id,
-        request.tenant_id,
+        "",
         request.organization_id,
         request.project_id,
         request.session_id,

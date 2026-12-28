@@ -27,9 +27,7 @@ class DelegationGrant:
     delegation_id: str
     contract_hash: str
     issuer_principal_id: str
-    issuer_tenant_id: str
     subject_principal_id: str
-    subject_tenant_id: str
     audience: str = ""
     issued_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
@@ -43,9 +41,7 @@ class DelegationGrant:
             "delegation_id",
             "contract_hash",
             "issuer_principal_id",
-            "issuer_tenant_id",
             "subject_principal_id",
-            "subject_tenant_id",
             "audience",
             "authority_digest",
         ):
@@ -56,7 +52,6 @@ class DelegationGrant:
             or not self.delegation_id
             or not self.contract_hash
             or not self.issuer_principal_id
-            or not self.issuer_tenant_id
         ):
             raise ValueError(
                 "DelegationGrant 缺少 grant/delegation/issuer 字段")
@@ -84,9 +79,7 @@ class DelegationGrant:
             "delegation_id": self.delegation_id,
             "contract_hash": self.contract_hash,
             "issuer_principal_id": self.issuer_principal_id,
-            "issuer_tenant_id": self.issuer_tenant_id,
             "subject_principal_id": self.subject_principal_id,
-            "subject_tenant_id": self.subject_tenant_id,
             "audience": self.audience,
             "issued_at": self.issued_at,
             "expires_at": self.expires_at,
@@ -105,10 +98,8 @@ class DelegationGrant:
             contract_hash=str(raw.get("contract_hash") or ""),
             issuer_principal_id=str(
                 raw.get("issuer_principal_id") or ""),
-            issuer_tenant_id=str(raw.get("issuer_tenant_id") or ""),
             subject_principal_id=str(
                 raw.get("subject_principal_id") or ""),
-            subject_tenant_id=str(raw.get("subject_tenant_id") or ""),
             audience=str(raw.get("audience") or ""),
             issued_at=float(str(raw.get("issued_at") or 0.0)),
             expires_at=float(str(raw.get("expires_at") or 0.0)),
@@ -167,9 +158,7 @@ def issue_delegation_grant(
     contract: DelegationContract,
     *,
     issuer_principal_id: str,
-    issuer_tenant_id: str,
     subject_principal_id: str = "",
-    subject_tenant_id: str = "",
     audience: str = "",
     ttl_seconds: float = 3600.0,
     authority: Optional[AuthorityEnvelope] = None,
@@ -185,9 +174,7 @@ def issue_delegation_grant(
         delegation_id=contract.delegation_id,
         contract_hash=contract.contract_hash,
         issuer_principal_id=issuer_principal_id,
-        issuer_tenant_id=issuer_tenant_id,
         subject_principal_id=subject_principal_id or issuer_principal_id,
-        subject_tenant_id=subject_tenant_id or issuer_tenant_id,
         audience=audience,
         issued_at=issued_at,
         expires_at=issued_at + max(1.0, float(ttl_seconds)),

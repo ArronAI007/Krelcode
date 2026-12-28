@@ -50,7 +50,6 @@ class EnvironmentAcquireMixin:
             if self.require_workspace_ownership:
                 allowed, reason = self._verify_workspace_scope(
                     workspace_id,
-                    tenant_id=str(lease_metadata.get("tenant_id") or ""),
                     principal_id=str(
                         lease_metadata.get("principal_id") or ""),
                     project_id=str(lease_metadata.get("project_id") or ""),
@@ -339,7 +338,6 @@ class EnvironmentAcquireMixin:
                 "workspace_id": ticket.workspace_id,
                 "task_id": ticket.task_id,
                 "rollout_id": ticket.rollout_id,
-                "tenant_id": ticket.tenant_id,
                 "principal_id": ticket.principal_id,
                 "project_id": ticket.project_id,
                 "template_id": template.template_id,
@@ -771,7 +769,6 @@ class EnvironmentAcquireMixin:
             self,
             workspace_id: str,
             *,
-            tenant_id: str,
             principal_id: str,
             project_id: str,
         ) -> tuple[bool, str]:
@@ -785,7 +782,6 @@ class EnvironmentAcquireMixin:
             ):
                 return False, "Workspace 已归档"
             for name, actual, expected in (
-                ("tenant", workspace.tenant_id, tenant_id),
                 ("principal", workspace.owner_principal_id, principal_id),
                 ("project", workspace.project_id, project_id),
             ):

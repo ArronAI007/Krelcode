@@ -134,7 +134,6 @@ def test_egress_proxy_enforces_domains_and_revokes_by_environment() -> None:
     broker = LocalEgressProxyBroker("http://egress.internal:8080")
     grant = broker.issue(
         task_id="task-1",
-        tenant_id="tenant-1",
         environment_id="env-1",
         allowed_domains=("*.example.com",),
     )
@@ -157,7 +156,6 @@ def test_credential_rebind_revokes_previous_environment_grants() -> None:
         grant = await broker.issue(CredentialUseRequest(
             references=(reference,),
             actor_id="user-1",
-            tenant_id="tenant-1",
             task_id="task-1",
             environment_id="env-old",
         ))

@@ -292,7 +292,7 @@ def test_gateway_route_context_marks_budget_pressure_over_70_percent(
 
         def usage_attribution(self) -> UsageAttribution:
             return UsageAttribution(
-                tenant_id="tenant", principal_id="principal")
+                 principal_id="principal")
 
     ledger = BudgetLedger(TaskBudget(max_tokens=1_000))
     ledger.set_tokens(701)

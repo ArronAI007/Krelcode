@@ -94,7 +94,6 @@ def test_feishu_challenge_and_message_event() -> None:
     assert event.thread.thread_id == "oc-chat-1"
     assert event.thread.parent_thread_id == "om-root"
     assert event.sender.external_user_id == "ou-user-1"
-    assert event.sender.tenant_id == "tenant-1"
     assert event.kind is ChannelInputKind.MESSAGE
     assert event.text == "hello"
     assert event.reply_to == "om-1"
@@ -145,7 +144,7 @@ def test_feishu_deliver_card_and_cache_token() -> None:
     channel = connector(transport)
     binding = ChannelBinding(
         thread=ChannelThreadRef("feishu", "oc-chat-1"),
-        principal=RuntimeIdentity("alice", "tenant-1"),
+        principal=RuntimeIdentity("alice"),
         capabilities=ChannelCapabilities(
             supports_cards=True,
             supports_buttons=True,

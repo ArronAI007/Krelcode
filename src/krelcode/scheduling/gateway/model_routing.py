@@ -239,7 +239,7 @@ def _unique_outcomes(
 ) -> tuple[StepRoutingOutcome, ...]:
     selected: dict[tuple[str, str, str], StepRoutingOutcome] = {}
     for item in outcomes:
-        key = (item.tenant_id, item.task_id, item.step_id)
+        key = ("", item.task_id, item.step_id)
         existing = selected.get(key)
         if existing is None or item.recorded_at >= existing.recorded_at:
             selected[key] = item

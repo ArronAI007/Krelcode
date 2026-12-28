@@ -140,7 +140,6 @@ class EnvironmentLifecycleDriver:
         ):
             egress_grant = self.egress_proxy.issue(
                 task_id=task_id,
-                tenant_id=str((metadata or {}).get("tenant_id") or ""),
                 environment_id=instance.instance_id,
                 allowed_domains=contract.network.allowed_domains,
                 ttl_seconds=int(
@@ -372,8 +371,7 @@ class EnvironmentLifecycleDriver:
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 actor=actor,
-                tenant_id=str(
-                    lease.metadata.get("tenant_id") or ""),
+                
                 principal_id=str(
                     lease.metadata.get("principal_id") or ""),
                 project_id=str(

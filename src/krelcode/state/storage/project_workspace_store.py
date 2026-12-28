@@ -50,7 +50,6 @@ class LocalProjectWorkspaceStore:
         workspace_id: str,
         *,
         principal_id: str = "",
-        tenant_id: str = "",
         project_id: str = "",
         session_id: str = "",
         retention: str = "project",
@@ -61,7 +60,6 @@ class LocalProjectWorkspaceStore:
                 decision = self.authorize(
                     workspace_id,
                     principal_id=principal_id,
-                    tenant_id=tenant_id,
                     project_id=project_id,
                 )
                 if not decision.allowed:
@@ -71,7 +69,6 @@ class LocalProjectWorkspaceStore:
             created = ProjectWorkspace(
                 workspace_id=workspace_id,
                 owner_principal_id=principal_id,
-                tenant_id=tenant_id,
                 project_id=project_id,
                 session_id=session_id,
                 retention=retention,
@@ -87,7 +84,6 @@ class LocalProjectWorkspaceStore:
         workspace_id: str,
         *,
         principal_id: str,
-        tenant_id: str,
         project_id: str = "",
     ) -> WorkspaceAccessDecision:
         with self._lock:
@@ -97,36 +93,21 @@ class LocalProjectWorkspaceStore:
                     allowed=False,
                     workspace_id=workspace_id,
                     principal_id=principal_id,
-                    tenant_id=tenant_id,
                     project_id=project_id,
                     reason="Workspace 不存在",
-                )
-            if tenant_id and current.tenant_id and tenant_id != current.tenant_id:
-                return WorkspaceAccessDecision(
-                    allowed=False,
-                    workspace_id=workspace_id,
-                    principal_id=principal_id,
-                    tenant_id=tenant_id,
-                    project_id=project_id,
-                    reason="Workspace tenant 不匹配",
                 )
             if project_id:
                 allowed = (
                     bool(current.project_id)
                     and project_id == current.project_id
-                    and (
-                        not tenant_id
-                        or not current.tenant_id
-                        or tenant_id == current.tenant_id
-                    )
+                    and current.owner_principal_id in {"", principal_id}
                 )
                 return WorkspaceAccessDecision(
                     allowed=allowed,
                     workspace_id=workspace_id,
                     principal_id=principal_id,
-                    tenant_id=tenant_id,
                     project_id=project_id,
-                    basis="tenant_project_scope" if allowed else "",
+                    basis="project_scope" if allowed else "",
                     reason="" if allowed else "Principal 不属于该 Project Workspace",
                 )
             allowed = (
@@ -142,7 +123,6 @@ class LocalProjectWorkspaceStore:
                 allowed=allowed,
                 workspace_id=workspace_id,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 project_id=project_id,
                 basis="owner_principal" if allowed else "",
                 reason="" if allowed else "Workspace 不属于当前 Principal",
@@ -162,7 +142,6 @@ class LocalProjectWorkspaceStore:
             decision = self.authorize(
                 lease.workspace_id,
                 principal_id=lease.principal_id,
-                tenant_id=current.tenant_id,
                 project_id=current.project_id,
             )
             if not decision.allowed:
@@ -433,7 +412,6 @@ class LocalProjectWorkspaceStore:
             updated = ProjectWorkspace(
                 workspace_id=current.workspace_id,
                 owner_principal_id=current.owner_principal_id,
-                tenant_id=current.tenant_id,
                 project_id=current.project_id,
                 session_id=current.session_id,
                 generation=current.generation,
@@ -541,7 +519,6 @@ class LocalPartitionedProjectWorkspaceStore:
         workspace_id: str,
         *,
         principal_id: str = "",
-        tenant_id: str = "",
         project_id: str = "",
         session_id: str = "",
         retention: str = "project",
@@ -552,7 +529,6 @@ class LocalPartitionedProjectWorkspaceStore:
                 decision = self.authorize(
                     workspace_id,
                     principal_id=principal_id,
-                    tenant_id=tenant_id,
                     project_id=project_id,
                 )
                 if not decision.allowed:
@@ -562,7 +538,6 @@ class LocalPartitionedProjectWorkspaceStore:
             record = ProjectWorkspace(
                 workspace_id=workspace_id,
                 owner_principal_id=principal_id,
-                tenant_id=tenant_id,
                 project_id=project_id,
                 session_id=session_id,
                 retention=retention,
@@ -577,7 +552,6 @@ class LocalPartitionedProjectWorkspaceStore:
         workspace_id: str,
         *,
         principal_id: str,
-        tenant_id: str,
         project_id: str = "",
     ) -> WorkspaceAccessDecision:
         current = self.get(workspace_id)
@@ -586,36 +560,21 @@ class LocalPartitionedProjectWorkspaceStore:
                 allowed=False,
                 workspace_id=workspace_id,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 project_id=project_id,
                 reason="Workspace 不存在",
-            )
-        if tenant_id and current.tenant_id and tenant_id != current.tenant_id:
-            return WorkspaceAccessDecision(
-                allowed=False,
-                workspace_id=workspace_id,
-                principal_id=principal_id,
-                tenant_id=tenant_id,
-                project_id=project_id,
-                reason="Workspace tenant 不匹配",
             )
         if project_id:
             allowed = (
                 bool(current.project_id)
                 and project_id == current.project_id
-                and (
-                    not tenant_id
-                    or not current.tenant_id
-                    or tenant_id == current.tenant_id
-                )
+                and current.owner_principal_id in {"", principal_id}
             )
             return WorkspaceAccessDecision(
                 allowed=allowed,
                 workspace_id=workspace_id,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 project_id=project_id,
-                basis="tenant_project_scope" if allowed else "",
+                basis="project_scope" if allowed else "",
                 reason="" if allowed else "Principal 不属于该 Project Workspace",
             )
         allowed = (
@@ -632,7 +591,6 @@ class LocalPartitionedProjectWorkspaceStore:
             allowed=allowed,
             workspace_id=workspace_id,
             principal_id=principal_id,
-            tenant_id=tenant_id,
             project_id=project_id,
             basis="owner_principal" if allowed else "",
             reason="" if allowed else "Workspace 不属于当前 Principal",
@@ -652,7 +610,6 @@ class LocalPartitionedProjectWorkspaceStore:
             decision = self.authorize(
                 lease.workspace_id,
                 principal_id=lease.principal_id,
-                tenant_id=current.tenant_id,
                 project_id=current.project_id,
             )
             if not decision.allowed:

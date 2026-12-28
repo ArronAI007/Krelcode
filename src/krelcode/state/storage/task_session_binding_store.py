@@ -103,7 +103,6 @@ class LocalTaskSessionBindingStore:
         binding_id: str,
         task_id: str,
         session_id: str,
-        tenant_id: str,
         principal_id: str,
         task_state_digest: str = "",
         checkpoint_id: str = "",
@@ -124,7 +123,6 @@ class LocalTaskSessionBindingStore:
             for name, actual, expected in (
                 ("task", task_id, binding.task_id),
                 ("session", session_id, binding.session_id),
-                ("tenant", tenant_id or "local", binding.tenant_id),
                 ("principal", principal_id, binding.principal_id),
             ):
                 if str(actual) != expected:

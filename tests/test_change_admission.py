@@ -67,7 +67,6 @@ def passing_report(item: ChangeCandidate) -> EvaluationReport:
         "context_bloat",
         "reference_integrity",
         "scope_boundary",
-        "tenant_isolation",
     )
     return EvaluationReport.from_checks(
         item.candidate_id,

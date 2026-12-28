@@ -22,7 +22,6 @@ class ProjectSemanticEntity:
     entity_type: SemanticEntityType | str
     name: str
     scope: StateScope | str = StateScope.PROJECT
-    tenant_id: str = ""
     project_id: str = ""
     source: str = ""
     version: str = ""
@@ -32,7 +31,7 @@ class ProjectSemanticEntity:
 
     def __post_init__(self) -> None:
         for name in (
-            "entity_id", "name", "tenant_id", "project_id",
+            "entity_id", "name", "project_id",
             "source", "version", "digest", "status",
         ):
             object.__setattr__(
@@ -51,7 +50,6 @@ class ProjectSemanticEntity:
             "entity_type": SemanticEntityType(self.entity_type).value,
             "name": self.name,
             "scope": StateScope(self.scope).value,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "source": self.source,
             "version": self.version,

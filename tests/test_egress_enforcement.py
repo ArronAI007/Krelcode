@@ -31,7 +31,6 @@ def test_strict_egress_requires_complete_enforcement_evidence() -> None:
     with pytest.raises(EgressEnforcementError, match="direct-network"):
         broker.issue(
             task_id="task-1",
-            tenant_id="tenant-1",
             allowed_domains=("api.example.com",),
         )
 
@@ -53,7 +52,6 @@ def test_strict_egress_rechecks_resolved_ip_and_records_audit() -> None:
     )
     grant = broker.issue(
         task_id="task-1",
-        tenant_id="tenant-1",
         environment_id="env-1",
         allowed_domains=("api.example.com",),
     )
@@ -78,7 +76,6 @@ def test_strict_egress_rechecks_resolved_ip_and_records_audit() -> None:
     )
     private_grant = private_broker.issue(
         task_id="task-2",
-        tenant_id="tenant-1",
         allowed_domains=("metadata.example.com",),
     )
     denied = private_broker.authorize_url(
@@ -96,7 +93,6 @@ def test_non_strict_broker_exposes_advisory_status() -> None:
     broker = LocalEgressProxyBroker("http://egress.internal:8080")
     grant = broker.issue(
         task_id="task-1",
-        tenant_id="tenant-1",
         allowed_domains=("api.example.com",),
     )
     decision = broker.authorize_url(

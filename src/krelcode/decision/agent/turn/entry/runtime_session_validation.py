@@ -98,7 +98,6 @@ class RuntimeSessionValidationMixin:
                 binding_id=binding.binding_id,
                 task_id=task_id,
                 session_id=session_id,
-                tenant_id=identity.tenant_id,
                 principal_id=identity.principal_id,
                 checkpoint_id=(
                     state.checkpoint.checkpoint_id

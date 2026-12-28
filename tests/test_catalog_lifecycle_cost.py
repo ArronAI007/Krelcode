@@ -48,7 +48,6 @@ def _manifest(
         object_id=object_id,
         object_kind=kind,
         scope=StateScope.PROJECT,
-        tenant_id="tenant-a",
         project_id="project-a",
         workspace_id="workspace-a",
         agent_id="agent-a",
@@ -169,7 +168,6 @@ def test_cost_ledger_rolls_up_storage_index_and_model_by_identity(
         rebuildable=True,
     )
     dimensions = CostDimensions(
-        tenant_id="tenant-a",
         project_id="project-a",
         workspace_id="workspace-a",
         agent_id="agent-a",
@@ -186,7 +184,6 @@ def test_cost_ledger_rolls_up_storage_index_and_model_by_identity(
             event_type=StorageLifecycleEventType.ARCHIVED,
             object_kind=StorageObjectKind.CACHE,
             object_id=manifest.object_id,
-            tenant_id="tenant-a",
             size_bytes=1_000,
             cost=0.2,
         ),
@@ -209,13 +206,12 @@ def test_cost_ledger_rolls_up_storage_index_and_model_by_identity(
         tokens=100,
         amount_usd=0.1,
         dimensions=CostDimensions(
-            tenant_id="tenant-b",
             project_id="project-b",
         ),
     )
 
     report = ledger.rollup(group_by=(
-        "tenant_id",
+        
         "project_id",
         "workspace_id",
         "agent_id",
@@ -226,7 +222,7 @@ def test_cost_ledger_rolls_up_storage_index_and_model_by_identity(
     assert len(report.aggregates) == 2
     primary = next(
         item for item in report.aggregates
-        if item.dimensions.tenant_id == "tenant-a"
+        if item.dimensions.project_id == "project-a"
     )
     assert primary.storage_cost_usd == 0.2
     assert primary.index_cost_usd == 0.3
@@ -291,7 +287,6 @@ def test_usage_tracker_records_model_cost_with_runtime_dimensions(
     tmp_path: Path,
 ) -> None:
     dimensions = CostDimensions(
-        tenant_id="tenant-a",
         project_id="project-a",
         workspace_id="workspace-a",
         agent_id="agent-a",
@@ -327,7 +322,6 @@ def test_storage_reaper_records_cost_without_metrics_subscriber(
     )
     reaper.record_workspace_archived(SimpleNamespace(
         workspace_id="workspace-a",
-        tenant_id="tenant-a",
         owner_principal_id="alice",
         project_id="project-a",
         session_id="session-a",

@@ -536,15 +536,12 @@ class RuntimeCapacityAndMetricsMixin:
 
         def storage_lifecycle_metrics(
             self,
-            *,
-            tenant_id: str = "",
         ) -> Mapping[str, object]:
             store = self.storage_lifecycle_metrics_store
             summary = getattr(store, "summary", None)
             if not callable(summary):
                 return {}
             return cast(Mapping[str, object], summary(
-                tenant_id=tenant_id,
             ).to_dict())
 
         def task_ready_timeline(

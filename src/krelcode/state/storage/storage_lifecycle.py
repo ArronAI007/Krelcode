@@ -35,16 +35,15 @@ class LocalStorageLifecycleRegistry:
             connection.execute(
                 """
                 INSERT INTO lifecycle_records (
-                    object_id, object_kind, tenant_id, principal_id,
+                    object_id, object_kind, principal_id,
                     project_id, session_id, task_id, temperature, status,
                     retention_class, terminal, legal_hold, expires_at,
                     created_at, updated_at, last_accessed_at, reference_count,
                     size_bytes, payload_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                          ?, ?)
+                          ?)
                 ON CONFLICT(object_id) DO UPDATE SET
                     object_kind=excluded.object_kind,
-                    tenant_id=excluded.tenant_id,
                     principal_id=excluded.principal_id,
                     project_id=excluded.project_id,
                     session_id=excluded.session_id,
@@ -65,7 +64,6 @@ class LocalStorageLifecycleRegistry:
                 (
                     record.object_id,
                     StorageObjectKind(record.object_kind).value,
-                    record.scope.tenant_id,
                     record.scope.principal_id,
                     record.scope.project_id,
                     record.scope.session_id,
@@ -105,16 +103,12 @@ class LocalStorageLifecycleRegistry:
     def list_records(
         self,
         *,
-        tenant_id: str = "",
         project_id: str = "",
         object_kind: StorageObjectKind | str | None = None,
         limit: int = 100_000,
     ) -> tuple[StorageLifecycleRecord, ...]:
         clauses: list[str] = []
         values: list[object] = []
-        if tenant_id:
-            clauses.append("tenant_id = ?")
-            values.append(str(tenant_id))
         if project_id:
             clauses.append("project_id = ?")
             values.append(str(project_id))
@@ -180,7 +174,6 @@ class LocalStorageLifecycleRegistry:
                 CREATE TABLE IF NOT EXISTS lifecycle_records (
                     object_id TEXT PRIMARY KEY,
                     object_kind TEXT NOT NULL,
-                    tenant_id TEXT NOT NULL DEFAULT '',
                     principal_id TEXT NOT NULL DEFAULT '',
                     project_id TEXT NOT NULL DEFAULT '',
                     session_id TEXT NOT NULL DEFAULT '',
@@ -198,8 +191,6 @@ class LocalStorageLifecycleRegistry:
                     size_bytes INTEGER NOT NULL DEFAULT 0,
                     payload_json TEXT NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS idx_lifecycle_tenant_status
-                    ON lifecycle_records(tenant_id, status);
                 CREATE INDEX IF NOT EXISTS idx_lifecycle_project_kind
                     ON lifecycle_records(project_id, object_kind);
                 CREATE INDEX IF NOT EXISTS idx_lifecycle_expiry
@@ -285,7 +276,7 @@ class LocalStorageLifecycleReaper:
             object_id=workspace_id,
             object_kind=StorageObjectKind.WORKSPACE,
             scope=StorageScope(
-                tenant_id=str(getattr(workspace, "tenant_id", "") or ""),
+                
                 principal_id=str(
                     getattr(workspace, "owner_principal_id", "") or ""),
                 project_id=str(getattr(workspace, "project_id", "") or ""),
@@ -308,12 +299,10 @@ class LocalStorageLifecycleReaper:
         self,
         *,
         now: float | None = None,
-        tenant_id: str = "",
         project_id: str = "",
         dry_run: bool = False,
     ) -> StorageLifecycleReapResult:
         records = self.registry.list_records(
-            tenant_id=tenant_id,
             project_id=project_id,
         )
         archived: list[str] = []
@@ -453,7 +442,6 @@ class LocalStorageLifecycleReaper:
             event_type=event_type,
             object_kind=record.object_kind,
             object_id=record.object_id,
-            tenant_id=record.scope.tenant_id,
             size_bytes=record.size_bytes,
             cost=estimate.total,
             metadata={

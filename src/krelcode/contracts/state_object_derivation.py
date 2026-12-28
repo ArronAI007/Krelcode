@@ -38,7 +38,6 @@ def resource_ref_to_manifest(
         object_id=resource.stable_id,
         object_kind=object_kind,
         scope=_resource_scope(resource),
-        tenant_id=resource.tenant_id,
         principal_id=resource.owner_principal_id,
         project_id=str(resource.metadata.get("project_id") or ""),
         session_id=str(resource.metadata.get("session_id") or ""),
@@ -174,6 +173,4 @@ def _resource_scope(resource: ResourceRef) -> StateScope:
         return StateScope.PROJECT
     if resource.owner_principal_id:
         return StateScope.USER
-    if resource.tenant_id:
-        return StateScope.TENANT
     return StateScope.GLOBAL

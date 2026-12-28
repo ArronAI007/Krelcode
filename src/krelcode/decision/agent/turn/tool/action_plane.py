@@ -99,7 +99,6 @@ def build_action_request(
         if context.principal is not None else ""
     )
     contract_principal = getattr(host.agent_contract, "principal", None)
-    tenant_id = str(getattr(contract_principal, "tenant_id", "") or "")
     provenance = build_security_provenance(
         getattr(host, "last_context_manifest", None),
         sinks_for_tool(descriptor, tool_call.name),
@@ -114,7 +113,6 @@ def build_action_request(
         arguments=tool_call.arguments,
         expected_output_schema=dict(descriptor.output_schema),
         actor_id=actor,
-        tenant_id=tenant_id,
         purpose=goal,
         environment={
             "run_mode": context.runtime.run_mode.value,

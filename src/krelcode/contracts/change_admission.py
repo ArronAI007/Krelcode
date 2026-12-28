@@ -177,10 +177,8 @@ class ChangeCandidate:
     expires_at: float = 0.0
     asset_id: str = ""
     asset_scope: AssetScope | str | None = None
-    tenant_id: str = ""
     organization_id: str = ""
     project_id: str = ""
-    affected_tenants: Tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -196,10 +194,6 @@ class ChangeCandidate:
             AssetScope(self.asset_scope)
             if self.asset_scope is not None else None
         )
-        affected_tenants = tuple(dict.fromkeys(
-            str(item).strip() for item in self.affected_tenants
-            if str(item).strip()
-        ))
         payload = {
             "change_type": change_type.value,
             "target": target,
@@ -208,10 +202,8 @@ class ChangeCandidate:
             "risk": risk.value,
             "asset_id": str(self.asset_id or "").strip(),
             "asset_scope": asset_scope.value if asset_scope is not None else "",
-            "tenant_id": str(self.tenant_id or "").strip(),
             "organization_id": str(self.organization_id or "").strip(),
             "project_id": str(self.project_id or "").strip(),
-            "affected_tenants": affected_tenants,
             "artifacts": [dict(item) for item in artifacts],
             "evidence": [
                 {
@@ -234,12 +226,10 @@ class ChangeCandidate:
         object.__setattr__(self, "evidence", evidence)
         object.__setattr__(self, "asset_id", str(self.asset_id or "").strip())
         object.__setattr__(self, "asset_scope", asset_scope)
-        object.__setattr__(self, "tenant_id", str(self.tenant_id or "").strip())
         object.__setattr__(
             self, "organization_id", str(self.organization_id or "").strip())
         object.__setattr__(
             self, "project_id", str(self.project_id or "").strip())
-        object.__setattr__(self, "affected_tenants", affected_tenants)
         object.__setattr__(self, "candidate_id", candidate_id)
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -257,10 +247,8 @@ class ChangeCandidate:
             "asset_scope": (
                 self.asset_scope.value
                 if isinstance(self.asset_scope, AssetScope) else ""),
-            "tenant_id": self.tenant_id,
             "organization_id": self.organization_id,
             "project_id": self.project_id,
-            "affected_tenants": list(self.affected_tenants),
         })
 
     def scope_identity_issues(self) -> tuple[str, ...]:
@@ -268,17 +256,11 @@ class ChangeCandidate:
             return ()
         scope = AssetScope(self.asset_scope)
         required = {
-            AssetScope.TENANT: "tenant_id",
             AssetScope.ORGANIZATION: "organization_id",
             AssetScope.PROJECT: "project_id",
         }.get(scope)
         if required and not str(getattr(self, required) or "").strip():
             return (f"{scope.value}-scope-missing:{required}",)
-        if (
-            len(set(self.affected_tenants)) > 1
-            and not bool(self.metadata.get("allow_cross_tenant", False))
-        ):
-            return ("cross-tenant-change-requires-explicit-policy",)
         return ()
 
 

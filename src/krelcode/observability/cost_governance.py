@@ -21,7 +21,7 @@ from ..contracts.storage_lifecycle import StorageLifecycleEvent
 from ..core.durable_files import fsync_directory
 
 ALL_COST_DIMENSIONS = (
-    "tenant_id",
+    
     "principal_id",
     "organization_id",
     "project_id",
@@ -291,7 +291,6 @@ class LocalCostLedger:
     ) -> CostDimensions:
         if manifest is not None:
             return CostDimensions(
-                tenant_id=manifest.tenant_id,
                 principal_id=manifest.principal_id,
                 organization_id=str(
                     manifest.metadata.get("organization_id") or ""),
@@ -309,7 +308,6 @@ class LocalCostLedger:
                     "attributed" if manifest.task_id else "unattributed"),
             )
         return CostDimensions(
-            tenant_id=str(metadata.get("tenant_id") or ""),
             principal_id=str(metadata.get("principal_id") or ""),
             project_id=str(metadata.get("project_id") or ""),
             workspace_id=str(metadata.get("workspace_id") or ""),

@@ -185,7 +185,6 @@ class DashboardStore:
                 or binding.get("principal_id")
                 or ""),
             "principal_id": str(binding.get("principal_id") or ""),
-            "tenant_id": str(binding.get("tenant_id") or ""),
             "session_id": str(
                 binding.get("session_id") or manifest.session_id or ""),
             "active_task_id": str(

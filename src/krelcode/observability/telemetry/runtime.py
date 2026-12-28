@@ -257,7 +257,7 @@ class TelemetryRuntime:
             return
         if isinstance(event, PermissionDenied):
             reason = event.reason or ""
-            if "企业策略" in reason or "managed" in reason.lower():
+            if "本地策略" in reason or "personal" in reason.lower():
                 category = "managed"
             elif "用户拒绝" in reason:
                 category = "user_denied"
@@ -321,7 +321,7 @@ class TelemetryRuntime:
         sample_rate: Optional[float] = None,
     ) -> TelemetryPreferences:
         if not self.policy_allowed:
-            raise TelemetryConfigError("企业策略禁止遥测")
+            raise TelemetryConfigError("本地策略禁止遥测")
         normalized_mode = str(mode or "local").strip().lower()
         chosen_endpoint = endpoint or self.config.endpoint
         if normalized_mode == "remote":

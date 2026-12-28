@@ -37,7 +37,6 @@ class FakeTransport:
             remote_task_id="remote-task-1",
             agent_id=request.agent_id,
             protocol="test-a2a",
-            tenant_id=request.tenant_id,
             principal_id=request.principal_id,
         )
         return self.binding
@@ -172,7 +171,6 @@ def test_agent_gateway_remote_route_uses_task_contract() -> None:
         submitted = await gateway.submit(AgentGatewayRequest(
             context=GatewayContext(
                 request_id="req-1",
-                tenant_id="tenant-1",
                 principal_id="user-1",
                 trace_id="trace-1",
             ),
@@ -189,7 +187,6 @@ def test_agent_gateway_remote_route_uses_task_contract() -> None:
         assert result == '{"accepted": true}'
         assert transport.request is not None
         assert transport.request.local_task_id == "local-task-1"
-        assert transport.request.tenant_id == "tenant-1"
         assert transport.request.principal_id == "user-1"
         assert executor.remote_task_id("local-task-1") == "remote-task-1"
         assert executor.snapshot("local-task-1") is not None

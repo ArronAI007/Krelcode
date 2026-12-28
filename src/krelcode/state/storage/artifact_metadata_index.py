@@ -30,12 +30,11 @@ class LocalArtifactMetadataIndex:
             connection.execute(
                 """
                 INSERT INTO artifacts (
-                    artifact_id, tenant_id, principal_id, project_id,
+                    artifact_id, principal_id, project_id,
                     task_id, status, retention_class, media_type, size_bytes,
                     created_at, expires_at, last_accessed_at, payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(artifact_id) DO UPDATE SET
-                    tenant_id=excluded.tenant_id,
                     principal_id=excluded.principal_id,
                     project_id=excluded.project_id,
                     task_id=excluded.task_id,
@@ -50,7 +49,6 @@ class LocalArtifactMetadataIndex:
                 """,
                 (
                     ref.artifact_id,
-                    ref.tenant_id,
                     ref.principal_id,
                     ref.project_id,
                     ref.task_id,
@@ -106,7 +104,6 @@ class LocalArtifactMetadataIndex:
         self,
         *,
         limit: int = 100,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         task_id: str = "",
@@ -115,7 +112,6 @@ class LocalArtifactMetadataIndex:
         clauses: list[str] = []
         values: list[object] = []
         for column, value in (
-            ("tenant_id", tenant_id),
             ("principal_id", principal_id),
             ("project_id", project_id),
             ("task_id", task_id),
@@ -183,7 +179,6 @@ class LocalArtifactMetadataIndex:
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS artifacts (
                     artifact_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL DEFAULT '',
                     principal_id TEXT NOT NULL DEFAULT '',
                     project_id TEXT NOT NULL DEFAULT '',
                     task_id TEXT NOT NULL DEFAULT '',
@@ -196,8 +191,6 @@ class LocalArtifactMetadataIndex:
                     last_accessed_at REAL NOT NULL DEFAULT 0,
                     payload_json TEXT NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_created
-                    ON artifacts(tenant_id, created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_artifacts_project_created
                     ON artifacts(project_id, created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_artifacts_task_created

@@ -278,7 +278,6 @@ class DefaultAdmissionGate:
                 required_checks = (
                     *required_checks,
                     "scope_boundary",
-                    "tenant_isolation",
                 )
             checks = {
                 check.name.rsplit(":", 1)[-1]: check

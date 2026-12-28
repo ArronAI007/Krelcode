@@ -132,7 +132,6 @@ class ActionApprovalRequest:
     purpose: str
     preview: ActionPreview
     actor_id: str = ""
-    tenant_id: str = ""
     principal_digest: str = ""
     task_id: str = ""
     session_id: str = ""
@@ -159,7 +158,7 @@ class ActionApprovalRequest:
     def __post_init__(self) -> None:
         for name in (
             "request_id", "action_id", "tool_name", "purpose", "actor_id",
-            "tenant_id", "principal_digest", "task_id", "session_id", "trace_id",
+            "principal_digest", "task_id", "session_id", "trace_id",
             "agent_definition", "agent_version", "runtime_actor",
             "delegation_id", "delegation_digest",
             "capability_version", "policy_version", "risk",
@@ -197,7 +196,6 @@ class ActionApprovalRequest:
             "purpose": self.purpose,
             "preview": self.preview.to_dict(),
             "actor_id": self.actor_id,
-            "tenant_id": self.tenant_id,
             "principal_digest": self.principal_digest,
             "task_id": self.task_id,
             "session_id": self.session_id,
@@ -241,7 +239,6 @@ class ActionApprovalRequest:
             purpose=str(raw.get("purpose") or ""),
             preview=ActionPreview.from_mapping(preview),
             actor_id=str(raw.get("actor_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_digest=str(raw.get("principal_digest") or ""),
             task_id=str(raw.get("task_id") or ""),
             session_id=str(raw.get("session_id") or ""),
@@ -287,7 +284,6 @@ class ApprovalGrant:
     target_versions: Mapping[str, str] = field(default_factory=dict)
     policy_version: str = ""
     actor_id: str = ""
-    tenant_id: str = ""
     principal_digest: str = ""
     delegation_id: str = ""
     delegation_digest: str = ""
@@ -300,7 +296,7 @@ class ApprovalGrant:
         for name in (
             "grant_id", "request_id", "action_id", "approver_id", "preview_id",
             "preview_digest", "arguments_digest", "environment_digest",
-            "policy_version", "actor_id", "tenant_id", "delegation_id",
+            "policy_version", "actor_id", "delegation_id",
             "delegation_digest", "principal_digest",
         ):
             object.__setattr__(
@@ -349,7 +345,6 @@ class ApprovalGrant:
             "target_versions": dict(self.target_versions),
             "policy_version": self.policy_version,
             "actor_id": self.actor_id,
-            "tenant_id": self.tenant_id,
             "principal_digest": self.principal_digest,
             "delegation_id": self.delegation_id,
             "delegation_digest": self.delegation_digest,
@@ -380,7 +375,6 @@ class ApprovalGrant:
             },
             policy_version=str(raw.get("policy_version") or ""),
             actor_id=str(raw.get("actor_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_digest=str(raw.get("principal_digest") or ""),
             delegation_id=str(raw.get("delegation_id") or ""),
             delegation_digest=str(raw.get("delegation_digest") or ""),
@@ -540,7 +534,6 @@ def validate_approval_grant(
     *,
     current_versions: Mapping[str, str],
     actor_id: str = "",
-    tenant_id: str = "",
     principal_digest: str = "",
     policy_version: str = "",
     delegation_id: str = "",
@@ -565,8 +558,6 @@ def validate_approval_grant(
         errors.append("审批后 Environment 发生变化")
     if grant.actor_id and actor_id and grant.actor_id != actor_id:
         errors.append("审批后调用主体发生变化")
-    if grant.tenant_id and tenant_id and grant.tenant_id != tenant_id:
-        errors.append("审批后租户发生变化")
     if (
         grant.principal_digest
         and principal_digest

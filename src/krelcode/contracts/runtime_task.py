@@ -451,7 +451,6 @@ class RuntimeTask:
             "attribution",
             UsageAttribution(
                 principal_id=self.identity.principal_id,
-                tenant_id=self.identity.tenant_id,
                 organization_id=self.identity.organization_id,
                 project_id=base_project_id,
                 workspace_id=workspace_id,

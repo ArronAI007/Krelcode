@@ -76,7 +76,6 @@ class RemoteAgentDescriptor:
     input_modes: tuple[str, ...] = ("text",)
     output_modes: tuple[str, ...] = ("text", "artifact")
     auth_schemes: tuple[str, ...] = ()
-    tenant_scope: str = ""
     healthy: bool = True
     update_modes: tuple[RemoteTaskUpdateMode | str, ...] = (
         RemoteTaskUpdateMode.POLLING,)
@@ -112,8 +111,6 @@ class RemoteAgentDescriptor:
                     if str(item).strip()
                 )),
             )
-        object.__setattr__(
-            self, "tenant_scope", str(self.tenant_scope or "").strip())
         object.__setattr__(self, "healthy", bool(self.healthy))
         object.__setattr__(
             self,
@@ -154,7 +151,6 @@ class RemoteAgentDescriptor:
             "input_modes": list(self.input_modes),
             "output_modes": list(self.output_modes),
             "auth_schemes": list(self.auth_schemes),
-            "tenant_scope": self.tenant_scope,
             "healthy": self.healthy,
             "update_modes": [
                 RemoteTaskUpdateMode(item).value
@@ -187,7 +183,6 @@ class RemoteAgentDescriptor:
             output_modes=(
                 _strings(raw.get("output_modes")) or ("text", "artifact")),
             auth_schemes=_strings(raw.get("auth_schemes")),
-            tenant_scope=str(raw.get("tenant_scope") or ""),
             healthy=bool(raw.get("healthy", True)),
             update_modes=tuple(
                 str(item) for item in (
@@ -210,7 +205,6 @@ class RemoteTaskRequest:
     agent_id: str
     contract: DelegationContract
     application: Optional[ApplicationRequest] = None
-    tenant_id: str = ""
     principal_id: str = ""
     session_id: str = ""
     context_id: str = ""
@@ -230,7 +224,7 @@ class RemoteTaskRequest:
         for name in (
             "local_task_id",
             "agent_id",
-            "tenant_id",
+            
             "principal_id",
             "session_id",
             "context_id",
@@ -278,7 +272,6 @@ class RemoteTaskRequest:
             "application": (
                 self.application.to_dict()
                 if self.application is not None else None),
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "session_id": self.session_id,
             "context_id": self.context_id,
@@ -306,7 +299,6 @@ class RemoteTaskBinding:
     remote_task_id: str
     agent_id: str
     protocol: str = "a2a"
-    tenant_id: str = ""
     principal_id: str = ""
     session_id: str = ""
     context_id: str = ""
@@ -332,7 +324,7 @@ class RemoteTaskBinding:
             "remote_task_id",
             "agent_id",
             "protocol",
-            "tenant_id",
+            
             "principal_id",
             "session_id",
             "context_id",
@@ -406,7 +398,6 @@ class RemoteTaskBinding:
             remote_task_id=self.remote_task_id,
             agent_id=self.agent_id,
             protocol=self.protocol,
-            tenant_id=self.tenant_id,
             principal_id=self.principal_id,
             session_id=self.session_id,
             context_id=self.context_id,
@@ -432,7 +423,6 @@ class RemoteTaskBinding:
             "remote_task_id": self.remote_task_id,
             "agent_id": self.agent_id,
             "protocol": self.protocol,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "session_id": self.session_id,
             "context_id": self.context_id,
@@ -464,7 +454,6 @@ class RemoteTaskBinding:
             remote_task_id=str(raw.get("remote_task_id") or ""),
             agent_id=str(raw.get("agent_id") or ""),
             protocol=str(raw.get("protocol") or "a2a"),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             context_id=str(raw.get("context_id") or ""),

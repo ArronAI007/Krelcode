@@ -915,7 +915,6 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         stability_layers: Iterable[MemoryStabilityLayer | str] = (),
         memory_types: Iterable[MemoryType | str] = (),
         principal_id: str = "",
-        tenant_id: str = "",
         organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
@@ -938,7 +937,6 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 stability_layers=stability_layers,
                 memory_types=memory_types,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 organization_id=organization_id,
                 project_id=project_id,
                 session_id=session_id,
@@ -964,7 +962,6 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         stability_layers: Iterable[MemoryStabilityLayer | str] = (),
         memory_types: Iterable[MemoryType | str] = (),
         principal_id: str = "",
-        tenant_id: str = "",
         organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
@@ -986,7 +983,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             coerce_memory_stability_layer(item) for item in stability_layers)
         raw_types = tuple(coerce_memory_type(item) for item in memory_types)
         identity_filter = any((
-            principal_id, tenant_id, organization_id, project_id,
+            principal_id, "", organization_id, project_id,
             session_id, task_id,
         ))
         index_list = (
@@ -999,7 +996,6 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                     scopes=selected_scopes,
                     origins=raw_origins,
                     stability_layers=raw_layers,
-                    tenant_id=tenant_id,
                     principal_id=(
                         principal_id
                         if principal_id and principal_id != "local"
@@ -1031,7 +1027,6 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 as_of=(parse_memory_timestamp(as_of) if as_of is not None else None),
                 identity_filter=identity_filter,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 organization_id=organization_id,
                 project_id=project_id,
                 session_id=session_id,

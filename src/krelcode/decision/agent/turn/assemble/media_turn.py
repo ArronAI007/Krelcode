@@ -47,7 +47,7 @@ async def ingest_user_images(
             turn_id=turn_id,
             session_id=tool_context.runtime.session_id or "",
             project_id=str(tool_context.workspace_root),
-            tenant_id=str(getattr(principal, "tenant_id", "") or ""),
+            
             principal_id=str(getattr(principal, "subject", "") or ""),
         )
     except Exception as exc:
@@ -95,7 +95,7 @@ async def ingest_tool_media(
             tool_call_id=tool_call.id,
             session_id=tool_context.runtime.session_id or "",
             project_id=str(tool_context.workspace_root),
-            tenant_id=str(getattr(principal, "tenant_id", "") or ""),
+            
             principal_id=str(getattr(principal, "subject", "") or ""),
         )
     except Exception as exc:

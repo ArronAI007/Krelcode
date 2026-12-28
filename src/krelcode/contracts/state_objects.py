@@ -60,7 +60,6 @@ class StateObjectKind(str, Enum):
 
 class StateScope(str, Enum):
     GLOBAL = "global"
-    TENANT = "tenant"
     ORGANIZATION = "organization"
     PROJECT = "project"
     USER = "user"
@@ -172,7 +171,6 @@ class StateObjectManifest:
     object_id: str
     object_kind: StateObjectKind | str
     scope: StateScope | str
-    tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
@@ -220,7 +218,7 @@ class StateObjectManifest:
         object.__setattr__(self, "object_kind", StateObjectKind(self.object_kind))
         object.__setattr__(self, "scope", StateScope(self.scope))
         for name in (
-            "object_id", "tenant_id", "principal_id", "project_id",
+            "object_id", "principal_id", "project_id",
             "workspace_id", "agent_id", "execution_id",
             "session_id", "task_id", "owner", "source", "source_system",
             "version",
@@ -381,7 +379,6 @@ class StateObjectManifest:
             "object_id": self.object_id,
             "object_kind": StateObjectKind(self.object_kind).value,
             "scope": StateScope(self.scope).value,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "project_id": self.project_id,
             "workspace_id": self.workspace_id,
@@ -528,7 +525,6 @@ class StateConsistencyRequirement:
 class StatePointer:
     pointer_id: str
     task_id: str
-    tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
@@ -559,7 +555,7 @@ class StatePointer:
             ).strip(),
         )
         for name in (
-            "pointer_id", "task_id", "tenant_id", "principal_id",
+            "pointer_id", "task_id", "principal_id",
             "project_id", "workspace_id", "fence_token", "checkpoint_id",
             "workspace_snapshot_id", "state_object_manifest_digest",
             "commit_id", "event_id", "event_digest", "worker_id", "lease_id",
@@ -592,7 +588,6 @@ class StatePointer:
         return {
             "pointer_id": self.pointer_id,
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "project_id": self.project_id,
             "workspace_id": self.workspace_id,
@@ -697,7 +692,6 @@ def _strings(value: object) -> tuple[str, ...]:
 def _default_metadata_visibility(scope: StateScope) -> MetadataVisibility:
     return {
         StateScope.GLOBAL: MetadataVisibility.PUBLIC,
-        StateScope.TENANT: MetadataVisibility.TENANT,
         StateScope.ORGANIZATION: MetadataVisibility.ORGANIZATION,
         StateScope.PROJECT: MetadataVisibility.PROJECT,
         StateScope.USER: MetadataVisibility.PRIVATE,
@@ -720,11 +714,10 @@ def _strictest_visibility(
 ) -> MetadataVisibility:
     order = {
         MetadataVisibility.PUBLIC: 0,
-        MetadataVisibility.TENANT: 1,
-        MetadataVisibility.ORGANIZATION: 2,
-        MetadataVisibility.PROJECT: 3,
-        MetadataVisibility.PRIVATE: 4,
-        MetadataVisibility.SYSTEM: 5,
+        MetadataVisibility.ORGANIZATION: 1,
+        MetadataVisibility.PROJECT: 2,
+        MetadataVisibility.PRIVATE: 3,
+        MetadataVisibility.SYSTEM: 4,
     }
     candidates = tuple(values)
     return max(

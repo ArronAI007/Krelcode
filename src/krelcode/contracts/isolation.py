@@ -353,7 +353,6 @@ class IsolationConformanceResult:
 class TaskCapabilityGrant:
     grant_id: str
     task_id: str
-    tenant_id: str = ""
     network_domains: tuple[str, ...] = ()
     mount_ids: tuple[str, ...] = ()
     secret_names: tuple[str, ...] = ()
@@ -378,7 +377,7 @@ class TaskCapabilityGrant:
             str(self.grant_id or f"grant-{uuid.uuid4().hex[:16]}").strip(),
         )
         for name in (
-            "grant_id", "task_id", "tenant_id", "require_minimum_isolation",
+            "grant_id", "task_id", "require_minimum_isolation",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -421,7 +420,6 @@ class TaskCapabilityGrant:
         record: dict[str, object] = {
             "grant_id": self.grant_id,
             "task_id": self.task_id,
-            "tenant_id": self.tenant_id,
             "network_domains": list(self.network_domains),
             "mount_ids": list(self.mount_ids),
             "secret_names": list(self.secret_names),
@@ -452,7 +450,6 @@ class TaskCapabilityGrant:
         return cls(
             grant_id=str(raw.get("grant_id") or ""),
             task_id=str(raw.get("task_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             network_domains=_strings(raw.get("network_domains")),
             mount_ids=_strings(raw.get("mount_ids")),
             secret_names=_strings(raw.get("secret_names")),
@@ -495,7 +492,6 @@ class RemoteMicroVMPort(Protocol):
         self,
         *,
         task_id: str,
-        tenant_id: str,
         image_digest: str,
         profile: IsolationRuntimeProfile,
     ) -> "RemoteMicroVMInstance": ...

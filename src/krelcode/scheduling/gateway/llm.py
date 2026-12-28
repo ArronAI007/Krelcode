@@ -1,4 +1,4 @@
-"""LLM gateway: model-call routing, tenant quotas and provider fallback."""
+"""LLM gateway: model-call routing, quotas and provider fallback."""
 
 from __future__ import annotations
 
@@ -744,7 +744,7 @@ class LLMGateway(
         if not context.turn_id:
             return ""
         return "\0".join((
-            context.tenant_id or "local",
+            "" or "local",
             context.principal_id or "local",
             context.session_id,
             context.turn_id,
@@ -758,7 +758,7 @@ class LLMGateway(
         if not subject:
             return ""
         return "\0".join((
-            context.tenant_id or "local",
+            "" or "local",
             context.principal_id or "local",
             context.project_id,
             subject,

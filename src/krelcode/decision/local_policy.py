@@ -2,7 +2,7 @@
 
 The policy is a small provider-neutral value object loaded from the optional
 ``[personal]`` configuration table.  It can restrict tools, paths, commands,
-providers and permission modes for a single local user; it has no tenant,
+providers and permission modes for a single local user; it has no
 organization, SSO or remote control-plane concepts.
 """
 

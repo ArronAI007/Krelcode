@@ -69,7 +69,6 @@ def _context(*, output_tokens: int | None = 10) -> GatewayContext:
         metadata["max_output_tokens"] = output_tokens
     return GatewayContext(
         request_id="budget-request",
-        tenant_id="tenant-budget",
         metadata=metadata,
     )
 
@@ -470,7 +469,6 @@ def test_gateway_uses_catalog_price_and_cache_factors_for_actual_cost() -> None:
     )
     context = GatewayContext(
         request_id="cached-price",
-        tenant_id="tenant-budget",
         metadata={"max_output_tokens": 10},
     )
 

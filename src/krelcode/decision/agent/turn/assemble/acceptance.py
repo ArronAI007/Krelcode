@@ -240,7 +240,6 @@ def deliverable_evidence_from_contract(
                         media_type=requirement.media_type or "application/json",
                         name=f"{requirement.id}.json",
                         status=ArtifactStatus.READY,
-                        tenant_id=scope.tenant_id if scope is not None else "",
                         principal_id=(
                             scope.principal_id if scope is not None else ""),
                         project_id=(
@@ -352,7 +351,6 @@ def deliverable_evidence_from_contract(
                         or "application/octet-stream"),
                     name=requirement.path,
                     status=ArtifactStatus.READY,
-                    tenant_id=scope.tenant_id if scope is not None else "",
                     principal_id=(
                         scope.principal_id if scope is not None else ""),
                     project_id=(

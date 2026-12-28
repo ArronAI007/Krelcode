@@ -23,10 +23,9 @@ from .principal import PrincipalVerificationSource, VerifiedPrincipal
 
 @dataclass(frozen=True)
 class RuntimeIdentity:
-    """Task-scoped identity and tenant binding."""
+    """Task-scoped runtime identity."""
 
     principal_id: str = "local"
-    tenant_id: str = "local"
     organization_id: str = ""
     auth_method: str = "local"
     scopes: tuple[str, ...] = ()
@@ -34,7 +33,7 @@ class RuntimeIdentity:
 
     def __post_init__(self) -> None:
         for name in (
-            "principal_id", "tenant_id", "organization_id", "auth_method"):
+            "principal_id", "organization_id", "auth_method"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(
@@ -56,7 +55,6 @@ class RuntimeIdentity:
     ) -> VerifiedPrincipal:
         return VerifiedPrincipal(
             principal_id=self.principal_id,
-            tenant_id=self.tenant_id,
             organization_id=self.organization_id,
             auth_method=self.auth_method,
             source=source,

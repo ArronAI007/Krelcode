@@ -206,7 +206,6 @@ def test_runtime_task_persists_identity_release_and_sandbox_binding(
             "headless", goal="bound"),
         identity=RuntimeIdentity(
             principal_id="alice",
-            tenant_id="tenant-a",
             organization_id="org-a",
         ),
         harness_release=HarnessReleaseIdentity(
@@ -230,7 +229,6 @@ def test_runtime_task_persists_identity_release_and_sandbox_binding(
     asyncio.run(scenario())
     restored = LocalTaskRuntime(state_path=state_path)
     persisted = restored.task("task-1")
-    assert persisted.identity.tenant_id == "tenant-a"
     assert persisted.harness_release.release_id == "runtime-1"
     assert persisted.harness_release.release_batch_id == "batch-1"
     assert persisted.harness_release.release_stage == "canary"

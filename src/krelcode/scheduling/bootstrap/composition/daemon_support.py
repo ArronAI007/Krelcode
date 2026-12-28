@@ -51,7 +51,7 @@ def build_storage_lifecycle_reaper(
             return False
         record_scope = getattr(record, "scope", None)
         scope = StorageAccessScope(
-            tenant_id=str(getattr(record_scope, "tenant_id", "") or ""),
+            
             principal_id=str(
                 getattr(record_scope, "principal_id", "") or ""),
             project_id=str(getattr(record_scope, "project_id", "") or ""),

@@ -25,7 +25,6 @@ class AcceptanceTurnMixin:
         local_policy = getattr(self, "local_policy", None)
         attribution = self.usage_attribution()
         artifact_scope = StorageAccessScope(
-            tenant_id=attribution.tenant_id,
             principal_id=attribution.principal_id,
             project_id=attribution.project_id,
             workspace_id=attribution.workspace_id,
@@ -76,7 +75,7 @@ class AcceptanceTurnMixin:
                 getattr(principal, "principal_id", "") or
                 "local"
             ),
-            tenant_id=str(getattr(grant, "tenant_id", "") or ""),
+            
             organization_id=str(
                 getattr(principal, "organization_id", "")
                 or (

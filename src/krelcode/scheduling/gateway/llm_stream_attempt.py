@@ -35,6 +35,13 @@ from .llm_support import is_first_token as _is_first_token, ttft_ms as _ttft_ms,
 
 
 class LLMGatewayStreamMixin(LLMGatewayStreamMetricsMixin):
+    @property
+    def supports_prepared_requests(self) -> bool:
+        return all(
+            callable(getattr(provider, "prepare_request", None))
+            for provider in self.providers.values()
+        )
+
     async def _stream_candidates(
         self,
         execution: StreamExecution,

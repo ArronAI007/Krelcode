@@ -37,7 +37,6 @@ def knowledge_document_state_object(
         object_id=document.document_id,
         object_kind=StateObjectKind.KNOWLEDGE_DOCUMENT,
         scope=_knowledge_state_scope(document.scope),
-        tenant_id=str(asset.tenant_id if asset is not None else ""),
         principal_id=str(asset.user_id if asset is not None else ""),
         project_id=str(asset.project_id if asset is not None else ""),
         workspace_id=str(asset.project_id if asset is not None else ""),
@@ -85,7 +84,6 @@ def knowledge_document_state_object(
             version=document.version.version,
             digest=document.digest,
             uri=document.uri,
-            tenant_id=str(asset.tenant_id if asset is not None else ""),
             owner_principal_id=str(
                 asset.user_id if asset is not None else ""),
             storage_backend="knowledge_store",
@@ -103,7 +101,6 @@ def knowledge_chunk_state_object(
         object_id=chunk.chunk_id,
         object_kind=StateObjectKind.KNOWLEDGE_CHUNK,
         scope=document_manifest.scope,
-        tenant_id=document_manifest.tenant_id,
         principal_id=document_manifest.principal_id,
         project_id=document_manifest.project_id,
         workspace_id=document_manifest.workspace_id,
@@ -175,4 +172,4 @@ def _knowledge_state_scope(scope: KnowledgeScope | str) -> StateScope:
         KnowledgeScope.USER: StateScope.USER,
         KnowledgeScope.PROJECT: StateScope.PROJECT,
         KnowledgeScope.ORGANIZATION: StateScope.ORGANIZATION,
-    }.get(KnowledgeScope(scope), StateScope.TENANT)
+    }.get(KnowledgeScope(scope), StateScope.GLOBAL)

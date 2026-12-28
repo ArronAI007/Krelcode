@@ -30,7 +30,6 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         *,
         scopes: Optional[Iterable[MemoryScope | str]] = None,
         principal_id: str = "",
-        tenant_id: str = "",
         organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
@@ -45,7 +44,6 @@ class MemoryStoreViewMixin(MemoryStoreBase):
             if memory_asset_allowed(
                 entry,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 organization_id=organization_id,
                 project_id=project_id,
                 session_id=session_id,
@@ -116,7 +114,6 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         max_entries: int = MAX_INDEX_ENTRIES,
         max_chars: int = MAX_INDEX_CHARS,
         principal_id: str = "",
-        tenant_id: str = "",
         organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
@@ -127,7 +124,6 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         all_topics = self.memory_topics(
             scopes=scopes,
             principal_id=principal_id,
-            tenant_id=tenant_id,
             organization_id=organization_id,
             project_id=project_id,
             session_id=session_id,

@@ -92,7 +92,6 @@ class _Supervisor:
 def _context() -> GatewayContext:
     return GatewayContext(
         request_id="request-1",
-        tenant_id="tenant-a",
         principal_id="alice",
         task_id="task-a",
         turn_id="turn-a",

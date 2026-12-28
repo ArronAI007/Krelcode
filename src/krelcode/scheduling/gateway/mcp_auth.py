@@ -169,23 +169,12 @@ class MCPCallerTokenAuthenticator:
             raise MCPCallerAuthError(
                 "MCP caller token 缺少委托主体")
         subject = str(claims.get("sub", "") or "").strip()
-        tenant = str(
-            claims.get("tenant_id")
-            or claims.get("tenant")
-            or "",
-        ).strip()
         if not subject:
             raise MCPCallerAuthError("MCP caller token 缺少 sub")
-        if not tenant:
-            raise MCPCallerAuthError("MCP caller token 缺少 tenant_id")
         runtime_principal = str(request.context.principal_id or "").strip()
         if runtime_principal and runtime_principal != subject:
             raise MCPCallerAuthError(
                 "MCP caller token sub 与运行时 principal 不一致")
-        runtime_tenant = str(request.context.tenant_id or "").strip()
-        if runtime_tenant not in {"", "local"} and runtime_tenant != tenant:
-            raise MCPCallerAuthError(
-                "MCP caller token tenant_id 与运行时 tenant 不一致")
         claims_digest = hashlib.sha256(json.dumps(
             claims,
             ensure_ascii=False,
@@ -194,7 +183,6 @@ class MCPCallerTokenAuthenticator:
         ).encode("utf-8")).hexdigest()
         return CallerIdentity(
             principal_id=subject,
-            tenant_id=tenant,
             organization_id=str(
                 claims.get("org_id")
                 or claims.get("organization_id")

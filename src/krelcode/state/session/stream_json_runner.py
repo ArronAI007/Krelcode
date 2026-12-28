@@ -327,7 +327,6 @@ async def _run_turn(
                 channel_id=channel.thread.channel_id,
                 thread_id=channel.thread.thread_id,
                 external_user_id=channel.identity.external_user_id,
-                tenant_id=channel.identity.tenant_id,
                 organization_id=channel.identity.organization_id,
             )
             if channel_event is not None:
@@ -490,7 +489,6 @@ async def _monitor_during_turn(
                     channel_id=channel.thread.channel_id,
                     thread_id=channel.thread.thread_id,
                     external_user_id=channel.identity.external_user_id,
-                    tenant_id=channel.identity.tenant_id,
                     organization_id=channel.identity.organization_id,
                 )
                 if channel_event is not None:

@@ -66,7 +66,6 @@ def test_catalog_query_filters_private_metadata_and_records_usage(
         object_id="artifact:private",
         object_kind=StateObjectKind.ARTIFACT,
         scope=StateScope.PROJECT,
-        tenant_id="tenant-a",
         principal_id="alice",
         project_id="project-a",
         workspace_id="workspace-a",
@@ -91,13 +90,11 @@ def test_catalog_query_filters_private_metadata_and_records_usage(
     catalog.put(private)
 
     hidden = catalog.query(CatalogQuery(
-        tenant_id="tenant-a",
         project_id="project-a",
         workspace_id="workspace-a",
         principal_id="bob",
     ))
     visible = catalog.query(CatalogQuery(
-        tenant_id="tenant-a",
         project_id="project-a",
         workspace_id="workspace-a",
         principal_id="alice",
@@ -329,7 +326,6 @@ def test_catalog_preserves_policy_identity_and_usage_on_rewrite(
         object_id="artifact:policy",
         object_kind=StateObjectKind.ARTIFACT,
         scope=StateScope.PROJECT,
-        tenant_id="tenant-a",
         project_id="project-a",
         workspace_id="workspace-a",
         physical_backend="artifact_store",
@@ -374,7 +370,6 @@ def test_cache_and_evidence_entries_share_catalog_usage_lineage(
         platform="darwin",
         architecture="arm64",
         data=b"cache-body",
-        tenant_id="tenant-a",
         project_id="project-a",
         metadata={
             "workspace_id": "workspace-a",
@@ -415,7 +410,6 @@ def test_catalog_tool_returns_metadata_not_content_and_traces_usage(
     workspace = register_workspace(
         catalog,
         workspace_root=tmp_path,
-        tenant_id="tenant-a",
         project_id=str(tmp_path),
         principal_id="alice",
     )

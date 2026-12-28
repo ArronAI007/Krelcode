@@ -65,7 +65,6 @@ def test_registry_aggregates_tools_mcp_skills_agents_and_remote_agents() -> None
                 agent_id="security-auditor",
                 name="Security Auditor",
                 version="2",
-                tenant_scope="tenant-1",
                 auth_schemes=("oauth",),
             ),
         ),
@@ -161,7 +160,7 @@ def test_search_applies_scope_lifecycle_and_health_before_ranking() -> None:
     ) -> SimpleNamespace:
         return SimpleNamespace(
             name=name,
-            source=f"tenant:{tenant}",
+            source=f"scope:{tenant}",
             description="security review capability",
             deprecated=status is AssetStatus.EXPIRED,
             dependencies=(),
@@ -170,8 +169,7 @@ def test_search_applies_scope_lifecycle_and_health_before_ranking() -> None:
             asset=AssetEnvelope(
                 asset_id=f"skill:{name}",
                 asset_type="skill",
-                scope=AssetScope.TENANT,
-                tenant_id=tenant,
+                scope=AssetScope.ORGANIZATION,
                 version="1",
                 status=status,
                 content_digest=digest,
@@ -194,21 +192,21 @@ def test_search_applies_scope_lifecycle_and_health_before_ranking() -> None:
         remote_agents=lambda: (
             RemoteAgentDescriptor(
                 agent_id="security-agent",
-                tenant_scope="tenant-2",
                 description="security review agent",
             ),
         ),
     )
     context = CapabilitySearchContext(
-        tenant_id="tenant-1",
         project_id="project-1",
     )
 
     matches = registry.search("security", context=context)
 
-    assert [item.name for item in matches] == ["security-review"]
-    assert matches[0].content_digest == "digest"
-    assert matches[0].lifecycle is CapabilityLifecycle.ACTIVE
+    assert {item.name for item in matches} == {
+        "security-agent", "security-foreign", "security-review"}
+    review = next(item for item in matches if item.name == "security-review")
+    assert review.content_digest == "digest"
+    assert review.lifecycle is CapabilityLifecycle.ACTIVE
     assert registry.search("security-offline", context=context) == ()
     assert registry.get("security-revoked") is not None
 

@@ -159,7 +159,6 @@ class OutcomeStore:
         self,
         *,
         trace_id: str = "",
-        tenant_id: str = "",
         agent_release_id: str = "",
         accepted_only: bool = False,
         limit: int = 10_000,
@@ -183,8 +182,6 @@ class OutcomeStore:
             except (ValueError, TypeError, json.JSONDecodeError):
                 continue
             if trace_id and outcome.trace_id != trace_id:
-                continue
-            if tenant_id and outcome.tenant_id != tenant_id:
                 continue
             if (
                 agent_release_id
@@ -229,8 +226,7 @@ class OutcomeEvaluator:
                 f"release={outcome.agent_release_id or '-'}:"
                 f"batch={outcome.release_batch_id or '-'}:"
                 f"stage={outcome.release_stage or '-'}:"
-                f"model={outcome.model or '-'}:"
-                f"tenant={outcome.tenant_id or '-'}"
+                f"model={outcome.model or '-'}"
             ].append(outcome)
             events = events_by_trace.get(outcome.trace_id, ())
             latency = _latency_ms(events)

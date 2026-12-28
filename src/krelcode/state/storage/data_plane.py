@@ -47,10 +47,10 @@ class LocalDataPlaneCatalog:
                 """
                 INSERT INTO resources (
                     ref_id, kind, stable_id, version, generation, digest, uri,
-                    task_id, tenant_id, owner_principal_id, storage_backend,
+                    task_id, owner_principal_id, storage_backend,
                     content_type, retention, access_scope, created_at,
                     payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(ref_id) DO UPDATE SET
                     kind=excluded.kind,
                     stable_id=excluded.stable_id,
@@ -59,7 +59,6 @@ class LocalDataPlaneCatalog:
                     digest=excluded.digest,
                     uri=excluded.uri,
                     task_id=excluded.task_id,
-                    tenant_id=excluded.tenant_id,
                     owner_principal_id=excluded.owner_principal_id,
                     storage_backend=excluded.storage_backend,
                     content_type=excluded.content_type,
@@ -77,7 +76,6 @@ class LocalDataPlaneCatalog:
                     resource.digest,
                     resource.uri,
                     resource.task_id,
-                    resource.tenant_id,
                     resource.owner_principal_id,
                     resource.storage_backend,
                     resource.content_type,
@@ -109,7 +107,6 @@ class LocalDataPlaneCatalog:
     def list_scoped(
         self,
         *,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         task_id: str = "",
@@ -119,7 +116,6 @@ class LocalDataPlaneCatalog:
         clauses: list[str] = []
         values: list[object] = []
         for column, value in (
-            ("tenant_id", tenant_id),
             ("owner_principal_id", principal_id),
             ("task_id", task_id),
             ("ref_id", ref_id),
@@ -183,18 +179,8 @@ class LocalDataPlaneCatalog:
         with self._lock, self._connection() as connection:
             total = connection.execute(
                 "SELECT COUNT(*) FROM resources").fetchone()[0]
-            by_tenant = {
-                str(row[0] or ""): int(row[1])
-                for row in connection.execute(
-                    """
-                    SELECT tenant_id, COUNT(*) FROM resources
-                    GROUP BY tenant_id
-                    """
-                ).fetchall()
-            }
         return {
             "total": int(total),
-            "by_tenant": by_tenant,
             "database_path": str(self.path),
         }
 
@@ -210,7 +196,6 @@ class LocalDataPlaneCatalog:
                     digest TEXT NOT NULL DEFAULT '',
                     uri TEXT NOT NULL DEFAULT '',
                     task_id TEXT NOT NULL DEFAULT '',
-                    tenant_id TEXT NOT NULL DEFAULT '',
                     owner_principal_id TEXT NOT NULL DEFAULT '',
                     storage_backend TEXT NOT NULL DEFAULT '',
                     content_type TEXT NOT NULL DEFAULT '',
@@ -219,8 +204,6 @@ class LocalDataPlaneCatalog:
                     created_at REAL NOT NULL DEFAULT 0,
                     payload_json TEXT NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS idx_resources_tenant_created
-                    ON resources(tenant_id, created_at);
                 CREATE INDEX IF NOT EXISTS idx_resources_task_created
                     ON resources(task_id, created_at);
                 CREATE INDEX IF NOT EXISTS idx_resources_owner_created
@@ -263,7 +246,6 @@ class LocalDataPlaneCatalog:
                 object_id=resource.ref_id,
                 object_kind=StorageObjectKind.RESOURCE,
                 scope=StorageScope(
-                    tenant_id=resource.tenant_id,
                     principal_id=resource.owner_principal_id,
                     project_id=str(
                         resource.metadata.get("project_id") or ""),
@@ -312,7 +294,6 @@ def _resource_from_payload(payload: object) -> ResourceRef | None:
             digest=str(raw.get("digest") or ""),
             uri=str(raw.get("uri") or ""),
             task_id=str(raw.get("task_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             owner_principal_id=str(
                 raw.get("owner_principal_id") or ""),
             storage_backend=str(raw.get("storage_backend") or ""),

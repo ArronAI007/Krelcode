@@ -43,7 +43,6 @@ class LocalWorkspaceMountAdapter:
         policies: tuple[WorkspaceMountPolicy, ...],
         *,
         principal_id: str,
-        tenant_id: str,
         project_id: str,
     ) -> tuple[WorkspaceMountResult, ...]:
         try:
@@ -51,7 +50,6 @@ class LocalWorkspaceMountAdapter:
                 instance,
                 policies,
                 principal_id=principal_id,
-                tenant_id=tenant_id,
                 project_id=project_id,
                 capabilities=self.capabilities,
             )
@@ -73,7 +71,6 @@ def apply_workspace_mounts(
     policies: Iterable[WorkspaceMountPolicy],
     *,
     principal_id: str,
-    tenant_id: str,
     project_id: str,
     capabilities: WorkspaceBackendCapabilities | None = None,
 ) -> tuple[WorkspaceMountResult, ...]:
@@ -82,7 +79,7 @@ def apply_workspace_mounts(
     results: list[WorkspaceMountResult] = []
     for policy in policies:
         started = time.perf_counter()
-        _authorize(policy, principal_id, tenant_id, project_id)
+        _authorize(policy, principal_id, project_id)
         source = Path(policy.source).expanduser().resolve()
         if not source.exists() and not policy.required:
             results.append(WorkspaceMountResult(
@@ -241,12 +238,8 @@ def apply_workspace_mounts(
 def _authorize(
     policy: WorkspaceMountPolicy,
     principal_id: str,
-    tenant_id: str,
     project_id: str,
 ) -> None:
-    if policy.tenant_id and tenant_id and policy.tenant_id != tenant_id:
-        raise WorkspaceMountError(
-            f"Workspace mount tenant 不匹配: {policy.mount_id}")
     if policy.project_id and project_id and policy.project_id != project_id:
         raise WorkspaceMountError(
             f"Workspace mount project 不匹配: {policy.mount_id}")

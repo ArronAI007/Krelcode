@@ -335,7 +335,6 @@ class AGUIGateway:
             sender=ChannelIdentity(
                 AGUI_CHANNEL_ID,
                 user_id or binding.principal.principal_id,
-                tenant_id=binding.principal.tenant_id,
             ),
             kind=ChannelInputKind.CONTROL,
             control=resolved,
@@ -606,7 +605,6 @@ def build_agui_gateway(
         {},
         fallback_template=RuntimeIdentity(
             principal_id="agui-user",
-            tenant_id=config.identity_tenant_id,
             auth_method="agui",
         ),
     )

@@ -12,7 +12,6 @@ from krelcode.contracts.identity import RuntimeIdentity
 @dataclass(frozen=True)
 class ChannelIdentityRule:
     platform_principal_id: str
-    tenant_id: str
     organization_id: str = ""
     scopes: tuple[str, ...] = ()
     metadata: Mapping[str, object] | None = None
@@ -41,7 +40,6 @@ class StaticChannelIdentityResolver(ChannelIdentityResolverPort):
         if isinstance(configured, ChannelIdentityRule):
             return RuntimeIdentity(
                 principal_id=configured.platform_principal_id,
-                tenant_id=configured.tenant_id,
                 organization_id=configured.organization_id,
                 auth_method="channel",
                 scopes=configured.scopes,
@@ -57,10 +55,7 @@ class StaticChannelIdentityResolver(ChannelIdentityResolverPort):
                 f"{identity.channel_id}/{identity.external_user_id}")
         return RuntimeIdentity(
             principal_id=identity.external_user_id,
-            tenant_id=(
-                identity.tenant_id
-                or self.fallback_template.tenant_id
-                or "local"),
+            
             organization_id=(
                 identity.organization_id
                 or self.fallback_template.organization_id),

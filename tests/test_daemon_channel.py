@@ -71,7 +71,7 @@ def test_daemon_channel_task_port_routes_controls() -> None:
     port = DaemonChannelTaskPort(client)  # type: ignore[arg-type]
     binding = ChannelBinding(
         thread=ChannelThreadRef("feishu", "chat-1"),
-        principal=RuntimeIdentity("alice", "tenant-1"),
+        principal=RuntimeIdentity("alice"),
         session_id="session-1",
     )
     event = ChannelInputEvent(

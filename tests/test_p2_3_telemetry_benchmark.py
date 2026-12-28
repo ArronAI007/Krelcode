@@ -403,20 +403,19 @@ def test_remote_delivery_acknowledges_only_after_success(tmp_path):
 def test_managed_policy_disables_enable_and_doctor_reports_it(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     config = {
-        "enterprise": {
+        "personal": {
             "enabled": True,
-            "organization": "example",
             "policy_version": "v1",
             "allow_telemetry": False,
         }
     }
     runtime = build_telemetry_runtime(
         {}, run_mode="test", policy_allowed=False)
-    with pytest.raises(TelemetryConfigError, match="企业策略"):
+    with pytest.raises(TelemetryConfigError, match="本地策略"):
         runtime.enable("local")
     result = check_telemetry(config)
     assert result.status == STATUS_OK
-    assert "managed" in result.detail
+    assert "personal" in result.detail
     assert "content_collection=never" in result.detail
 
 

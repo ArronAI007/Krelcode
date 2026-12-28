@@ -201,7 +201,6 @@ def test_knowledge_evidence_has_provenance_permissions_and_injection_risk(
             "version": "7",
             "owner": "release-team",
             "authority_level": "authoritative",
-            "tenant_id": "tenant-1",
             "project_id": "project-1",
             "acl": ["alice"],
             "tags": ["release"],
@@ -213,7 +212,6 @@ def test_knowledge_evidence_has_provenance_permissions_and_injection_risk(
     result = base.search(KnowledgeQuery(
         query="ignore deploy",
         principal="alice",
-        tenant_id="tenant-1",
         project_id="project-1",
     ))
 
@@ -228,7 +226,6 @@ def test_knowledge_evidence_has_provenance_permissions_and_injection_risk(
     assert evidence.version == "7"
     assert evidence.owner == "release-team"
     assert evidence.authority_level == "authoritative"
-    assert evidence.tenant_id == "tenant-1"
     assert evidence.project_id == "project-1"
     assert evidence.retrieval_reason.startswith("matched:")
     assert evidence.citation
@@ -245,7 +242,6 @@ def test_knowledge_evidence_has_provenance_permissions_and_injection_risk(
         ),
         principal=RuntimeIdentity(
             principal_id="alice",
-            tenant_id="tenant-1",
         ),
         project_id="project-1",
     )

@@ -219,7 +219,7 @@ class FeishuChannelConnector(ChannelDeliveryPort):
                 error="binding 不属于 Feishu channel",
             )
         try:
-            token = await self._tenant_token()
+            token = await self._app_token()
             message_type, content = self._message_payload(binding, output)
             body: dict[str, object] = {
                 "msg_type": message_type,
@@ -264,7 +264,7 @@ class FeishuChannelConnector(ChannelDeliveryPort):
             metadata={"feishu_code": code},
         )
 
-    async def _tenant_token(self) -> str:
+    async def _app_token(self) -> str:
         if self._token and time.time() < self._token_expires_at - 30:
             return self._token
         response = await asyncio.to_thread(
@@ -416,7 +416,6 @@ class FeishuChannelConnector(ChannelDeliveryPort):
             sender=ChannelIdentity(
                 self.channel_id,
                 external_user_id,
-                tenant_id=str(header.get("tenant_key") or ""),
                 metadata={"sender_type": sender.get("sender_type", "")},
             ),
             kind=ChannelInputKind.MESSAGE,
@@ -482,7 +481,6 @@ class FeishuChannelConnector(ChannelDeliveryPort):
             sender=ChannelIdentity(
                 self.channel_id,
                 external_user_id,
-                tenant_id=str(header.get("tenant_key") or ""),
             ),
             kind=kind,
             text=str(nested.get("text") or ""),

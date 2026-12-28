@@ -13,7 +13,7 @@ from .audit import AuditError, verify_audit_file
 
 
 _CORRELATION_FIELDS = (
-    "tenant_id",
+    
     "principal_id",
     "session_id",
     "task_id",
@@ -92,12 +92,11 @@ class AuditArchive:
             "session_id", "task_id", "run_id", "agent_id", "tool_call_id",
             "delegation_id", "call_id", "attempt_id", "artifact_id",
             "environment_id", "verifier_id", "context_manifest_id",
-            "principal_id", "tenant_id",
+            "principal_id", 
         }:
             raise ValueError(f"不支持的审计实体类型: {kind}")
         return self.query(
             AuditEntityQuery(
-                tenant_id=entity_id if name == "tenant_id" else "",
                 principal_id=entity_id if name == "principal_id" else "",
                 session_id=entity_id if name == "session_id" else "",
                 task_id=entity_id if name == "task_id" else "",
@@ -178,10 +177,9 @@ def audit_correlation(
             output[name] = text
     output.setdefault(
         "principal_id", str(record.get("principal") or "").strip())
-    output.setdefault(
-        "tenant_id",
-        str(record.get("tenant_id") or record.get("org") or "").strip(),
-    )
+    organization = str(record.get("org") or "").strip()
+    if organization:
+        output.setdefault("organization_id", organization)
     output = {
         key: value for key, value in output.items() if value
     }
@@ -195,7 +193,7 @@ def audit_record_entities(
     return tuple(
         (name, correlation[name])
         for name in (
-            "tenant_id", "principal_id", "session_id", "task_id", "run_id",
+            "principal_id", "session_id", "task_id", "run_id",
             "agent_id", "delegation_id", "tool_call_id", "call_id",
             "attempt_id", "artifact_id", "environment_id", "verifier_id",
             "context_manifest_id",
@@ -219,7 +217,7 @@ def _matches(
         return False
     correlation = audit_correlation(record)
     for name in (
-        "tenant_id", "principal_id", "session_id", "task_id", "run_id",
+        "principal_id", "session_id", "task_id", "run_id",
         "agent_id", "delegation_id", "tool_call_id", "call_id",
         "attempt_id", "artifact_id", "environment_id", "verifier_id",
         "context_manifest_id",
@@ -233,7 +231,6 @@ def _matches(
 def _scope_values(record: Mapping[str, object]) -> dict[str, str]:
     correlation = audit_correlation(record)
     return {
-        "tenant_id": correlation.get("tenant_id", ""),
         "organization_id": str(record.get("org") or ""),
         "principal_id": (
             correlation.get("principal_id")

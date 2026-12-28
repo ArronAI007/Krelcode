@@ -24,7 +24,6 @@ class DetailLevel(str, Enum):
 @dataclass(frozen=True)
 class ViewerContext:
     principal_id: str
-    tenant_id: str
     roles: tuple[ViewerRole, ...] = (ViewerRole.OWNER,)
     detail_level: DetailLevel | str = DetailLevel.BUSINESS
     metadata: Mapping[str, object] | None = None
@@ -32,8 +31,6 @@ class ViewerContext:
     def __post_init__(self) -> None:
         object.__setattr__(
             self, "principal_id", str(self.principal_id or "").strip())
-        object.__setattr__(
-            self, "tenant_id", str(self.tenant_id or "").strip())
         roles = tuple(
             ViewerRole(item) for item in (self.roles or (ViewerRole.OWNER,)))
         object.__setattr__(self, "roles", tuple(dict.fromkeys(roles)))

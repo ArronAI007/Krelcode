@@ -160,7 +160,6 @@ class EnvironmentSnapshotRef:
     object_count: int = 0
     snapshot_manifest_digest: str = ""
     dependency_lock_digest: str = ""
-    tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     task_id: str = ""
@@ -176,7 +175,7 @@ class EnvironmentSnapshotRef:
             "snapshot_id", "environment_id", "contract_digest", "backend",
             "workspace_digest", "image_digest", "path", "purpose",
             "created_by", "parent_snapshot_id", "snapshot_manifest_digest",
-            "dependency_lock_digest", "tenant_id", "principal_id",
+            "dependency_lock_digest", "principal_id",
             "project_id", "task_id",
         ):
             object.__setattr__(
@@ -219,7 +218,6 @@ class EnvironmentSnapshotRef:
             "object_count": self.object_count,
             "snapshot_manifest_digest": self.snapshot_manifest_digest,
             "dependency_lock_digest": self.dependency_lock_digest,
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "project_id": self.project_id,
             "task_id": self.task_id,
@@ -252,7 +250,6 @@ class EnvironmentSnapshotRef:
                 raw.get("snapshot_manifest_digest") or ""),
             dependency_lock_digest=str(
                 raw.get("dependency_lock_digest") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             task_id=str(raw.get("task_id") or ""),

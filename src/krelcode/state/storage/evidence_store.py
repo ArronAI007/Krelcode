@@ -45,7 +45,6 @@ class LocalEvidenceStore:
         session_id: str = "",
         task_id: str = "",
         media_type: str = "application/octet-stream",
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         retention_class: StorageRetentionClass | str = (
@@ -66,7 +65,6 @@ class LocalEvidenceStore:
             session_id=session_id,
             task_id=task_id,
             permission_scope="task",
-            tenant_id=tenant_id,
             principal_id=principal_id,
             project_id=project_id,
             retention_class=retention_class,
@@ -103,14 +101,12 @@ class LocalEvidenceStore:
         self,
         *,
         limit: int = 100,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         task_id: str = "",
     ) -> Sequence[ArtifactRef]:
         return self.store.list(
             limit=limit,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             project_id=project_id,
             task_id=task_id,

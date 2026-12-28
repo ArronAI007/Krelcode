@@ -52,7 +52,6 @@ class CallContext:
             "session_id": self.session_id,
             "task_id": self.task_id,
             "principal_id": self.principal.principal_id,
-            "tenant_id": self.principal.tenant_id,
             "organization_id": self.principal.organization_id,
             "channel": self.channel,
             "input_refs": list(self.input_refs),

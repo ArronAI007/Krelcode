@@ -23,7 +23,6 @@ class AgentIdentityStatus(str, Enum):
 @dataclass(frozen=True)
 class AgentIdentityRecord:
     identity_id: str
-    tenant_id: str
     owner_principal_id: str
     display_name: str = ""
     status: AgentIdentityStatus | str = AgentIdentityStatus.ACTIVE
@@ -34,13 +33,13 @@ class AgentIdentityRecord:
 
     def __post_init__(self) -> None:
         for name in (
-            "identity_id", "tenant_id", "owner_principal_id", "display_name",
+            "identity_id", "owner_principal_id", "display_name",
         ):
             object.__setattr__(
                 self, name, _text(getattr(self, name)))
-        if not self.identity_id or not self.tenant_id or not self.owner_principal_id:
+        if not self.identity_id or not self.owner_principal_id:
             raise ValueError(
-                "AgentIdentityRecord 缺少 identity/tenant/owner")
+                "AgentIdentityRecord 缺少 identity/owner")
         object.__setattr__(self, "status", AgentIdentityStatus(self.status))
         for name in ("created_at", "updated_at", "expires_at"):
             object.__setattr__(
@@ -55,7 +54,6 @@ class AgentIdentityRecord:
     def to_dict(self) -> dict[str, object]:
         return {
             "identity_id": self.identity_id,
-            "tenant_id": self.tenant_id,
             "owner_principal_id": self.owner_principal_id,
             "display_name": self.display_name,
             "status": AgentIdentityStatus(self.status).value,
@@ -73,7 +71,6 @@ class AgentIdentityRecord:
         labels = raw.get("labels")
         return cls(
             identity_id=str(raw.get("identity_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             owner_principal_id=str(raw.get("owner_principal_id") or ""),
             display_name=str(raw.get("display_name") or ""),
             status=str(raw.get("status") or AgentIdentityStatus.ACTIVE.value),
@@ -87,7 +84,6 @@ class AgentIdentityRecord:
 @dataclass(frozen=True)
 class AgentIdentityEvidence:
     identity_id: str = ""
-    tenant_id: str = ""
     owner_principal_id: str = ""
     status: str = ""
     valid: bool = False
@@ -97,7 +93,7 @@ class AgentIdentityEvidence:
 
     def __post_init__(self) -> None:
         for name in (
-            "identity_id", "tenant_id", "owner_principal_id", "status",
+            "identity_id", "owner_principal_id", "status",
             "reason", "registry_digest",
         ):
             object.__setattr__(
@@ -109,7 +105,6 @@ class AgentIdentityEvidence:
     def to_dict(self) -> dict[str, object]:
         return {
             "identity_id": self.identity_id,
-            "tenant_id": self.tenant_id,
             "owner_principal_id": self.owner_principal_id,
             "status": self.status,
             "valid": self.valid,
@@ -126,7 +121,6 @@ class AgentIdentityEvidence:
         values = raw if isinstance(raw, Mapping) else {}
         return cls(
             identity_id=str(values.get("identity_id") or ""),
-            tenant_id=str(values.get("tenant_id") or ""),
             owner_principal_id=str(
                 values.get("owner_principal_id") or ""),
             status=str(values.get("status") or ""),
@@ -142,7 +136,6 @@ class AgentIdentityRegistryPort(Protocol):
         self,
         identity_id: str,
         *,
-        tenant_id: str = "",
         principal_id: str = "",
         require_owner_match: bool = False,
     ) -> AgentIdentityEvidence: ...

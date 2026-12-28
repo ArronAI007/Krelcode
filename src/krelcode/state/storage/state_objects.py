@@ -121,11 +121,10 @@ class LocalStateObjectCatalog:
     ) -> StateObjectManifest | None:
         if self.require_scope and (
             scope is None
-            or not scope.tenant_id
             or not scope.workspace_id
         ):
             raise StorageScopeError(
-                "企业 Catalog 精确读取缺少 tenant/workspace 作用域")
+                "企业 Catalog 精确读取缺少 workspace 作用域")
         if scope is not None:
             scope.validate()
         with self._lock:
@@ -134,7 +133,6 @@ class LocalStateObjectCatalog:
             return current
         visible = query_catalog((current,), CatalogQuery(
             object_ids=(current.object_id,),
-            tenant_id=scope.tenant_id,
             organization_id=scope.organization_id,
             principal_id=scope.principal_id,
             project_id=scope.project_id,
@@ -542,7 +540,6 @@ class LocalStateObjectCatalog:
                 action,
                 subject_id=manifest.object_id,
                 related_ids=related_ids,
-                tenant_id=manifest.tenant_id,
                 project_id=manifest.project_id,
                 workspace_id=workspace_id or manifest.workspace_id,
                 agent_id=agent_id or manifest.agent_id,
@@ -653,7 +650,6 @@ def _manifest(raw: Mapping[str, object]) -> StateObjectManifest | None:
             object_id=str(raw.get("object_id") or ""),
             object_kind=str(raw.get("object_kind") or "task_state"),
             scope=str(raw.get("scope") or "task"),
-            tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             workspace_id=str(raw.get("workspace_id") or ""),
@@ -753,7 +749,6 @@ def _resource_ref(value: object) -> ResourceRef | None:
         digest=str(value.get("digest") or ""),
         uri=str(value.get("uri") or ""),
         task_id=str(value.get("task_id") or ""),
-        tenant_id=str(value.get("tenant_id") or ""),
         owner_principal_id=str(
             value.get("owner_principal_id") or ""),
         storage_backend=str(value.get("storage_backend") or ""),

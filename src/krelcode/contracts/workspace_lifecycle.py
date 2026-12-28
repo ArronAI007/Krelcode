@@ -152,7 +152,6 @@ class SessionAffinity:
     session_id: str
     workspace_id: str
     principal_id: str = ""
-    tenant_id: str = ""
     project_id: str = ""
     active_environment_id: str = ""
     active_environment_lease_id: str = ""
@@ -164,7 +163,7 @@ class SessionAffinity:
 
     def __post_init__(self) -> None:
         for name in (
-            "session_id", "workspace_id", "principal_id", "tenant_id",
+            "session_id", "workspace_id", "principal_id", 
             "project_id", "active_environment_id",
             "active_environment_lease_id", "active_workspace_lease_id",
             "current_snapshot_id",
@@ -185,7 +184,6 @@ class SessionAffinity:
             "session_id": self.session_id,
             "workspace_id": self.workspace_id,
             "principal_id": self.principal_id,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "active_environment_id": self.active_environment_id,
             "active_environment_lease_id": self.active_environment_lease_id,
@@ -202,7 +200,6 @@ class SessionAffinity:
             session_id=str(raw.get("session_id") or ""),
             workspace_id=str(raw.get("workspace_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             active_environment_id=str(
                 raw.get("active_environment_id") or ""),
@@ -313,7 +310,6 @@ class WorkspaceContinuation:
 class ProjectWorkspace:
     workspace_id: str
     owner_principal_id: str = ""
-    tenant_id: str = ""
     project_id: str = ""
     session_id: str = ""
     generation: int = 0
@@ -332,7 +328,7 @@ class ProjectWorkspace:
 
     def __post_init__(self) -> None:
         for name in (
-            "workspace_id", "owner_principal_id", "tenant_id", "project_id",
+            "workspace_id", "owner_principal_id", "project_id",
             "session_id",
             "latest_environment_id", "retention", "lease_id",
             "lease_task_id", "lease_fence_token",
@@ -369,7 +365,6 @@ class ProjectWorkspace:
         return {
             "workspace_id": self.workspace_id,
             "owner_principal_id": self.owner_principal_id,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "session_id": self.session_id,
             "generation": self.generation,
@@ -397,7 +392,6 @@ class ProjectWorkspace:
             workspace_id=str(raw.get("workspace_id") or ""),
             owner_principal_id=str(
                 raw.get("owner_principal_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             generation=_int(raw.get("generation"), 0),

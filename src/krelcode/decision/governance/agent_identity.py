@@ -26,7 +26,6 @@ class AgentIdentityRegistry:
         self,
         identity_id: str,
         *,
-        tenant_id: str,
         owner_principal_id: str,
         display_name: str = "",
         expires_at: float = 0.0,
@@ -37,7 +36,7 @@ class AgentIdentityRegistry:
             existing = self._records.get(normalized)
             if existing is not None:
                 if (
-                    existing.tenant_id != tenant_id
+                    "" != ""
                     or existing.owner_principal_id != owner_principal_id
                 ):
                     raise ValueError(
@@ -46,7 +45,6 @@ class AgentIdentityRegistry:
             now = time.time()
             record = AgentIdentityRecord(
                 identity_id=normalized,
-                tenant_id=tenant_id,
                 owner_principal_id=owner_principal_id,
                 display_name=display_name,
                 status=AgentIdentityStatus.ACTIVE,
@@ -76,7 +74,6 @@ class AgentIdentityRegistry:
                     "revoked Agent identity 不能重新启用")
             updated = AgentIdentityRecord(
                 identity_id=current.identity_id,
-                tenant_id=current.tenant_id,
                 owner_principal_id=current.owner_principal_id,
                 display_name=current.display_name,
                 status=normalized,
@@ -102,7 +99,6 @@ class AgentIdentityRegistry:
         self,
         identity_id: str,
         *,
-        tenant_id: str,
         owner_principal_id: str,
     ) -> AgentIdentityRecord:
         with self._lock:
@@ -113,7 +109,6 @@ class AgentIdentityRegistry:
                 raise ValueError("revoked Agent identity 不能转移负责人")
             updated = AgentIdentityRecord(
                 identity_id=current.identity_id,
-                tenant_id=tenant_id,
                 owner_principal_id=owner_principal_id,
                 display_name=current.display_name,
                 status=current.status,
@@ -141,7 +136,6 @@ class AgentIdentityRegistry:
         self,
         identity_id: str,
         *,
-        tenant_id: str = "",
         principal_id: str = "",
         require_owner_match: bool = False,
     ) -> AgentIdentityEvidence:
@@ -163,8 +157,6 @@ class AgentIdentityRegistry:
             reason = "agent identity is paused"
         elif record.expired:
             reason = "agent identity is expired"
-        elif tenant_id and record.tenant_id != tenant_id:
-            reason = "agent identity tenant mismatch"
         elif (
             require_owner_match
             and principal_id
@@ -173,7 +165,6 @@ class AgentIdentityRegistry:
             reason = "agent identity owner mismatch"
         return AgentIdentityEvidence(
             identity_id=record.identity_id,
-            tenant_id=record.tenant_id,
             owner_principal_id=record.owner_principal_id,
             status=status.value,
             valid=not reason,

@@ -44,7 +44,6 @@ def test_artifact_scope_and_partitioned_metadata_index(
     first = store.put(
         b"tenant-a",
         name="a.txt",
-        tenant_id="tenant-a",
         principal_id="user-a",
         project_id="project-a",
         task_id="task-a",
@@ -53,15 +52,13 @@ def test_artifact_scope_and_partitioned_metadata_index(
     second = store.put(
         b"tenant-b",
         name="b.txt",
-        tenant_id="tenant-b",
         principal_id="user-b",
         project_id="project-b",
         task_id="task-b",
     )
-    assert first.tenant_id == "tenant-a"
     assert second.project_id == "project-b"
     assert [
-        item.artifact_id for item in store.list(tenant_id="tenant-a")
+        item.artifact_id for item in store.list(project_id="project-a")
     ] == [first.artifact_id]
     assert [
         item.artifact_id for item in store.list(project_id="project-b")
@@ -69,7 +66,6 @@ def test_artifact_scope_and_partitioned_metadata_index(
     assert (tmp_path / "artifacts" / "metadata-index.sqlite3").is_file()
     record = lifecycle.get(first.artifact_id)
     assert record is not None
-    assert record.scope.tenant_id == "tenant-a"
     assert record.retention_class is StorageRetentionClass.PROJECT
 
     snapshot = EnvironmentSnapshotRef(
@@ -77,14 +73,12 @@ def test_artifact_scope_and_partitioned_metadata_index(
         environment_id="env-1",
         contract_digest="contract",
         backend="local",
-        tenant_id="tenant-a",
         principal_id="user-a",
         project_id="project-a",
         task_id="task-a",
         retention_class=StorageRetentionClass.PROJECT,
     )
     restored = EnvironmentSnapshotRef.from_mapping(snapshot.to_dict())
-    assert restored.tenant_id == "tenant-a"
     assert restored.project_id == "project-a"
     assert restored.retention_class is StorageRetentionClass.PROJECT
 
@@ -100,7 +94,6 @@ def test_data_plane_uses_sqlite_scoped_index(tmp_path: Path) -> None:
         ref_id="",
         kind=ResourceKind.ARTIFACT,
         stable_id="artifact-a",
-        tenant_id="tenant-a",
         owner_principal_id="user-a",
         task_id="task-a",
         retention="project",
@@ -110,14 +103,13 @@ def test_data_plane_uses_sqlite_scoped_index(tmp_path: Path) -> None:
         ref_id="",
         kind=ResourceKind.ARTIFACT,
         stable_id="artifact-b",
-        tenant_id="tenant-b",
         owner_principal_id="user-b",
         task_id="task-b",
     ))
     assert (tmp_path / "resources.sqlite3").is_file()
-    assert [
-        item.ref_id for item in catalog.list_scoped(tenant_id="tenant-a")
-    ] == [one.ref_id]
+    assert {
+        item.stable_id for item in catalog.list_scoped()
+    } == {"artifact-a", "artifact-b"}
     assert [
         item.stable_id
         for item in catalog.list_scoped(project_id="project-a")
@@ -154,7 +146,6 @@ def test_unified_lifecycle_reaper_actions_and_metrics(
             object_id=object_id,
             object_kind=StorageObjectKind.ARTIFACT,
             scope=StorageScope(
-                tenant_id="tenant-a",
                 project_id="project-a",
                 task_id="task-a",
             ),
@@ -174,7 +165,7 @@ def test_unified_lifecycle_reaper_actions_and_metrics(
     assert result.deleted == ("expired",)
     assert result.quarantined == ("referenced",)
     assert deleted == ["expired"]
-    summary = metrics.summary(tenant_id="tenant-a")
+    summary = metrics.summary()
     assert summary.event_counts[
         StorageLifecycleEventType.DELETED.value
     ] == 1
@@ -194,7 +185,6 @@ def test_workspace_retention_records_unified_lifecycle(
     workspace = store.get_or_create(
         "workspace-lifecycle",
         principal_id="user-a",
-        tenant_id="tenant-a",
         project_id="project-a",
         retention="task",
     )
@@ -254,12 +244,12 @@ def test_state_tier_verifies_pointer_switch_and_hot_delete(
     assert summary.bytes_restored > 0
 
 
-def test_shared_cache_eviction_and_tenant_quota(tmp_path: Path) -> None:
+def test_shared_cache_eviction_and_quota(tmp_path: Path) -> None:
     metrics = LocalStorageLifecycleMetricsStore(tmp_path / "metrics.jsonl")
     cache = LocalWorkspaceSharedCache(
         tmp_path / "cache",
         max_bytes=10,
-        tenant_quota_bytes=8,
+        quota_bytes=8,
         metrics_store=metrics,
     )
     first = cache.put(
@@ -267,7 +257,6 @@ def test_shared_cache_eviction_and_tenant_quota(tmp_path: Path) -> None:
         version="1",
         platform="mac",
         architecture="arm64",
-        tenant_id="tenant-a",
         data=b"aaaa",
     )
     second = cache.put(
@@ -275,7 +264,6 @@ def test_shared_cache_eviction_and_tenant_quota(tmp_path: Path) -> None:
         version="2",
         platform="mac",
         architecture="arm64",
-        tenant_id="tenant-b",
         data=b"bbbb",
     )
     assert cache.get(first.cache_key) is not None
@@ -284,7 +272,6 @@ def test_shared_cache_eviction_and_tenant_quota(tmp_path: Path) -> None:
         version="3",
         platform="mac",
         architecture="arm64",
-        tenant_id="tenant-c",
         data=b"cccc",
     )
     assert cache.get(second.cache_key) is None
@@ -295,7 +282,6 @@ def test_shared_cache_eviction_and_tenant_quota(tmp_path: Path) -> None:
             version="large",
             platform="mac",
             architecture="arm64",
-            tenant_id="tenant-a",
             data=b"x" * 9,
         )
     with pytest.raises(SharedWorkspaceCacheError):
@@ -304,7 +290,6 @@ def test_shared_cache_eviction_and_tenant_quota(tmp_path: Path) -> None:
             version="secret",
             platform="mac",
             architecture="arm64",
-            tenant_id="tenant-a",
             data=b"secret",
             metadata={"contains_secret": True},
         )

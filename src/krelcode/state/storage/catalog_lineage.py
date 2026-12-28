@@ -26,7 +26,6 @@ class LocalCatalogLineageStore:
         *,
         subject_id: str,
         related_ids: tuple[str, ...] = (),
-        tenant_id: str = "",
         project_id: str = "",
         workspace_id: str = "",
         agent_id: str = "",
@@ -44,7 +43,6 @@ class LocalCatalogLineageStore:
             action=action,
             subject_id=subject_id,
             related_ids=related_ids,
-            tenant_id=tenant_id,
             project_id=project_id,
             workspace_id=workspace_id,
             agent_id=agent_id,
@@ -181,7 +179,6 @@ def _event_from_dict(raw: Mapping[str, object]) -> CatalogLineageEvent:
             str(item) for item in related
             if isinstance(item, str)
         ) if isinstance(related, list) else (),
-        tenant_id=str(raw.get("tenant_id") or ""),
         project_id=str(raw.get("project_id") or ""),
         workspace_id=str(raw.get("workspace_id") or ""),
         agent_id=str(raw.get("agent_id") or ""),

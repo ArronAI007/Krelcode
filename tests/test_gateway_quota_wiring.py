@@ -62,7 +62,7 @@ class _Provider:
 
 
 def _context(request_id: str = "req-1") -> GatewayContext:
-    return GatewayContext(request_id=request_id, tenant_id="local")
+    return GatewayContext(request_id=request_id)
 
 
 def test_gateway_quota_settings_build_and_disable() -> None:

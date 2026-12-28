@@ -29,7 +29,6 @@ def register_workspace(
     *,
     workspace_root: Path,
     workspace_id: str = "",
-    tenant_id: str = "",
     project_id: str = "",
     principal_id: str = "",
     policy_ref: PolicyRef | None = None,
@@ -43,7 +42,6 @@ def register_workspace(
         object_id=resolved_id,
         object_kind=StateObjectKind.WORKSPACE,
         scope=StateScope.PROJECT,
-        tenant_id=tenant_id,
         principal_id=principal_id,
         project_id=project_id or str(root),
         workspace_id=resolved_id,
@@ -88,7 +86,6 @@ def register_task_runtime_objects(
         resolved_workspace = (
             task.workspace_id or workspace_id or str(Path(workspace_root)))
         grant = task.capability_grant
-        tenant_id = str(getattr(grant, "tenant_id", "") or "")
         project_id = (
             task.attribution.project_id
             or stable_project_id(workspace_root)
@@ -106,7 +103,6 @@ def register_task_runtime_objects(
             object_id=task.task_id,
             object_kind=StateObjectKind.TASK_STATE,
             scope=StateScope.TASK,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             project_id=project_id,
             workspace_id=resolved_workspace,
@@ -145,7 +141,6 @@ def register_task_runtime_objects(
             object_id=_execution_id(task),
             object_kind=StateObjectKind.EXECUTION,
             scope=StateScope.TASK,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             project_id=project_id,
             workspace_id=resolved_workspace,
@@ -311,7 +306,7 @@ def artifact_manifest(
         object_id=artifact_id,
         object_kind=StateObjectKind.ARTIFACT,
         scope=StateScope.TASK if task_id else StateScope.PROJECT,
-        tenant_id=str(getattr(artifact, "tenant_id", "") or ""),
+        
         principal_id=str(
             getattr(artifact, "principal_id", "") or ""),
         project_id=str(getattr(artifact, "project_id", "") or ""),

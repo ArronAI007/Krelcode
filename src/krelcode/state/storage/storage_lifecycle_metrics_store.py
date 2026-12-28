@@ -41,18 +41,14 @@ class LocalStorageLifecycleMetricsStore:
             fsync_directory(self.path.parent)
             return event
 
-    def summary(self, *, tenant_id: str = "") -> StorageLifecycleMetrics:
+    def summary(self) -> StorageLifecycleMetrics:
         with self._lock:
-            events = [
-                item for item in self._events
-                if not tenant_id or item.tenant_id == tenant_id
-            ]
+            events = list(self._events)
         counts: dict[str, int] = {}
         for event in events:
             key = StorageLifecycleEventType(event.event_type).value
             counts[key] = counts.get(key, 0) + event.count
         return StorageLifecycleMetrics(
-            tenant_id=tenant_id,
             event_counts=counts,
             bytes_archived=sum(
                 item.size_bytes for item in events

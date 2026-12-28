@@ -161,7 +161,6 @@ def _request(
 ) -> LLMGatewayRequest:
     context = GatewayContext(
         request_id=f"request-{step_id}",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         task_id="task-a",
         session_id="session-a",
@@ -245,7 +244,6 @@ def test_llm_gateway_keeps_pinned_tier_when_switch_cost_wins() -> None:
 
     second_context = GatewayContext(
         request_id="request-second-turn",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         task_id="task-a",
         session_id="session-a",
@@ -302,7 +300,6 @@ def test_switch_cost_uses_gateway_historical_cache_and_rework() -> None:
     assert first.provider_name == "premium"
     second_context = GatewayContext(
         request_id="request-history",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         task_id="task-a",
         session_id="session-a",
@@ -419,7 +416,6 @@ def test_shadow_mode_can_measure_economy_without_executing_it() -> None:
     gateway = _gateway(mode="shadow")
     context = GatewayContext(
         request_id="request-shadow-economy",
-        tenant_id="tenant-a",
         task_id="task-shadow-economy",
         session_id="session-a",
         turn_id="turn-shadow-economy",
@@ -457,7 +453,6 @@ def test_economy_autonomy_is_scoped_to_task_family() -> None:
     def request(turn_id: str, family: str) -> LLMGatewayRequest:
         context = GatewayContext(
             request_id=f"request-{turn_id}",
-            tenant_id="tenant-a",
             principal_id="principal-a",
             task_id=f"task-{turn_id}",
             session_id="session-a",
@@ -524,7 +519,6 @@ def test_attempt_records_turn_route_identity() -> None:
     gateway.metrics = metrics
     context = GatewayContext(
         request_id="request-stream",
-        tenant_id="tenant-a",
         task_id="task-a",
         session_id="session-a",
         turn_id="turn-stream",
@@ -731,14 +725,12 @@ def test_routing_analytics_exposes_step_turn_and_switch_costs() -> None:
         status=OutcomeStatus.REWORK,
         source=OutcomeSource.CI,
         user_feedback=UserFeedback(accepted=False),
-        tenant_id="tenant-a",
     ))
     metrics.record_step_outcome(StepRoutingOutcome(
         task_id="task-a",
         step_id="step-1",
         status=StepScoreStatus.ACCEPTED,
         route_decision_id="route-1",
-        tenant_id="tenant-a",
         turn_id="turn-a",
         session_id="session-a",
         task_family="repo:test",
@@ -753,7 +745,6 @@ def test_routing_analytics_exposes_step_turn_and_switch_costs() -> None:
         step_id="step-2",
         status=StepScoreStatus.REJECTED,
         route_decision_id="route-2",
-        tenant_id="tenant-a",
         turn_id="turn-a",
         session_id="session-a",
         task_family="repo:test",
@@ -804,7 +795,6 @@ def _attempt(
         correlation=GatewayCorrelation(
             request_id=f"request-{step_id}",
             task_id="task-a",
-            tenant_id="tenant-a",
             session_id="session-a",
             turn_id="turn-a",
         ),

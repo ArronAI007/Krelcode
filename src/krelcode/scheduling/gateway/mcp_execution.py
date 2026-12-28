@@ -388,7 +388,6 @@ class MCPGatewayExecutionMixin:
                 )
                 identity = CallerIdentity(
                     principal_id=request.context.principal_id or "local",
-                    tenant_id=request.context.tenant_id or "local",
                     auth_method=auth_method,
                     authenticated=True,
                 )
@@ -398,7 +397,7 @@ class MCPGatewayExecutionMixin:
                 identity = supplied_identity
             if self.enterprise_mode and (
                 identity.principal_id in {"", "local"}
-                or identity.tenant_id in {"", "local"}
+                or "" in {"", "local"}
                 or identity.auth_method in {"", "local"}
             ):
                 return (
@@ -408,7 +407,6 @@ class MCPGatewayExecutionMixin:
                 )
         context = replace(
             request.context,
-            tenant_id=identity.tenant_id,
             principal_id=identity.principal_id,
             verified_principal=verified_principal_from_caller(identity),
             metadata={
@@ -585,7 +583,7 @@ class MCPGatewayExecutionMixin:
         allowed_servers = _string_values(
             request.context.metadata.get("mcp_servers"))
         if allowed_servers and request.server not in allowed_servers:
-            return f"MCP server 不在租户允许列表: {request.server}"
+            return f"MCP server 不在允许列表: {request.server}"
         context_tools = _string_values(
             request.context.metadata.get("mcp_tool_allowlist"))
         if context_tools and not (

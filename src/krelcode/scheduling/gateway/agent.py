@@ -1,4 +1,4 @@
-"""Agent gateway: tenant task admission, routing and session continuity."""
+"""Agent gateway: task admission, routing and session continuity."""
 
 
 import asyncio
@@ -260,7 +260,6 @@ class AgentGateway(AgentGatewayPort):
             if (
                 contract.principal.principal_id
                 != request_identity.principal_id
-                or contract.principal.tenant_id != request_identity.tenant_id
             ):
                 decision = GatewayDecision(
                     layer=GatewayLayer.AGENT,
@@ -799,7 +798,7 @@ class AgentGateway(AgentGatewayPort):
         material = "\x1f".join((
             "release-canary-v1",
             principal_digest,
-            context.tenant_id,
+            "",
             context.project_id,
             context.workspace_id,
             subject,
@@ -829,7 +828,7 @@ class AgentGateway(AgentGatewayPort):
         }
         candidates.discard("")
         if context_allowed and not candidates.intersection(context_allowed):
-            return "agent 不在租户允许列表"
+            return "agent 不在允许列表"
         if (
             self.allowed_agents is not None
             and not candidates.intersection(self.allowed_agents)
@@ -841,16 +840,10 @@ class AgentGateway(AgentGatewayPort):
         principal_id = (
             verified.principal_id if verified is not None else ""
         ) or request.context.principal_id or "local"
-        tenant_id = (
-            verified.tenant_id if verified is not None else ""
-        ) or request.context.tenant_id or "local"
         if principal_id == "local" and self.identity.principal_id:
             principal_id = self.identity.principal_id
-        if tenant_id == "local" and self.identity.tenant_id:
-            tenant_id = self.identity.tenant_id
         return RuntimeIdentity(
             principal_id=principal_id,
-            tenant_id=tenant_id,
             organization_id=self.identity.organization_id,
             auth_method=(
                 verified.auth_method if verified is not None

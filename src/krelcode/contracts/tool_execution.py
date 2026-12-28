@@ -87,7 +87,6 @@ class ActionRequest:
     arguments: Mapping[str, object] = field(default_factory=dict)
     expected_output_schema: Mapping[str, object] = field(default_factory=dict)
     actor_id: str = ""
-    tenant_id: str = ""
     purpose: str = ""
     task_stage: str = ""
     environment: Mapping[str, object] = field(default_factory=dict)
@@ -115,7 +114,7 @@ class ActionRequest:
     def __post_init__(self) -> None:
         for name in (
             "action_id", "capability_id", "task_id", "parent_event_id",
-            "capability_version", "actor_id", "tenant_id", "purpose",
+            "capability_version", "actor_id", "purpose",
             "task_stage", "idempotency_key", "preview_id", "preview_digest",
             "arguments_digest", "environment_digest", "approval_grant_id",
             "approval_consumption_id", "approval_scope",
@@ -163,7 +162,6 @@ class ActionRequest:
             "arguments": dict(self.arguments),
             "expected_output_schema": dict(self.expected_output_schema),
             "actor_id": self.actor_id,
-            "tenant_id": self.tenant_id,
             "purpose": self.purpose,
             "task_stage": self.task_stage,
             "environment": dict(self.environment),

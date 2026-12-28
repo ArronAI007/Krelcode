@@ -104,7 +104,6 @@ def test_mount_policy_requires_cow_or_explicit_copy_fallback(
             _instance(workspace),
             (policy,),
             principal_id="user-1",
-            tenant_id="tenant-1",
             project_id="project-1",
             capabilities=limitations,
         )
@@ -120,7 +119,6 @@ def test_mount_policy_requires_cow_or_explicit_copy_fallback(
             allow_copy_fallback=True,
         ),),
         principal_id="user-1",
-        tenant_id="tenant-1",
         project_id="project-1",
         capabilities=limitations,
     )
@@ -145,7 +143,6 @@ def test_source_link_mount_is_read_only(tmp_path: Path) -> None:
             strategy=WorkspaceMountStrategy.SOURCE_LINK,
         ),),
         principal_id="user-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
     assert result[0].strategy is WorkspaceMountStrategy.SOURCE_LINK
@@ -254,13 +251,11 @@ def test_partitioned_project_workspace_and_incremental_object_index(
     one = store.get_or_create(
         "workspace-1",
         principal_id="user-1",
-        tenant_id="tenant-1",
         project_id="project-1",
     )
     two = store.get_or_create(
         "workspace-2",
         principal_id="user-1",
-        tenant_id="tenant-1",
         project_id="project-2",
     )
     assert one.workspace_id != two.workspace_id

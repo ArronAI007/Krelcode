@@ -61,7 +61,6 @@ def _context(
     data.update(metadata or {})
     return GatewayContext(
         request_id="retry-token-budget",
-        tenant_id="tenant-a",
         metadata=data,
         budget=budget or TaskBudget(),
         call_budget=call_budget,

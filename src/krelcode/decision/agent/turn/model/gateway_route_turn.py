@@ -125,7 +125,6 @@ class GatewayRouteTurnMixin:
         trace = self.observability_trace_context
         set_context(GatewayContext(
             request_id=f"{self._current_turn_id}:{step_id}",
-            tenant_id=attribution.tenant_id or "local",
             principal_id=attribution.principal_id or "local",
             priority=priority,
             scheduling_class=scheduling_class,

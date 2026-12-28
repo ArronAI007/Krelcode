@@ -197,7 +197,7 @@ async def build_daemon_agent_runtime(
                     **{
                         key: str(environment_config[key])
                         for key in (
-                            "tenant_id", "project_id", "workspace_id",
+                            "project_id", "workspace_id",
                             "retention",
                         )
                         if environment_config.get(key) not in (None, "")

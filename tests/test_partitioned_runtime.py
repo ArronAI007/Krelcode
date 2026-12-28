@@ -13,6 +13,7 @@ from krelcode.contracts.checkpoint import CheckpointMetrics
 from krelcode.contracts.capacity import CapacityReasonCode
 from krelcode.contracts.durable_execution import StateTierPolicy
 from krelcode.contracts.runtime_task import DurabilityProfile, RuntimeTask
+from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 from krelcode.scheduling.runtime.capacity import CapacityLimits, LocalCapacityController
@@ -26,7 +27,7 @@ from krelcode.state.storage.state_pointer_store import LocalPartitionedStatePoin
 from krelcode.contracts.runtime_state import TaskRecoveryBundle
 
 
-def _task(task_id: str, tenant_id: str = "tenant-1") -> RuntimeTask:
+def _task(task_id: str) -> RuntimeTask:
     return RuntimeTask(
         task_id=task_id,
         turn_id=f"turn-{task_id}",
@@ -35,15 +36,8 @@ def _task(task_id: str, tenant_id: str = "tenant-1") -> RuntimeTask:
             "headless",
             goal="partition task",
         ),
-        identity=replace_identity(tenant_id),
+        identity=RuntimeIdentity(),
     )
-
-
-def replace_identity(tenant_id: str):
-    from dataclasses import replace
-    from krelcode.contracts.identity import RuntimeIdentity
-
-    return replace(RuntimeIdentity(), tenant_id=tenant_id)
 
 
 class _ImmediateExecutor(RuntimeTaskExecutorPort):

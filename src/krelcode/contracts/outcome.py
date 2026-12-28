@@ -110,7 +110,6 @@ class BusinessOutcome:
     admission_status: OutcomeAdmissionStatus | str = (
         OutcomeAdmissionStatus.CANDIDATE)
     admission_reason: str = ""
-    tenant_id: str = ""
     agent_release_id: str = ""
     release_batch_id: str = ""
     release_stage: str = ""
@@ -131,7 +130,7 @@ class BusinessOutcome:
         for name in (
             "trace_id",
             "task_id",
-            "tenant_id",
+            
             "agent_release_id",
             "release_batch_id",
             "release_stage",
@@ -237,7 +236,6 @@ class BusinessOutcome:
             "admission_status": OutcomeAdmissionStatus(
                 self.admission_status).value,
             "admission_reason": self.admission_reason,
-            "tenant_id": self.tenant_id,
             "agent_release_id": self.agent_release_id,
             "release_batch_id": self.release_batch_id,
             "release_stage": self.release_stage,
@@ -296,7 +294,6 @@ class BusinessOutcome:
             admission_status=str(
                 raw.get("admission_status") or "candidate"),
             admission_reason=str(raw.get("admission_reason") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             agent_release_id=str(raw.get("agent_release_id") or ""),
             release_batch_id=str(raw.get("release_batch_id") or ""),
             release_stage=str(raw.get("release_stage") or ""),

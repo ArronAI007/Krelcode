@@ -386,8 +386,8 @@ def _remote_capabilities(
             kind=CapabilityKind.REMOTE_AGENT,
             name=agent.name,
             version=agent.version,
-            owner=agent.tenant_scope or "remote",
-            scope="tenant",
+            owner="remote",
+            scope="global",
             description=agent.description,
             gateway_layer="agent",
             health=(
@@ -410,7 +410,7 @@ def _remote_capabilities(
                 })
             ),
             lifecycle=CapabilityLifecycle.ACTIVE,
-            scope_id=agent.tenant_scope,
+            scope_id=agent.agent_id,
             metadata={
                 "protocol": agent.protocol,
                 "endpoint": agent.endpoint,
@@ -497,7 +497,6 @@ def _scope_matches(
     if not scope_id or scope == AssetScope.GLOBAL.value:
         return True
     expected = {
-        "tenant": context.tenant_id,
         "organization": context.organization_id,
         "project": context.project_id,
         "user": context.principal_id,
@@ -512,7 +511,6 @@ def _scope_id(
     metadata: Mapping[str, object],
 ) -> str:
     key = {
-        "tenant": "tenant_id",
         "organization": "organization_id",
         "project": "project_id",
         "user": "user_id",
@@ -526,7 +524,6 @@ def _asset_scope_id(asset: object | None) -> str:
     if not isinstance(asset, AssetEnvelope):
         return ""
     return {
-        AssetScope.TENANT: asset.tenant_id,
         AssetScope.ORGANIZATION: asset.organization_id,
         AssetScope.PROJECT: asset.project_id,
         AssetScope.USER: asset.user_id,

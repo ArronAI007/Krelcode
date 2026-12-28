@@ -94,7 +94,6 @@ class LocalStatePointerStore:
                 pointer = StatePointer(
                     pointer_id=str(item.get("pointer_id") or ""),
                     task_id=str(item.get("task_id") or ""),
-                    tenant_id=str(item.get("tenant_id") or ""),
                     principal_id=str(item.get("principal_id") or ""),
                     project_id=str(item.get("project_id") or ""),
                     workspace_id=str(item.get("workspace_id") or ""),
@@ -300,7 +299,6 @@ def _pointer_from_mapping(item: Mapping[str, object]) -> StatePointer:
     return StatePointer(
         pointer_id=str(item.get("pointer_id") or ""),
         task_id=str(item.get("task_id") or ""),
-        tenant_id=str(item.get("tenant_id") or ""),
         principal_id=str(item.get("principal_id") or ""),
         project_id=str(item.get("project_id") or ""),
         workspace_id=str(item.get("workspace_id") or ""),

@@ -407,7 +407,6 @@ def test_memory_and_knowledge_manifests_share_scope_metadata() -> None:
         kind=MemoryKind.FACT,
         source="test",
         metadata={
-            "tenant_id": "tenant-1",
             "project_id": "project-1",
         },
     )
@@ -420,7 +419,6 @@ def test_memory_and_knowledge_manifests_share_scope_metadata() -> None:
         content="# Runbook",
         version=KnowledgeVersion(version="1"),
         metadata={
-            "tenant_id": "tenant-1",
             "project_id": "project-1",
         },
     )

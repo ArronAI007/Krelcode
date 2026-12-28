@@ -48,7 +48,6 @@ def _attempt(
             call_id=f"call-{attempt_id}",
             task_id="task-secret-cardinality",
             execution_id="execution-1",
-            tenant_id="tenant-a",
             project_id="project-a",
         ),
         request_reservation_id="request-reservation-1",

@@ -255,7 +255,6 @@ class A2AAgentCard:
             input_modes=self.input_modes,
             output_modes=self.output_modes,
             auth_schemes=self.security_schemes,
-            tenant_scope=self.trust_domain,
             healthy=self.trust_evidence().valid_at(),
             update_modes=self.update_modes,
             communication_contract=CommunicationContract.from_dict(

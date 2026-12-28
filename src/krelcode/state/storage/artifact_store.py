@@ -109,7 +109,6 @@ class LocalArtifactStore(ArtifactStorePort):
         task_id: str = "",
         permission_scope: str = "task",
         expires_at: float | None = None,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         retention_class: StorageRetentionClass | str = (
@@ -122,12 +121,10 @@ class LocalArtifactStore(ArtifactStorePort):
         payload = bytes(data)
         workspace_id = str((metadata or {}).get("workspace_id") or "")
         if self.require_scope and (
-            not tenant_id
-            or not principal_id
-            or not workspace_id
+            not principal_id or not workspace_id
         ):
             raise StorageScopeError(
-                "企业 Artifact 写入缺少 tenant/principal/workspace 作用域")
+                "企业 Artifact 写入缺少 principal/workspace 作用域")
         digest = hashlib.sha256(payload).hexdigest()
         artifact_id = f"sha256:{digest}"
         blob_path = self._blob_path(digest)
@@ -190,7 +187,6 @@ class LocalArtifactStore(ArtifactStorePort):
                         task_id=task_id,
                         permission_scope=permission_scope,
                         expires_at=expires_at,
-                        tenant_id=tenant_id,
                         principal_id=principal_id,
                         project_id=project_id,
                         retention_class=retention_class,
@@ -228,7 +224,6 @@ class LocalArtifactStore(ArtifactStorePort):
                 task_id=task_id,
                 permission_scope=permission_scope,
                 expires_at=expires_at,
-                tenant_id=tenant_id,
                 principal_id=principal_id,
                 project_id=project_id,
                 retention_class=retention_class,
@@ -259,12 +254,10 @@ class LocalArtifactStore(ArtifactStorePort):
         digest = _digest_from_id(artifact_id)
         with self._lock:
             if self.require_scope and (
-                scope is None
-                or not scope.tenant_id
-                or not scope.workspace_id
+                scope is None or not scope.workspace_id
             ):
                 raise StorageScopeError(
-                    "企业 Artifact 读取缺少 tenant/workspace 作用域")
+                    "企业 Artifact 读取缺少 workspace 作用域")
             if scope is not None:
                 scope.validate()
             metadata = self._read_metadata(digest)
@@ -313,12 +306,10 @@ class LocalArtifactStore(ArtifactStorePort):
         digest = _digest_from_id(artifact_id)
         with self._lock:
             if self.require_scope and (
-                scope is None
-                or not scope.tenant_id
-                or not scope.workspace_id
+                scope is None or not scope.workspace_id
             ):
                 raise StorageScopeError(
-                    "企业 Artifact 读取缺少 tenant/workspace 作用域")
+                    "企业 Artifact 读取缺少 workspace 作用域")
             if scope is not None:
                 scope.validate()
             blob_path = self._blob_path(digest)
@@ -341,7 +332,6 @@ class LocalArtifactStore(ArtifactStorePort):
         self,
         *,
         limit: int = 100,
-        tenant_id: str = "",
         principal_id: str = "",
         project_id: str = "",
         task_id: str = "",
@@ -351,7 +341,6 @@ class LocalArtifactStore(ArtifactStorePort):
             return ()
         return self.metadata_index.list(
             limit=limit,
-            tenant_id=tenant_id,
             principal_id=principal_id,
             project_id=project_id,
             task_id=task_id,
@@ -591,7 +580,6 @@ class LocalArtifactStore(ArtifactStorePort):
                         else StorageObjectKind.ARTIFACT
                     ),
                     scope=StorageScope(
-                        tenant_id=ref.tenant_id,
                         principal_id=ref.principal_id,
                         project_id=ref.project_id,
                         session_id=ref.session_id,
@@ -636,7 +624,6 @@ class LocalArtifactStore(ArtifactStorePort):
                     else StorageObjectKind.ARTIFACT
                 ),
                 object_id=ref.artifact_id,
-                tenant_id=ref.tenant_id,
                 size_bytes=ref.size,
                 metadata={
                     "project_id": ref.project_id,
@@ -709,7 +696,6 @@ def _validate_repeated_put(
     task_id: str,
     permission_scope: str,
     expires_at: float | None,
-    tenant_id: str,
     principal_id: str,
     project_id: str,
     retention_class: StorageRetentionClass | str,
@@ -725,7 +711,6 @@ def _validate_repeated_put(
         ("session_id", session_id, current.session_id),
         ("task_id", task_id, current.task_id),
         ("permission_scope", permission_scope, current.permission_scope),
-        ("tenant_id", tenant_id, current.tenant_id),
         ("principal_id", principal_id, current.principal_id),
         ("project_id", project_id, current.project_id),
         ("version_group_id", version_group_id, current.version_group_id),
@@ -853,7 +838,6 @@ def _scope_allows_artifact(
         else str(provenance.get("agent_id") or "")
     )
     return scope.allows({
-        "tenant_id": ref.tenant_id,
         "organization_id": ref.metadata.get("organization_id", ""),
         "principal_id": ref.principal_id,
         "project_id": ref.project_id,

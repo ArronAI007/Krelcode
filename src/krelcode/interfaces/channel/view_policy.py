@@ -170,7 +170,6 @@ def viewer_from_binding(binding: ChannelBinding) -> ViewerContext:
     )
     return ViewerContext(
         principal_id=binding.principal.principal_id,
-        tenant_id=binding.principal.tenant_id,
         roles=_roles(raw_roles),
         detail_level=_detail(raw_detail),
         metadata={

@@ -132,8 +132,6 @@ class InMemoryOutcomeAuthorityStore:
                 reasons.append(f"Outcome grant status={status.value}")
             if grant.task_id != outcome.task_id:
                 reasons.append("Outcome grant task scope 不匹配")
-            if grant.tenant_id != (outcome.tenant_id or "local"):
-                reasons.append("Outcome grant tenant scope 不匹配")
             if OutcomeStatus(outcome.status) not in set(
                 grant.allowed_statuses
             ):
@@ -299,7 +297,6 @@ class InMemoryTaskSessionBindingStore:
         binding_id: str,
         task_id: str,
         session_id: str,
-        tenant_id: str,
         principal_id: str,
         task_state_digest: str = "",
         checkpoint_id: str = "",
@@ -319,7 +316,6 @@ class InMemoryTaskSessionBindingStore:
             for name, actual, expected in (
                 ("task", task_id, binding.task_id),
                 ("session", session_id, binding.session_id),
-                ("tenant", tenant_id or "local", binding.tenant_id),
                 ("principal", principal_id, binding.principal_id),
             ):
                 if str(actual) != expected:

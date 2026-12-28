@@ -53,7 +53,6 @@ def _manual_outcome(
         task_id=task_id,
         status=status,
         source=OutcomeSource.MANUAL,
-        tenant_id="tenant-a",
         authority_ref=authority_ref,
         authority_subject_id="reviewer-a",
         acceptance_result_digest="acceptance-digest",
@@ -70,7 +69,6 @@ def _grant(
     return OutcomeAuthorityGrant(
         grant_id=grant_id,
         task_id="task-a",
-        tenant_id="tenant-a",
         issuer_id="owner-a",
         subject_id="reviewer-a",
         allowed_statuses=allowed,
@@ -130,7 +128,6 @@ def test_manual_outcome_without_authority_ref_is_rejected(
         task_id="task-a",
         status=OutcomeStatus.SUCCESS,
         source=OutcomeSource.MANUAL,
-        tenant_id="tenant-a",
         authority_subject_id="reviewer-a",
     )
 
@@ -163,7 +160,6 @@ def test_acceptance_outcomes_require_authority_for_every_source(
         task_id="task-a",
         status=OutcomeStatus.SUCCESS,
         source=OutcomeSource.CI,
-        tenant_id="tenant-a",
         use_context=OutcomeUseContext.COST_ACCEPTANCE,
         verifier_id="ci-verifier",
         authority_ref="outcome-grant-a",
@@ -181,7 +177,6 @@ def test_acceptance_outcomes_require_authority_for_every_source(
         task_id="task-a",
         status=OutcomeStatus.SUCCESS,
         source=OutcomeSource.TICKET,
-        tenant_id="tenant-a",
     ))
     assert diagnostic.admission_status is OutcomeAdmissionStatus.CANDIDATE
     assert store.list(accepted_only=True) == (accepted,)
@@ -200,7 +195,6 @@ def test_acceptance_outcomes_require_authority_for_every_source(
             task_id="task-a",
             status=OutcomeStatus.SUCCESS,
             source=OutcomeSource.CI,
-            tenant_id="tenant-a",
             use_context=OutcomeUseContext.RELEASE_GATE,
             verifier_id="ci-verifier",
             acceptance_result_digest="acceptance-digest",
@@ -215,7 +209,6 @@ def test_outcome_grant_can_narrow_use_verifier_and_evidence_source(
     authority.put(OutcomeAuthorityGrant(
         grant_id="narrow-outcome-grant",
         task_id="task-a",
-        tenant_id="tenant-a",
         issuer_id="owner-a",
         subject_id="reviewer-a",
         allowed_statuses=(OutcomeStatus.SUCCESS,),
@@ -231,7 +224,6 @@ def test_outcome_grant_can_narrow_use_verifier_and_evidence_source(
             task_id="task-a",
             status=OutcomeStatus.SUCCESS,
             source=OutcomeSource.CI,
-            tenant_id="tenant-a",
             use_context=OutcomeUseContext.COST_ACCEPTANCE,
             verifier_id="ci-verifier",
             authority_ref="narrow-outcome-grant",
@@ -247,7 +239,6 @@ def test_task_session_binding_enforces_scope_and_revocation() -> None:
         binding_id="binding-a",
         task_id="task-a",
         session_id="session-b",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         authority_ref="task-session-grant",
         authority_verified=True,
@@ -260,7 +251,6 @@ def test_task_session_binding_enforces_scope_and_revocation() -> None:
         binding_id="binding-a",
         task_id="task-a",
         session_id="session-b",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         checkpoint_id="checkpoint-a",
         workspace_id="workspace-a",
@@ -269,7 +259,6 @@ def test_task_session_binding_enforces_scope_and_revocation() -> None:
         binding_id="binding-a",
         task_id="task-a",
         session_id="session-c",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         checkpoint_id="checkpoint-a",
         workspace_id="workspace-a",
@@ -286,7 +275,6 @@ def test_task_session_binding_enforces_scope_and_revocation() -> None:
         binding_id="binding-a",
         task_id="task-a",
         session_id="session-b",
-        tenant_id="tenant-a",
         principal_id="principal-a",
         checkpoint_id="checkpoint-a",
         workspace_id="workspace-a",

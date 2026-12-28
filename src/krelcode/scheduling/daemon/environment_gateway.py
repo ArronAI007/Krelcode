@@ -241,7 +241,6 @@ class _EnvironmentApiHandler(BaseHTTPRequestHandler):
             version=str(payload.get("version") or ""),
             workspace_id=str(payload.get("workspace_id") or ""),
             task_id=str(payload.get("task_id") or ""),
-            tenant_id=str(payload.get("tenant_id") or ""),
             principal_id=str(payload.get("principal_id") or ""),
             project_id=str(payload.get("project_id") or ""),
             idempotency_key=str(payload.get("idempotency_key") or ""),

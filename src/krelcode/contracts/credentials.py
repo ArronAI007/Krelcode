@@ -14,7 +14,6 @@ from .environment_models import SecretDelivery, SecretReference
 class CredentialUseRequest:
     references: tuple[SecretReference, ...]
     actor_id: str
-    tenant_id: str
     task_id: str = ""
     action_id: str = ""
     tool_name: str = ""
@@ -26,13 +25,13 @@ class CredentialUseRequest:
     def __post_init__(self) -> None:
         object.__setattr__(self, "references", tuple(self.references))
         for name in (
-            "actor_id", "tenant_id", "task_id", "action_id", "tool_name",
+            "actor_id", "task_id", "action_id", "tool_name",
             "environment_id", "purpose",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
-        if not self.actor_id or not self.tenant_id:
-            raise ValueError("CredentialUseRequest 缺少 actor/tenant")
+        if not self.actor_id:
+            raise ValueError("CredentialUseRequest 缺少 actor")
         object.__setattr__(
             self, "ttl_seconds", max(1, int(self.ttl_seconds)))
         object.__setattr__(

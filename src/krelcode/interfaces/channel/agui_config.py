@@ -22,7 +22,6 @@ class AGUIGatewayConfig:
     poll_interval_seconds: float = 0.25
     batch_size: int = 500
     bindings_path: Optional[Path] = None
-    identity_tenant_id: str = "local"
     include_debug: bool = False
     text_interval_seconds: float = 0.05
     progress_interval_seconds: float = 0.5
@@ -38,7 +37,7 @@ class AGUIGatewayConfig:
     def __post_init__(self) -> None:
         object.__setattr__(
             self, "workspace", Path(self.workspace).expanduser().resolve())
-        for name in ("host", "path", "access_token", "identity_tenant_id"):
+        for name in ("host", "path", "access_token"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         if not self.host:
@@ -124,7 +123,6 @@ class AGUIGatewayConfig:
                 Path(str(state_path)).expanduser()
                 if state_path not in (None, "") else None
             ),
-            identity_tenant_id=str(raw.get("tenant_id") or "local"),
             include_debug=bool(raw.get("include_debug", False)),
             text_interval_seconds=float_value(
                 raw.get("text_interval_seconds"), 0.05),

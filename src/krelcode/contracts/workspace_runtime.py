@@ -71,7 +71,6 @@ class WorkspaceMountPolicy:
     mode: WorkspaceMountMode | str = WorkspaceMountMode.READ_ONLY
     strategy: WorkspaceMountStrategy | str = WorkspaceMountStrategy.COPY
     required: bool = True
-    tenant_id: str = ""
     project_id: str = ""
     owner_principal_id: str = ""
     allowed_principal_ids: tuple[str, ...] = ()
@@ -83,7 +82,7 @@ class WorkspaceMountPolicy:
 
     def __post_init__(self) -> None:
         for name in (
-            "mount_id", "source", "target", "tenant_id", "project_id",
+            "mount_id", "source", "target", "project_id",
             "owner_principal_id", "source_version", "source_digest",
         ):
             object.__setattr__(
@@ -115,7 +114,6 @@ class WorkspaceMountPolicy:
             "mode": WorkspaceMountMode(self.mode).value,
             "strategy": WorkspaceMountStrategy(self.strategy).value,
             "required": self.required,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "owner_principal_id": self.owner_principal_id,
             "allowed_principal_ids": list(self.allowed_principal_ids),
@@ -136,7 +134,6 @@ class WorkspaceMountPolicy:
             strategy=str(
                 raw.get("strategy") or WorkspaceMountStrategy.COPY.value),
             required=bool(raw.get("required", True)),
-            tenant_id=str(raw.get("tenant_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             owner_principal_id=str(
                 raw.get("owner_principal_id") or ""),
@@ -200,7 +197,6 @@ class WorkspaceAccessDecision:
     allowed: bool
     workspace_id: str
     principal_id: str = ""
-    tenant_id: str = ""
     project_id: str = ""
     basis: str = ""
     reason: str = ""
@@ -209,7 +205,7 @@ class WorkspaceAccessDecision:
 
     def __post_init__(self) -> None:
         for name in (
-            "workspace_id", "principal_id", "tenant_id", "project_id",
+            "workspace_id", "principal_id", "project_id",
             "basis", "reason", "policy_version",
         ):
             object.__setattr__(
@@ -223,7 +219,6 @@ class WorkspaceAccessDecision:
             "allowed": self.allowed,
             "workspace_id": self.workspace_id,
             "principal_id": self.principal_id,
-            "tenant_id": self.tenant_id,
             "project_id": self.project_id,
             "basis": self.basis,
             "reason": self.reason,

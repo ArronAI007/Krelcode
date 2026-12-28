@@ -156,7 +156,6 @@ class EnvironmentFinishMixin:
                     generation=workspace.generation,
                     uri=f"workspace:{workspace.workspace_id}",
                     task_id=lease.task_id,
-                    tenant_id=workspace.tenant_id,
                     owner_principal_id=workspace.owner_principal_id,
                     storage_backend="workspace_store",
                     retention=workspace.retention,
@@ -180,7 +179,6 @@ class EnvironmentFinishMixin:
                             getattr(
                                 completion, "workspace_manifest_path", "") or ""),
                         task_id=lease.task_id,
-                        tenant_id=workspace.tenant_id,
                         owner_principal_id=workspace.owner_principal_id,
                         storage_backend="workspace_manifest",
                         content_type="application/json",
@@ -219,7 +217,6 @@ class EnvironmentFinishMixin:
                             or getattr(artifact, "path", "")
                             or ""),
                         task_id=lease.task_id,
-                        tenant_id=workspace.tenant_id,
                         owner_principal_id=workspace.owner_principal_id,
                         storage_backend="artifact_store",
                         content_type=str(
@@ -365,7 +362,7 @@ class EnvironmentFinishMixin:
                     session_id=session_id,
                     workspace_id=str(getattr(workspace, "workspace_id", "")),
                     principal_id=principal_id,
-                    tenant_id=str(getattr(workspace, "tenant_id", "")),
+                    
                     project_id=str(getattr(workspace, "project_id", "")),
                     active_environment_id=active_environment_id,
                     active_environment_lease_id=active_environment_lease_id,

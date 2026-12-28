@@ -118,7 +118,6 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
         result = await gateway.submit(AgentGatewayRequest(
             context=GatewayContext(
                 request_id="req-1",
-                tenant_id="tenant",
                 turn_id="turn-1",
                 workspace_id="workspace-1",
                 agent_id="default",
@@ -452,7 +451,6 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
     result = asyncio.run(gateway.submit(AgentGatewayRequest(
         context=GatewayContext(
             request_id="canary-request",
-            tenant_id="tenant",
             session_id="session-canary",
             task_id="task-stable",
             metadata={"release_canary_batch_id": "batch-candidate"},
@@ -473,7 +471,6 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
     second = asyncio.run(gateway.submit(AgentGatewayRequest(
         context=GatewayContext(
             request_id="canary-request-2",
-            tenant_id="tenant",
             session_id="different-session",
             task_id="task-stable",
             metadata={"release_canary_batch_id": "batch-candidate"},

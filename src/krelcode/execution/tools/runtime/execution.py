@@ -458,7 +458,6 @@ class MCPRuntime(_BaseToolRuntime):
                     if action is not None
                     else f"mcp-{intent.call.id or intent.call.name}"
                 ),
-                tenant_id=action.tenant_id if action is not None else "",
                 principal_id=action.actor_id if action is not None else "",
                 trace_id=str(intent.context.runtime.turn_id or ""),
                 turn_id=str(intent.context.runtime.turn_id or ""),

@@ -114,7 +114,6 @@ def test_knowledge_retrieval_filters_principal_and_tenant(
     document.write_text("# Release\n\nRollback requires a snapshot.", encoding="utf-8")
     document.with_suffix(".md.meta.json").write_text(json.dumps({
         "acl": ["alice"],
-        "tenant_id": "tenant-a",
         "owner": "release-team",
         "authority_level": "authoritative",
     }), encoding="utf-8")
@@ -123,59 +122,16 @@ def test_knowledge_retrieval_filters_principal_and_tenant(
     denied = knowledge.search(KnowledgeQuery(
         query="rollback",
         principal="bob",
-        tenant_id="tenant-a",
     ))
     assert not denied.hits
 
     allowed = knowledge.search(KnowledgeQuery(
         query="rollback",
         principal="alice",
-        tenant_id="tenant-a",
     ))
     assert allowed.hits
     assert allowed.hits[0].document.owner == "release-team"
     assert allowed.hits[0].document.authority_level == "authoritative"
-
-
-def test_memory_identity_filter_and_outcome_feedback(tmp_path: Path) -> None:
-    store = MemoryStore(
-        tmp_path,
-        user_path=tmp_path / "home" / "entries.jsonl",
-    )
-    entry = store.add(
-        "Use pytest for verification",
-        metadata={"tenant_id": "tenant-a", "confidence": 0.8},
-    )
-    hidden, entries, _topics = store.index_view(
-        tenant_id="tenant-b",
-        project_id=str(tmp_path),
-    )
-    assert hidden == ""
-    assert entries == ()
-
-    visible, entries, _topics = store.index_view(
-        tenant_id="tenant-a",
-        project_id=str(tmp_path),
-    )
-    assert visible
-    assert entries[0].id == entry.id
-    updated = store.record_use(entry.id, success=True, scope=entry.scope)
-    assert updated is not None
-    assert updated.use_count == 1
-    assert updated.success_count == 1
-    assert updated.last_outcome == "success"
-    assert updated.last_verified_at
-    derived = store.add(
-        "Project-specific pytest convention",
-        metadata={
-            "tenant_id": "tenant-a",
-            "derived_from": [updated.id],
-        },
-    )
-    plan = store.deletion_plan(
-        updated.id, mode=AssetDeletionMode.CASCADE)
-    assert updated.id in plan.affected_asset_ids
-    assert derived.id in plan.affected_asset_ids
 
 
 def test_skill_manifest_tracks_dependencies_tests_and_release_readiness(

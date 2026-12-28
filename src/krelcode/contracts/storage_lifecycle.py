@@ -53,7 +53,6 @@ class StorageLifecycleStatus(str, Enum):
 
 @dataclass(frozen=True)
 class StorageScope:
-    tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     session_id: str = ""
@@ -61,7 +60,7 @@ class StorageScope:
 
     def __post_init__(self) -> None:
         for name in (
-            "tenant_id", "principal_id", "project_id", "session_id",
+            "principal_id", "project_id", "session_id",
             "task_id",
         ):
             object.__setattr__(
@@ -69,7 +68,6 @@ class StorageScope:
 
     def to_dict(self) -> dict[str, str]:
         return {
-            "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "project_id": self.project_id,
             "session_id": self.session_id,
@@ -179,8 +177,7 @@ class StorageLifecycleRecord:
             object_id=str(raw.get("object_id") or ""),
             object_kind=str(raw.get("object_kind") or ""),
             scope=StorageScope(
-                tenant_id=str(scope.get("tenant_id") or "")
-                if isinstance(scope, Mapping) else "",
+                
                 principal_id=str(scope.get("principal_id") or "")
                 if isinstance(scope, Mapping) else "",
                 project_id=str(scope.get("project_id") or "")
@@ -428,7 +425,6 @@ class StorageLifecycleEvent:
     event_type: StorageLifecycleEventType | str
     object_kind: StorageObjectKind | str = StorageObjectKind.RESOURCE
     object_id: str = ""
-    tenant_id: str = ""
     size_bytes: int = 0
     duration_ms: float = 0.0
     cost: float = 0.0
@@ -442,7 +438,7 @@ class StorageLifecycleEvent:
             self, "event_type", StorageLifecycleEventType(self.event_type))
         object.__setattr__(
             self, "object_kind", StorageObjectKind(self.object_kind))
-        for name in ("object_id", "tenant_id", "event_id"):
+        for name in ("object_id", "event_id"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(
@@ -467,7 +463,6 @@ class StorageLifecycleEvent:
             "event_type": StorageLifecycleEventType(self.event_type).value,
             "object_kind": StorageObjectKind(self.object_kind).value,
             "object_id": self.object_id,
-            "tenant_id": self.tenant_id,
             "size_bytes": self.size_bytes,
             "duration_ms": self.duration_ms,
             "cost": self.cost,
@@ -488,7 +483,6 @@ class StorageLifecycleEvent:
             object_kind=str(
                 raw.get("object_kind") or StorageObjectKind.RESOURCE.value),
             object_id=str(raw.get("object_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
             size_bytes=_int(raw.get("size_bytes"), 0),
             duration_ms=_float(raw.get("duration_ms"), 0.0),
             cost=_float(raw.get("cost"), 0.0),
@@ -501,7 +495,6 @@ class StorageLifecycleEvent:
 
 @dataclass(frozen=True)
 class StorageLifecycleMetrics:
-    tenant_id: str = ""
     event_counts: Mapping[str, int] = field(default_factory=dict)
     bytes_archived: int = 0
     bytes_restored: int = 0
@@ -515,7 +508,6 @@ class StorageLifecycleMetrics:
     def to_dict(self) -> dict[str, object]:
         total_archive = self.archive_hits + self.archive_misses
         return {
-            "tenant_id": self.tenant_id,
             "event_counts": dict(self.event_counts),
             "bytes_archived": self.bytes_archived,
             "bytes_restored": self.bytes_restored,
