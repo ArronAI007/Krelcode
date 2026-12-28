@@ -8,6 +8,9 @@ from types import MappingProxyType
 from typing import Mapping
 
 
+MODEL_DEGRADATION_TOKEN_USAGE_RATIO = 0.70
+
+
 class DegradationLevel(str, Enum):
     """Ordered runtime degradation ladder (least disruptive first)."""
 
@@ -174,6 +177,7 @@ __all__ = [
     "DegradationDecision",
     "DegradationLevel",
     "FEATURE_DEGRADATION_PROFILES",
+    "MODEL_DEGRADATION_TOKEN_USAGE_RATIO",
     "FeatureDegradationProfile",
     "apply_feature_degradation",
     "feature_degradation_profile",

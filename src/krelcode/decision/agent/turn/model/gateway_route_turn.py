@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Mapping, cast
 
 from krelcode.contracts.application import TaskBudget
@@ -70,6 +71,17 @@ class GatewayRouteTurnMixin:
             if isinstance(existing, GatewayContext) else {}
         )
         signals = self.routing_tracker.signals(step)
+        ledger = getattr(self, "budget_ledger", None)
+        should_degrade = getattr(ledger, "should_degrade_model", None)
+        if callable(should_degrade) and bool(should_degrade()):
+            signals = replace(signals, budget_pressure=True)
+            ratio_getter = getattr(ledger, "token_budget_ratio", None)
+            ratio = ratio_getter() if callable(ratio_getter) else None
+            metadata.update({
+                "economy_enabled": True,
+                "route_switch_reason": "token_budget_over_70_percent",
+                "token_budget_ratio": round(float(ratio or 0.0), 4),
+            })
         step_id = signals.step_id
         call_id = self.current_call_id or f"{self._current_turn_id}:{step_id}"
         metadata.update({
@@ -79,7 +91,6 @@ class GatewayRouteTurnMixin:
             "context_cache_epoch": self.routing_tracker.cache_epoch,
             "routing_task_family": self.routing_tracker.task_family,
         })
-        ledger = getattr(self, "budget_ledger", None)
         if callable(getattr(ledger, "retry_tokens_remaining", None)):
             metadata["retry_token_budget"] = ledger
         trace = self.observability_trace_context

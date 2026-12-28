@@ -63,6 +63,9 @@ def decide_step_route(
             )
             if matched
         )
+    elif signals.budget_pressure and plan.profile(ModelRouteTier.ECONOMY):
+        tier = ModelRouteTier.ECONOMY
+        reasons.append("token_budget_usage_over_70_percent")
     elif (
         previous is StepScoreStatus.REJECTED
         or signals.unresolved_dependency

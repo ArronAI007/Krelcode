@@ -232,6 +232,7 @@ class StepRoutingSignals:
     requires_unknown_root_cause: bool = False
     is_error_recovery: bool = False
     high_risk: bool = False
+    budget_pressure: bool = False
     cache_epoch: str = ""
     task_family: str = ""
     evidence_source: StepEvidenceSource | str = StepEvidenceSource.NONE
@@ -258,6 +259,7 @@ class StepRoutingSignals:
             "requires_unknown_root_cause",
             "is_error_recovery",
             "high_risk",
+            "budget_pressure",
         ):
             object.__setattr__(
                 self, name, bool(getattr(self, name)))
@@ -283,6 +285,7 @@ class StepRoutingSignals:
             is_error_recovery=bool(
                 raw.get("is_error_recovery", False)),
             high_risk=bool(raw.get("high_risk", False)),
+            budget_pressure=bool(raw.get("budget_pressure", False)),
             cache_epoch=str(raw.get("cache_epoch") or ""),
             task_family=str(raw.get("task_family") or ""),
             evidence_source=str(
@@ -303,6 +306,7 @@ class StepRoutingSignals:
                 self.requires_unknown_root_cause),
             "is_error_recovery": self.is_error_recovery,
             "high_risk": self.high_risk,
+            "budget_pressure": self.budget_pressure,
             "cache_epoch": self.cache_epoch,
             "task_family": self.task_family,
             "evidence_source": StepEvidenceSource(

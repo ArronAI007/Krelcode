@@ -7,6 +7,7 @@ from typing import Mapping, Optional
 
 from krelcode.decision.agent.pricing import estimate_cost
 from krelcode.contracts.application import TaskBudget
+from krelcode.contracts.degradation import MODEL_DEGRADATION_TOKEN_USAGE_RATIO
 from krelcode.contracts.budget import (
     BudgetAction,
     BudgetDimension,
@@ -61,6 +62,23 @@ class BudgetLedger:
 
     def set_tokens(self, total: int) -> None:
         self.usage[BudgetDimension.TOKENS] = max(0, int(total))
+
+    def total_tokens_used(self) -> int:
+        return int(self.usage[BudgetDimension.TOKENS]) + int(
+            self.retry_tokens_used)
+
+    def token_budget_ratio(self) -> Optional[float]:
+        limit = self.budget.max_tokens
+        if limit is None or limit <= 0:
+            return None
+        return self.total_tokens_used() / float(limit)
+
+    def should_degrade_model(
+        self,
+        threshold: float = MODEL_DEGRADATION_TOKEN_USAGE_RATIO,
+    ) -> bool:
+        ratio = self.token_budget_ratio()
+        return ratio is not None and ratio > threshold
 
     def retry_tokens_remaining(self) -> Optional[int]:
         """Remaining retry/reserve token budget for gateway recovery attempts."""
