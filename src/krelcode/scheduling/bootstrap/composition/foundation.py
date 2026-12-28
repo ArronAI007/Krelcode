@@ -18,6 +18,7 @@ from krelcode.decision.agent.prompts import prompt_authoring_enabled_from_config
 from krelcode.decision.agent.rules import RuleLoader
 from krelcode.execution.browser.runtime import BrowserOptions, BrowserRuntime
 from krelcode.config import load_managed_config
+from krelcode.contracts.degradation import apply_feature_degradation
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import RuntimeSnapshot, Tool, ToolContext
 from krelcode.core.context_events import ContextWarning
@@ -246,6 +247,16 @@ async def build_runtime_foundation(
                 source="compact_summary_model",
                 error=f"{summary_target.model}: {summary_target.error}"))
     sandbox = build_execution_sandbox(args, config, workspace_root)
+    degradation_profile = settings.runtime.degradation_profile
+    features, disabled_tools = apply_feature_degradation(
+        degradation_profile,
+        _configured_features(config),
+        _disabled_tools(config),
+    )
+    if degradation_profile != "normal":
+        log(
+            f"[degradation] profile={degradation_profile} "
+            f"core-based feature/tool reduction active")
     await announce_sandbox_degradation(bus, sandbox)
     tool_context = ToolContext(
         workspace_root=workspace_root,
@@ -254,8 +265,8 @@ async def build_runtime_foundation(
         runtime=RuntimeSnapshot(
             run_mode=resolve_run_mode(args),
             permission_mode=resolve_permission_mode(args, config, policy),
-            features=_configured_features(config),
-            disabled_tools=_disabled_tools(config),
+            features=features,
+            disabled_tools=disabled_tools,
             managed_tool_allowlist=(
                 frozenset(policy.allowed_tools) if policy.allowed_tools else None
             ),

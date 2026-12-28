@@ -3,8 +3,119 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from types import MappingProxyType
 from typing import Mapping
+
+
+class DegradationLevel(str, Enum):
+    """Ordered runtime degradation ladder (least disruptive first)."""
+
+    NORMAL = "normal"
+    MODEL_FALLBACK = "model_fallback"
+    FEATURE_REDUCTION = "feature_reduction"
+    HUMAN_APPROVAL = "human_approval"
+    STALE_CACHE = "stale_cache"
+    FAIL_CLOSED = "fail_closed"
+
+
+DEGRADATION_ORDER = tuple(DegradationLevel)
+
+
+@dataclass(frozen=True)
+class FeatureDegradationProfile:
+    """Runtime feature/tool reduction profile for L2 degradation."""
+
+    name: str
+    disabled_features: tuple[str, ...]
+    disabled_tools: tuple[str, ...]
+
+
+_OPTIONAL_FEATURES = (
+    "browser",
+    "web",
+    "notebook",
+    "database",
+    "database_migration",
+    "jobs",
+    "mcp",
+    "plugins",
+    "skills",
+    "lsp",
+    "subagent",
+    "workflow",
+)
+_OPTIONAL_TOOLS = (
+    "web_fetch",
+    "web_search",
+    "browser_open",
+    "browser_click",
+    "browser_snapshot",
+    "browser_download",
+    "browser_close",
+    "notebook_inspect",
+    "notebook_edit",
+    "notebook_create",
+    "job_start",
+    "job_output",
+    "job_list",
+    "job_kill",
+    "migration_inspect",
+    "migration_validate",
+    "migration_create",
+    "migration_action",
+    "spawn_agent",
+    "wait_agent",
+    "agent_send",
+    "agent_status",
+    "agent_cancel",
+)
+FEATURE_DEGRADATION_PROFILES: Mapping[str, FeatureDegradationProfile] = MappingProxyType({
+    "normal": FeatureDegradationProfile(
+        name="normal", disabled_features=(), disabled_tools=()),
+    "reduced": FeatureDegradationProfile(
+        name="reduced",
+        disabled_features=_OPTIONAL_FEATURES,
+        disabled_tools=_OPTIONAL_TOOLS,
+    ),
+    "minimal": FeatureDegradationProfile(
+        name="minimal",
+        disabled_features=(
+            *_OPTIONAL_FEATURES,
+            "memory",
+            "knowledge",
+            "code_execution",
+        ),
+        disabled_tools=(
+            *_OPTIONAL_TOOLS,
+            "load_skill",
+            "skill",
+            "tool_search",
+        ),
+    ),
+})
+
+
+def feature_degradation_profile(name: str) -> FeatureDegradationProfile:
+    normalized = str(name or "normal").strip().lower()
+    profile = FEATURE_DEGRADATION_PROFILES.get(normalized)
+    if profile is None:
+        raise ValueError(
+            f"未知 degradation_profile: {name!r} "
+            f"(可用: {', '.join(sorted(FEATURE_DEGRADATION_PROFILES))})")
+    return profile
+
+
+def apply_feature_degradation(
+    profile_name: str,
+    features: frozenset[str],
+    disabled_tools: frozenset[str],
+) -> tuple[frozenset[str], frozenset[str]]:
+    profile = feature_degradation_profile(profile_name)
+    return (
+        frozenset(features) - frozenset(profile.disabled_features),
+        frozenset(disabled_tools) | frozenset(profile.disabled_tools),
+    )
 
 
 @dataclass(frozen=True)
@@ -53,4 +164,12 @@ class DegradationDecision:
         }
 
 
-__all__ = ["DegradationDecision"]
+__all__ = [
+    "DEGRADATION_ORDER",
+    "DegradationDecision",
+    "DegradationLevel",
+    "FEATURE_DEGRADATION_PROFILES",
+    "FeatureDegradationProfile",
+    "apply_feature_degradation",
+    "feature_degradation_profile",
+]

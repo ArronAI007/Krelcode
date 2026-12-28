@@ -24,10 +24,12 @@ class LocalProviderHealth(ProviderHealthPort):
         *,
         failure_threshold: int = 3,
         cooldown_seconds: float = 30.0,
+        latency_threshold_ms: float = 0.0,
         clock: object | None = None,
     ) -> None:
         self.failure_threshold = max(1, int(failure_threshold))
         self.cooldown_seconds = max(0.0, float(cooldown_seconds))
+        self.latency_threshold_ms = max(0.0, float(latency_threshold_ms))
         self._clock = clock
         self._states: dict[str, _ProviderState] = {}
         self._lock = threading.RLock()
@@ -49,11 +51,21 @@ class LocalProviderHealth(ProviderHealthPort):
         with self._lock:
             state = self._states.setdefault(
                 str(provider or "").strip(), _ProviderState())
-            state.consecutive_failures = 0
             state.attempts += 1
             state.successes += 1
             state.total_latency_ms += max(0.0, float(latency_ms))
-            state.unavailable_until = 0.0
+            slow = (
+                self.latency_threshold_ms > 0
+                and float(latency_ms) > self.latency_threshold_ms
+            )
+            if slow:
+                state.consecutive_failures += 1
+                if state.consecutive_failures >= self.failure_threshold:
+                    state.unavailable_until = (
+                        self._now() + self.cooldown_seconds)
+            else:
+                state.consecutive_failures = 0
+                state.unavailable_until = 0.0
             state.last_observed_at = self._now()
 
     def record_failure(

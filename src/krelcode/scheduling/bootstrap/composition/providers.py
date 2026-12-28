@@ -7,7 +7,9 @@ from typing import Any, Callable, Dict, cast
 
 from krelcode.contracts.gateway_routing_policy import ModelRoutingMode
 from krelcode.core.errors import ConfigError
+from krelcode.core.settings import Settings
 from krelcode.core.messages import Message, ToolCall
+from krelcode.scheduling.gateway.health import LocalProviderHealth
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
 from krelcode.decision.llm.base import LLMProvider
@@ -97,6 +99,13 @@ def build_llm(
             )
             providers[provider_name] = provider_factory(target_settings)
         metrics = InMemoryGatewayMetrics()
+        gateway_settings = Settings.from_config(config).gateway
+        health = LocalProviderHealth(
+            failure_threshold=gateway_settings.provider_failure_threshold,
+            cooldown_seconds=gateway_settings.provider_cooldown_seconds,
+            latency_threshold_ms=(
+                gateway_settings.provider_latency_threshold_ms),
+        )
         gateway = gateway_factory(
             providers,
             default_provider=str(settings.provider),
@@ -104,6 +113,7 @@ def build_llm(
             model_routing_plans=plans,
             routing_mode=mode,
             metrics=metrics,
+            health=health,
             max_total_attempts=max(1, int(args.retries) + 1),
             max_attempts_per_target=1,
         )

@@ -438,6 +438,7 @@ retry_attempts = 1                    # 默认不重试
 retry_backoff_seconds = 0             # 指数退避基数
 retry_on_failure = false
 retry_on_timeout = false
+degradation_profile = "normal"      # normal / reduced（关闭可选能力）/ minimal（仅保核心能力）
 # progress_window = 8               # ProgressMonitor 观察窗口步数
 # progress_repeated_error_threshold = 3   # 同签名错误重复 N 次判定停滞
 # progress_no_fact_threshold = 4    # 连续 N 步无新事实判定无进展
