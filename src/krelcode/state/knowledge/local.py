@@ -502,13 +502,12 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             if document.asset is not None:
                 asset_allowed, asset_reason = document.asset.allows_identity(
                     principal_id=query.principal,
-                    organization_id=query.organization_id,
                     project_id=query.project_id,
                     session_id=query.session_id,
                     task_id=query.task_id,
                     require_scope_context=any((
                         query.principal, "",
-                        query.organization_id, query.project_id,
+                        "", query.project_id,
                         query.session_id, query.task_id,
                     )),
                 )
@@ -829,7 +828,6 @@ def _query_trace(query: KnowledgeQuery) -> str:
     payload = json.dumps({
         "query": query.query,
         "principal": query.principal,
-        "organization_id": query.organization_id,
         "project_id": query.project_id,
         "session_id": query.session_id,
         "task_id": query.task_id,

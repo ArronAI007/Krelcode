@@ -31,7 +31,6 @@ def search_entry_allowed(
     as_of: float | None,
     identity_filter: bool,
     principal_id: str = "",
-    organization_id: str = "",
     project_id: str = "",
     session_id: str = "",
     task_id: str = "",
@@ -46,7 +45,6 @@ def search_entry_allowed(
             return memory_asset_allowed(
                 entry,
                 principal_id=principal_id,
-                organization_id=organization_id,
                 project_id=project_id,
                 session_id=session_id,
                 task_id=task_id,
@@ -58,12 +56,11 @@ def search_entry_allowed(
     if identity_filter and asset is not None:
         allowed, _reason = asset.allows_identity(
             principal_id=principal_id,
-            organization_id=organization_id,
             project_id=project_id,
             session_id=session_id,
             task_id=task_id,
             require_scope_context=any((
-                principal_id, "", organization_id, project_id,
+                principal_id, project_id,
                 session_id, task_id,
             )),
         )

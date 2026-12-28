@@ -279,7 +279,6 @@ class SkillManager:
         available_dependencies: Optional[Iterable[str]] = None,
         model: str = "",
         principal_id: str = "",
-        organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
@@ -294,7 +293,6 @@ class SkillManager:
         self._runtime_model = str(model or "")
         self._runtime_identity = {
             "principal_id": str(principal_id or ""),
-            "organization_id": str(organization_id or ""),
             "project_id": str(project_id or ""),
             "session_id": str(session_id or ""),
             "task_id": str(task_id or ""),
@@ -308,7 +306,6 @@ class SkillManager:
         available_tools: Optional[Iterable[str]] = None,
         model: Optional[str] = None,
         principal_id: Optional[str] = None,
-        organization_id: Optional[str] = None,
         project_id: Optional[str] = None,
         session_id: Optional[str] = None,
         task_id: Optional[str] = None,
@@ -327,9 +324,7 @@ class SkillManager:
                 identity.get("principal_id", "")
                 if principal_id is None else principal_id),
             
-            organization_id=(
-                identity.get("organization_id", "")
-                if organization_id is None else organization_id),
+            
             project_id=(
                 identity.get("project_id", "")
                 if project_id is None else project_id),
@@ -360,7 +355,7 @@ class SkillManager:
             model=self._runtime_model,
             principal_id=identity.get("principal_id", ""),
             
-            organization_id=identity.get("organization_id", ""),
+            
             project_id=identity.get("project_id", ""),
             session_id=identity.get("session_id", ""),
             task_id=identity.get("task_id", ""),

@@ -844,7 +844,6 @@ class AgentGateway(AgentGatewayPort):
             principal_id = self.identity.principal_id
         return RuntimeIdentity(
             principal_id=principal_id,
-            organization_id=self.identity.organization_id,
             auth_method=(
                 verified.auth_method if verified is not None
                 else self.identity.auth_method

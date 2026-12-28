@@ -636,7 +636,6 @@ def _contract_metadata(
 def _identity_to_dict(identity: RuntimeIdentity) -> dict[str, object]:
     return {
         "principal_id": identity.principal_id,
-        "organization_id": identity.organization_id,
         "auth_method": identity.auth_method,
         "scopes": list(identity.scopes),
         "metadata": dict(identity.metadata),
@@ -647,7 +646,6 @@ def _identity_from_dict(raw: object) -> RuntimeIdentity:
     record = raw if isinstance(raw, Mapping) else {}
     return RuntimeIdentity(
         principal_id=str(record.get("principal_id") or "local"),
-        organization_id=str(record.get("organization_id") or ""),
         auth_method=str(record.get("auth_method") or "local"),
         scopes=_string_tuple(record.get("scopes")),
         metadata=_mapping(record.get("metadata")),

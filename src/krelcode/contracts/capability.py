@@ -37,7 +37,6 @@ class CapabilitySearchContext:
     """Governance inputs applied before relevance ranking and pagination."""
 
     principal_id: str = ""
-    organization_id: str = ""
     project_id: str = ""
     session_id: str = ""
     task_id: str = ""
@@ -48,7 +47,7 @@ class CapabilitySearchContext:
 
     def __post_init__(self) -> None:
         for name in (
-            "principal_id", "organization_id", "project_id",
+            "principal_id", "project_id",
             "session_id", "task_id",
         ):
             object.__setattr__(

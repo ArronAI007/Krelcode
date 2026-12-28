@@ -63,9 +63,9 @@ class LocalMemoryMetadataIndex:
                 INSERT INTO memories (
                     id, scope, kind, memory_type, memory_class, origin,
                     stability_layer, review_state, pinned, confidence,
-                    principal_id, organization_id, project_id,
+                    principal_id, project_id,
                     session_id, created_at, updated_at, payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     scope=excluded.scope,
                     kind=excluded.kind,
@@ -77,7 +77,6 @@ class LocalMemoryMetadataIndex:
                     pinned=excluded.pinned,
                     confidence=excluded.confidence,
                     principal_id=excluded.principal_id,
-                    organization_id=excluded.organization_id,
                     project_id=excluded.project_id,
                     session_id=excluded.session_id,
                     created_at=excluded.created_at,
@@ -96,7 +95,6 @@ class LocalMemoryMetadataIndex:
                     int(entry.pinned),
                     entry.confidence,
                     str(asset.user_id if asset is not None else ""),
-                    str(asset.organization_id if asset is not None else ""),
                     str(asset.project_id if asset is not None else ""),
                     str(asset.session_id if asset is not None else ""),
                     _timestamp(entry.created_at),
@@ -127,7 +125,6 @@ class LocalMemoryMetadataIndex:
         stability_layers: Sequence[MemoryStabilityLayer | str] = (),
         review_states: Sequence[MemoryReviewState | str] = (),
         principal_id: str = "",
-        organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
         limit: int = 10_000,
@@ -147,7 +144,6 @@ class LocalMemoryMetadataIndex:
                 values.extend(normalized)
         for column, value in (
             ("principal_id", principal_id),
-            ("organization_id", organization_id),
             ("project_id", project_id),
             ("session_id", session_id),
         ):
@@ -322,7 +318,6 @@ class LocalMemoryMetadataIndex:
                     pinned INTEGER NOT NULL DEFAULT 0,
                     confidence REAL NOT NULL DEFAULT 0,
                     principal_id TEXT NOT NULL DEFAULT '',
-                    organization_id TEXT NOT NULL DEFAULT '',
                     project_id TEXT NOT NULL DEFAULT '',
                     session_id TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL DEFAULT 0,

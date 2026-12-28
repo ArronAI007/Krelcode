@@ -171,7 +171,6 @@ class CatalogQuery:
     object_ids: tuple[str, ...] = ()
     kinds: tuple[str, ...] = ()
     statuses: tuple[str, ...] = ()
-    organization_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
     agent_id: str = ""
@@ -201,7 +200,7 @@ class CatalogQuery:
             )
         for name in (
             
-            "organization_id",
+            
             "project_id",
             "workspace_id",
             "agent_id",

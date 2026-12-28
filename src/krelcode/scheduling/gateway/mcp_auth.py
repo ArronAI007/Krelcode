@@ -183,11 +183,7 @@ class MCPCallerTokenAuthenticator:
         ).encode("utf-8")).hexdigest()
         return CallerIdentity(
             principal_id=subject,
-            organization_id=str(
-                claims.get("org_id")
-                or claims.get("organization_id")
-                or "",
-            ).strip(),
+            
             auth_method="mcp-jwt",
             authenticated=True,
             claims_digest=claims_digest,

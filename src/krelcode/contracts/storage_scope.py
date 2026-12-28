@@ -17,7 +17,7 @@ _DEFAULT_REQUIRED_FIELDS = (
 )
 _SCOPE_FIELDS = (
     
-    "organization_id",
+    
     "principal_id",
     "project_id",
     "workspace_id",
@@ -38,7 +38,6 @@ class StorageAccessScope:
     boundary.
     """
 
-    organization_id: str = ""
     principal_id: str = ""
     project_id: str = ""
     workspace_id: str = ""

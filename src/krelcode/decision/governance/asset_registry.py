@@ -48,7 +48,6 @@ class AssetDependencyGraph:
         asset_id: str,
         *,
         principal_id: str = "",
-        organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
@@ -58,12 +57,11 @@ class AssetDependencyGraph:
             return False, "asset-not-found", None
         allowed, reason = asset.allows_identity(
             principal_id=principal_id,
-            organization_id=organization_id,
             project_id=project_id,
             session_id=session_id,
             task_id=task_id,
             require_scope_context=any((
-                principal_id, "", organization_id, project_id,
+                principal_id, project_id,
                 session_id, task_id,
             )),
         )

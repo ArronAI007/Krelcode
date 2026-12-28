@@ -459,7 +459,6 @@ def _phase_from_mapping(raw: object) -> TaskPhaseDescriptor | None:
 def identity_to_mapping(identity: RuntimeIdentity) -> dict[str, object]:
     return {
         "principal_id": identity.principal_id,
-        "organization_id": identity.organization_id,
         "auth_method": identity.auth_method,
         "scopes": list(identity.scopes),
         "metadata": dict(identity.metadata),
@@ -472,7 +471,6 @@ def identity_from_mapping(raw: object) -> RuntimeIdentity:
     metadata = record.get("metadata")
     return RuntimeIdentity(
         principal_id=str(record.get("principal_id") or "local"),
-        organization_id=str(record.get("organization_id") or ""),
         auth_method=str(record.get("auth_method") or "local"),
         scopes=(
             tuple(str(item) for item in scopes)

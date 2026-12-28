@@ -31,7 +31,6 @@ def test_usage_attribution_keeps_auth_and_finance_dimensions_separate(
 ) -> None:
     attribution = UsageAttribution(
         principal_id="alice",
-        organization_id="org-a",
         project_id="project-stable",
         workspace_id="workspace-a",
         agent_id="agent-a",
@@ -188,7 +187,6 @@ def test_usage_attribution_survives_runtime_state_round_trip() -> None:
         "sdk", goal="implement")
     attribution = UsageAttribution(
         principal_id="alice",
-        organization_id="org-a",
         project_id="project-a",
         workspace_id="workspace-a",
         agent_id="agent-a",
@@ -202,7 +200,6 @@ def test_usage_attribution_survives_runtime_state_round_trip() -> None:
         application=request,
         identity=RuntimeIdentity(
             principal_id="alice",
-            organization_id="org-a",
         ),
         attribution=attribution,
     )

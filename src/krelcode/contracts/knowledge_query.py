@@ -34,7 +34,6 @@ class KnowledgeQuery:
     limit: int = 8
     scopes: tuple[KnowledgeScope, ...] = ()
     principal: str = "local"
-    organization_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
     agent_id: str = ""
@@ -63,7 +62,7 @@ class KnowledgeQuery:
             self, "tags", tuple(dict.fromkeys(str(item) for item in self.tags if str(item))))
         object.__setattr__(self, "principal", str(self.principal or "local"))
         for name in (
-            "organization_id", "project_id",
+            "project_id",
             "workspace_id", "agent_id", "execution_id",
             "session_id", "task_id",
         ):
@@ -91,14 +90,13 @@ class KnowledgeAccessScope:
     """Caller identity that must be applied before semantic scoring."""
 
     principal_id: str = "local"
-    organization_id: str = ""
     project_id: str = ""
     session_id: str = ""
     task_id: str = ""
 
     def __post_init__(self) -> None:
         for name in (
-            "principal_id", "organization_id",
+            "principal_id", 
             "project_id", "session_id", "task_id",
         ):
             object.__setattr__(
@@ -110,7 +108,6 @@ class KnowledgeAccessScope:
     def from_query(cls, query: "KnowledgeQuery") -> "KnowledgeAccessScope":
         return cls(
             principal_id=query.principal,
-            organization_id=query.organization_id,
             project_id=query.project_id,
             session_id=query.session_id,
             task_id=query.task_id,
@@ -126,13 +123,12 @@ class KnowledgeAccessScope:
             return True
         allowed, _reason = asset.allows_identity(
             principal_id=self.principal_id,
-            organization_id=self.organization_id,
             project_id=self.project_id,
             session_id=self.session_id,
             task_id=self.task_id,
             require_scope_context=any((
                 self.principal_id, "",
-                self.organization_id, self.project_id,
+                "", self.project_id,
                 self.session_id, self.task_id,
             )),
         )

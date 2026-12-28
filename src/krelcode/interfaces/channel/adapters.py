@@ -14,7 +14,6 @@ def repl_input_event(
     *,
     thread_id: str,
     external_user_id: str,
-    organization_id: str = "",
 ) -> ChannelInputEvent:
     kind = {
         InputKind.PROMPT: ChannelInputKind.MESSAGE,
@@ -39,7 +38,6 @@ def repl_input_event(
         sender=ChannelIdentity(
             "cli",
             external_user_id,
-            organization_id=organization_id,
         ),
         kind=kind,
         text=action.text,
@@ -56,13 +54,11 @@ def stream_json_input_event(
     channel_id: str = "stream-json",
     thread_id: str,
     external_user_id: str,
-    organization_id: str = "",
 ) -> Optional[ChannelInputEvent]:
     thread = ChannelThreadRef(channel_id, thread_id)
     sender = ChannelIdentity(
         channel_id,
         external_user_id,
-        organization_id=organization_id,
     )
     if isinstance(message, StreamUserMessage):
         attachments = tuple(

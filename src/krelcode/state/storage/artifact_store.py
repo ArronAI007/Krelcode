@@ -838,7 +838,6 @@ def _scope_allows_artifact(
         else str(provenance.get("agent_id") or "")
     )
     return scope.allows({
-        "organization_id": ref.metadata.get("organization_id", ""),
         "principal_id": ref.principal_id,
         "project_id": ref.project_id,
         "workspace_id": workspace_id,

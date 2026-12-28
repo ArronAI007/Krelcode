@@ -165,8 +165,7 @@ class KnowledgeDocument:
                     KnowledgeScope.SESSION: AssetScope.SESSION,
                 }[scope],
                 owner=self.owner,
-                organization_id=str(
-                    self.metadata.get("organization_id") or ""),
+                
                 project_id=str(self.metadata.get("project_id") or ""),
                 user_id=str(self.metadata.get("user_id") or ""),
                 session_id=str(self.metadata.get("session_id") or ""),

@@ -92,9 +92,6 @@ or document content; use the originating read/search tool for authorized data.
             if ctx.principal is not None else "local"
         )
         identity = {
-            "organization_id": str(
-                capability_metadata.get("organization_id", "")
-                if isinstance(capability_metadata, Mapping) else ""),
             "project_id": str(ctx.workspace_root.resolve()),
             "workspace_id": str(ctx.runtime.workspace_id or ""),
             "agent_id": str(getattr(capability, "agent_id", "") or ""),
@@ -213,7 +210,6 @@ or document content; use the originating read/search tool for authorized data.
             include_expired=bool(args.get("include_expired", False)),
             limit=int(args.get("limit") or 50),
             offset=int(args.get("offset") or 0),
-            organization_id=identity["organization_id"],
             project_id=identity["project_id"],
             workspace_id=identity["workspace_id"],
             agent_id=identity["agent_id"],
@@ -249,7 +245,6 @@ or document content; use the originating read/search tool for authorized data.
         entries = method(CatalogQuery(
             object_ids=(object_id,),
             limit=200,
-            organization_id=identity["organization_id"],
             project_id=identity["project_id"],
             workspace_id=identity["workspace_id"],
             agent_id=identity["agent_id"],
@@ -275,7 +270,6 @@ or document content; use the originating read/search tool for authorized data.
             page = tuple(query(CatalogQuery(
                 limit=200,
                 offset=offset,
-                organization_id=identity["organization_id"],
                 project_id=identity["project_id"],
                 workspace_id=identity["workspace_id"],
                 agent_id=identity["agent_id"],

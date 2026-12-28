@@ -133,7 +133,6 @@ class LocalStateObjectCatalog:
             return current
         visible = query_catalog((current,), CatalogQuery(
             object_ids=(current.object_id,),
-            organization_id=scope.organization_id,
             principal_id=scope.principal_id,
             project_id=scope.project_id,
             workspace_id=scope.workspace_id,

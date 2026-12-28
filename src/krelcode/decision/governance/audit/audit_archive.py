@@ -177,9 +177,6 @@ def audit_correlation(
             output[name] = text
     output.setdefault(
         "principal_id", str(record.get("principal") or "").strip())
-    organization = str(record.get("org") or "").strip()
-    if organization:
-        output.setdefault("organization_id", organization)
     output = {
         key: value for key, value in output.items() if value
     }
@@ -231,7 +228,6 @@ def _matches(
 def _scope_values(record: Mapping[str, object]) -> dict[str, str]:
     correlation = audit_correlation(record)
     return {
-        "organization_id": str(record.get("org") or ""),
         "principal_id": (
             correlation.get("principal_id")
             or str(record.get("principal") or "")),

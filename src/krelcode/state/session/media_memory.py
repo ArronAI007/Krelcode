@@ -657,8 +657,7 @@ def _scope_from_memory_entry(entry: MemoryEntry) -> StorageAccessScope:
     asset = entry.asset
     metadata = entry.metadata
     return StorageAccessScope(
-        organization_id=str(
-            asset.organization_id if asset is not None else ""),
+        
         principal_id=str(asset.user_id if asset is not None else ""),
         project_id=str(asset.project_id if asset is not None else ""),
         workspace_id=str(metadata.get("workspace_id") or ""),

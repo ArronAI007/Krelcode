@@ -76,13 +76,7 @@ class AcceptanceTurnMixin:
                 "local"
             ),
             
-            organization_id=str(
-                getattr(principal, "organization_id", "")
-                or (
-                    metadata.get("organization_id", "")
-                    if isinstance(metadata, Mapping) else ""
-                )
-            ),
+            
             project_id=stable_project_id(
                 self.tool_context.workspace_root,
                 str(metadata.get("project_id", ""))

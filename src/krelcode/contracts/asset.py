@@ -106,7 +106,6 @@ class AssetEnvelope:
     asset_type: str
     scope: AssetScope | str = AssetScope.SESSION
     owner: str = ""
-    organization_id: str = ""
     project_id: str = ""
     user_id: str = ""
     session_id: str = ""
@@ -129,7 +128,7 @@ class AssetEnvelope:
     def __post_init__(self) -> None:
         for name in (
             "asset_id", "asset_type", "owner", 
-            "organization_id", "project_id", "user_id", "session_id",
+            "project_id", "user_id", "session_id",
             "task_id", "version", "content_digest", "policy_version",
             "deletion_reason",
         ):
@@ -170,7 +169,6 @@ class AssetEnvelope:
         self,
         *,
         principal_id: str = "",
-        organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
@@ -179,7 +177,6 @@ class AssetEnvelope:
         if AssetStatus(self.status) is not AssetStatus.ACTIVE:
             return False, f"asset-{AssetStatus(self.status).value}"
         checks = (
-            ("organization", self.organization_id, organization_id),
             ("project", self.project_id, project_id),
             ("session", self.session_id, session_id),
             ("task", self.task_id, task_id),
@@ -198,7 +195,6 @@ class AssetEnvelope:
     def scope_identity_issues(self) -> tuple[str, ...]:
         scope = AssetScope(self.scope)
         required = {
-            AssetScope.ORGANIZATION: "organization_id",
             AssetScope.PROJECT: "project_id",
             AssetScope.USER: "user_id",
             AssetScope.SESSION: "session_id",
@@ -214,7 +210,7 @@ class AssetEnvelope:
         if parent_scope is AssetScope.GLOBAL:
             return True, ""
         if parent_scope is AssetScope.ORGANIZATION:
-            if self.organization_id != parent.organization_id:
+            if "" != "":
                 return False, "organization-mismatch"
         elif parent_scope is AssetScope.PROJECT:
             if self.project_id != parent.project_id:
@@ -244,7 +240,6 @@ class AssetEnvelope:
             asset_type=self.asset_type,
             scope=self.scope,
             owner=self.owner,
-            organization_id=self.organization_id,
             project_id=self.project_id,
             user_id=self.user_id,
             session_id=self.session_id,
@@ -272,7 +267,6 @@ class AssetEnvelope:
             "asset_type": self.asset_type,
             "scope": AssetScope(self.scope).value,
             "owner": self.owner,
-            "organization_id": self.organization_id,
             "project_id": self.project_id,
             "user_id": self.user_id,
             "session_id": self.session_id,
@@ -303,7 +297,6 @@ class AssetEnvelope:
             asset_type=str(raw.get("asset_type") or ""),
             scope=str(raw.get("scope") or AssetScope.SESSION.value),
             owner=str(raw.get("owner") or ""),
-            organization_id=str(raw.get("organization_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             user_id=str(raw.get("user_id") or ""),
             session_id=str(raw.get("session_id") or ""),

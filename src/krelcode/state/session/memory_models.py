@@ -602,8 +602,7 @@ class MemoryEntry:
                     MemoryScope.SESSION: AssetScope.SESSION,
                 }[scope],
                 owner=str(metadata.get("owner") or ""),
-                organization_id=str(
-                    metadata.get("organization_id") or ""),
+                
                 project_id=str(metadata.get("project_id") or ""),
                 user_id=(
                     str(metadata.get("user_id") or "")
@@ -842,7 +841,6 @@ def memory_asset_allowed(
     entry: MemoryEntry,
     *,
     principal_id: str = "",
-    organization_id: str = "",
     project_id: str = "",
     session_id: str = "",
     task_id: str = "",
@@ -858,12 +856,11 @@ def memory_asset_allowed(
         return True
     allowed, _reason = asset.allows_identity(
         principal_id=principal_id,
-        organization_id=organization_id,
         project_id=project_id,
         session_id=session_id,
         task_id=task_id,
         require_scope_context=any((
-            principal_id, "", organization_id, project_id,
+            principal_id, project_id,
             session_id, task_id,
         )),
     )

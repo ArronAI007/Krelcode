@@ -206,7 +206,6 @@ def test_runtime_task_persists_identity_release_and_sandbox_binding(
             "headless", goal="bound"),
         identity=RuntimeIdentity(
             principal_id="alice",
-            organization_id="org-a",
         ),
         harness_release=HarnessReleaseIdentity(
             release_id="runtime-1",

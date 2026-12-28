@@ -14,13 +14,11 @@ def stream_channel_event(
     channel_id: str,
     thread_id: str,
     external_user_id: str,
-    organization_id: str = "",
 ) -> Optional[ChannelInputEvent]:
     thread = ChannelThreadRef(channel_id, thread_id)
     sender = ChannelIdentity(
         channel_id,
         external_user_id,
-        organization_id=organization_id,
     )
     if isinstance(message, StreamUserMessage):
         attachments = tuple(

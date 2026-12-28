@@ -93,7 +93,6 @@ class ChannelIdentity:
 
     channel_id: str
     external_user_id: str
-    organization_id: str = ""
     display_name: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -102,7 +101,7 @@ class ChannelIdentity:
             "channel_id",
             "external_user_id",
             
-            "organization_id",
+            
             "display_name",
         ):
             object.__setattr__(
@@ -350,7 +349,6 @@ class ChannelBinding:
             "parent_thread_id": self.thread.parent_thread_id,
             "thread_metadata": dict(self.thread.metadata),
             "principal_id": self.principal.principal_id,
-            "organization_id": self.principal.organization_id,
             "session_id": self.session_id,
             "active_task_id": self.active_task_id,
             "event_cursor": self.event_cursor,
@@ -380,7 +378,6 @@ class ChannelBinding:
         thread_metadata = raw.get("thread_metadata")
         principal = RuntimeIdentity(
             principal_id=str(raw.get("principal_id") or "local"),
-            organization_id=str(raw.get("organization_id") or ""),
             auth_method="channel",
         )
         return cls(

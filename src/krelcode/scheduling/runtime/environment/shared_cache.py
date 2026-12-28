@@ -613,7 +613,6 @@ def _scope_allows_entry(
     metadata = entry.get("metadata")
     values = metadata if isinstance(metadata, Mapping) else {}
     return scope.allows({
-        "organization_id": values.get("organization_id", ""),
         "project_id": entry.get("project_id", ""),
         "principal_id": values.get("principal_id", ""),
         "workspace_id": values.get("workspace_id", ""),

@@ -26,7 +26,6 @@ class UsageAttribution:
     """
 
     principal_id: str = ""
-    organization_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
     agent_id: str = ""
@@ -42,7 +41,7 @@ class UsageAttribution:
         for name in (
             "principal_id",
             
-            "organization_id",
+            
             "project_id",
             "workspace_id",
             "agent_id",
@@ -91,7 +90,6 @@ class UsageAttribution:
         self,
         *,
         principal_id: str = "",
-        organization_id: str = "",
         project_id: str = "",
         workspace_id: str = "",
         agent_id: str = "",
@@ -107,7 +105,6 @@ class UsageAttribution:
         )
         return UsageAttribution(
             principal_id=principal_id or self.principal_id,
-            organization_id=organization_id or self.organization_id,
             project_id=project_id or self.project_id,
             workspace_id=workspace_id or self.workspace_id,
             agent_id=agent_id or self.agent_id,
@@ -130,7 +127,6 @@ class UsageAttribution:
     def to_dict(self) -> dict[str, str]:
         return {
             "principal_id": self.principal_id,
-            "organization_id": self.organization_id,
             "project_id": self.project_id,
             "workspace_id": self.workspace_id,
             "agent_id": self.agent_id,
@@ -149,7 +145,6 @@ class UsageAttribution:
             return cls()
         return cls(
             principal_id=str(raw.get("principal_id") or ""),
-            organization_id=str(raw.get("organization_id") or ""),
             project_id=str(raw.get("project_id") or ""),
             workspace_id=str(raw.get("workspace_id") or ""),
             agent_id=str(raw.get("agent_id") or ""),

@@ -83,11 +83,6 @@ def _metadata_visible(
     visibility = item.metadata_visibility
     if visibility is MetadataVisibility.PUBLIC:
         return True
-    if visibility is MetadataVisibility.ORGANIZATION:
-        return bool(
-            query.organization_id
-            and query.organization_id == _organization_id(item)
-        )
     if visibility is MetadataVisibility.PROJECT:
         return bool(
             query.project_id and query.project_id == item.project_id)
@@ -108,16 +103,6 @@ def _metadata_visible(
             *item.access_policy.allowed_principal_ids,
         }
     )
-
-
-def _organization_id(item: StateObjectManifest) -> str:
-    asset = item.resource_ref
-    if asset is not None and asset.metadata:
-        value = asset.metadata.get("organization_id")
-        if value:
-            return str(value)
-    value = item.metadata.get("organization_id")
-    return str(value or "")
 
 
 __all__ = ["query_catalog"]

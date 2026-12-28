@@ -228,8 +228,7 @@ class GatewayContext:
         )
         return UsageAttribution(
             principal_id=self.principal_id,
-            organization_id=str(
-                self.metadata.get("organization_id") or ""),
+            
             project_id=(
                 stable_project_id(
                     self.workspace_id or ".", self.project_id)

@@ -26,14 +26,13 @@ class RuntimeIdentity:
     """Task-scoped runtime identity."""
 
     principal_id: str = "local"
-    organization_id: str = ""
     auth_method: str = "local"
     scopes: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in (
-            "principal_id", "organization_id", "auth_method"):
+            "principal_id", "auth_method"):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(
@@ -55,7 +54,6 @@ class RuntimeIdentity:
     ) -> VerifiedPrincipal:
         return VerifiedPrincipal(
             principal_id=self.principal_id,
-            organization_id=self.organization_id,
             auth_method=self.auth_method,
             source=source,
             trust_domain=trust_domain,

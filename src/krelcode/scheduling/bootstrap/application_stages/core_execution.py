@@ -316,7 +316,6 @@ async def build_core_execution(
     principal_id = str(getattr(principal, "subject", "") or "local")
     runtime_identity = RuntimeIdentity(
         principal_id=principal_id,
-        organization_id=organization,
         auth_method=str(getattr(principal, "auth_method", "") or "local"),
     )
     harness_release = HarnessReleaseIdentity(

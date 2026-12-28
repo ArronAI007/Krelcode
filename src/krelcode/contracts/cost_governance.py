@@ -21,7 +21,6 @@ class CostCategory(str, Enum):
 @dataclass(frozen=True)
 class CostDimensions:
     principal_id: str = ""
-    organization_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
     agent_id: str = ""
@@ -37,7 +36,7 @@ class CostDimensions:
         for name in (
             
             "principal_id",
-            "organization_id",
+            
             "project_id",
             "workspace_id",
             "agent_id",
@@ -77,7 +76,6 @@ class CostDimensions:
     def to_dict(self) -> dict[str, str]:
         return {
             "principal_id": self.principal_id,
-            "organization_id": self.organization_id,
             "project_id": self.project_id,
             "workspace_id": self.workspace_id,
             "agent_id": self.agent_id,
@@ -97,7 +95,6 @@ class CostDimensions:
     ) -> "CostDimensions":
         return cls(
             principal_id=attribution.principal_id,
-            organization_id=attribution.organization_id,
             project_id=attribution.project_id,
             workspace_id=attribution.workspace_id,
             agent_id=attribution.agent_id,

@@ -497,7 +497,7 @@ def _scope_matches(
     if not scope_id or scope == AssetScope.GLOBAL.value:
         return True
     expected = {
-        "organization": context.organization_id,
+        "organization": "",
         "project": context.project_id,
         "user": context.principal_id,
         "session": context.session_id,
@@ -511,7 +511,6 @@ def _scope_id(
     metadata: Mapping[str, object],
 ) -> str:
     key = {
-        "organization": "organization_id",
         "project": "project_id",
         "user": "user_id",
         "session": "session_id",
@@ -524,7 +523,7 @@ def _asset_scope_id(asset: object | None) -> str:
     if not isinstance(asset, AssetEnvelope):
         return ""
     return {
-        AssetScope.ORGANIZATION: asset.organization_id,
+        AssetScope.ORGANIZATION: "",
         AssetScope.PROJECT: asset.project_id,
         AssetScope.USER: asset.user_id,
         AssetScope.SESSION: asset.session_id,

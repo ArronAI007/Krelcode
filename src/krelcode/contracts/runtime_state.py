@@ -337,7 +337,6 @@ class RuntimeTaskState:
                 "attribution",
                 UsageAttribution(
                     principal_id=self.attribution.principal_id,
-                    organization_id=self.attribution.organization_id,
                     project_id=self.attribution.project_id,
                     workspace_id=self.attribution.workspace_id,
                     agent_id=self.attribution.agent_id,

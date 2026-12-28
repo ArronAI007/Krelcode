@@ -53,10 +53,7 @@ def resolve_gateway_principal(
             "企业模式拒绝 principal/auth_method 的 local 回退")
     principal = VerifiedPrincipal(
         principal_id=principal_id or "local",
-        organization_id=(
-            str(context.metadata.get("organization_id") or "").strip()
-            or fallback.organization_id
-        ),
+        
         auth_method=auth_method or "local",
         source=(
             PrincipalVerificationSource.LOCAL
@@ -91,7 +88,6 @@ def verified_principal_from_caller(
     )
     return VerifiedPrincipal(
         principal_id=caller.principal_id,
-        organization_id=caller.organization_id,
         auth_method=caller.auth_method,
         source=source,
         trust_domain=str(caller.metadata.get("issuer") or "mcp"),

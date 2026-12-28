@@ -46,7 +46,6 @@ def _digest(value: object) -> str:
 @dataclass(frozen=True)
 class CallerIdentity:
     principal_id: str = ""
-    organization_id: str = ""
     auth_method: str = ""
     authenticated: bool = False
     claims_digest: str = ""
@@ -56,7 +55,7 @@ class CallerIdentity:
         for name in (
             "principal_id",
             
-            "organization_id",
+            
             "auth_method",
             "claims_digest",
         ):
@@ -76,7 +75,6 @@ class CallerIdentity:
     def identity_digest(self) -> str:
         return _digest({
             "principal_id": self.principal_id,
-            "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "authenticated": self.authenticated,
             "claims_digest": self.claims_digest,
@@ -85,7 +83,6 @@ class CallerIdentity:
     def to_dict(self) -> dict[str, object]:
         return {
             "principal_id": self.principal_id,
-            "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "authenticated": self.authenticated,
             "claims_digest": self.claims_digest,
@@ -96,7 +93,6 @@ class CallerIdentity:
     def audit_record(self) -> dict[str, object]:
         return {
             "principal_id": self.principal_id,
-            "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "authenticated": self.authenticated,
             "claims_digest": self.claims_digest,

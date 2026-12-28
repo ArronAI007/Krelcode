@@ -439,7 +439,7 @@ class _RuntimePrincipal:
 
     def __init__(self, identity: RuntimeIdentity) -> None:
         self.subject = identity.principal_id
-        self.issuer = identity.organization_id or ""
+        self.issuer = "" or ""
         self.display_name = identity.principal_id
         self.email_hash = ""
         self.expires_at = 0.0

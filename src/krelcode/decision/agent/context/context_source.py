@@ -52,7 +52,6 @@ class _MemoryStorePort(Protocol):
         self,
         *,
         principal_id: str = "",
-        organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
@@ -524,7 +523,6 @@ class MemoryContextSource:
         started = time.perf_counter()
         content, selected, topics = self.store.index_view(
             principal_id=request.principal.principal_id,
-            organization_id=request.principal.organization_id,
             project_id=request.project_id or str(request.workspace_root),
             session_id=request.session_id,
             task_id=request.task_id,

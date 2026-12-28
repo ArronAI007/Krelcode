@@ -456,11 +456,6 @@ class LLMGatewayBudgetMixin:
         @staticmethod
         def _budget_scopes(context: GatewayContext) -> tuple[BudgetScopeRef, ...]:
             scopes: list[BudgetScopeRef] = []
-            organization_id = str(
-                context.metadata.get("organization_id") or "").strip()
-            if organization_id:
-                scopes.append(BudgetScopeRef(
-                    BudgetScopeKind.ORGANIZATION, organization_id))
             if context.project_id:
                 scopes.append(BudgetScopeRef(
                     BudgetScopeKind.PROJECT, context.project_id))

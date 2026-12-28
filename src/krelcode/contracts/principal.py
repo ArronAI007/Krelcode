@@ -24,7 +24,6 @@ class VerifiedPrincipal:
     """One trusted policy subject after ingress authentication."""
 
     principal_id: str
-    organization_id: str = ""
     auth_method: str = ""
     source: PrincipalVerificationSource | str = (
         PrincipalVerificationSource.RUNTIME_CONTEXT)
@@ -38,7 +37,7 @@ class VerifiedPrincipal:
         for name in (
             "principal_id",
             
-            "organization_id",
+            
             "auth_method",
             "trust_domain",
             "claims_digest",
@@ -78,7 +77,6 @@ class VerifiedPrincipal:
     def identity_digest(self) -> str:
         payload = {
             "principal_id": self.principal_id,
-            "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "source": PrincipalVerificationSource(self.source).value,
             "trust_domain": self.trust_domain,
@@ -96,7 +94,6 @@ class VerifiedPrincipal:
     def to_dict(self) -> dict[str, object]:
         return {
             "principal_id": self.principal_id,
-            "organization_id": self.organization_id,
             "auth_method": self.auth_method,
             "source": PrincipalVerificationSource(self.source).value,
             "trust_domain": self.trust_domain,

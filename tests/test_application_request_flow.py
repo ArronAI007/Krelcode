@@ -118,7 +118,6 @@ def test_runtime_identity_is_bound_before_tool_execution(tmp_path: Path) -> None
         loop,
         runtime_identity=RuntimeIdentity(
             principal_id="alice",
-            organization_id="org-a",
             auth_method="oidc",
         ),
     )

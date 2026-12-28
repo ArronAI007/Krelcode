@@ -177,7 +177,6 @@ class ChangeCandidate:
     expires_at: float = 0.0
     asset_id: str = ""
     asset_scope: AssetScope | str | None = None
-    organization_id: str = ""
     project_id: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -202,7 +201,6 @@ class ChangeCandidate:
             "risk": risk.value,
             "asset_id": str(self.asset_id or "").strip(),
             "asset_scope": asset_scope.value if asset_scope is not None else "",
-            "organization_id": str(self.organization_id or "").strip(),
             "project_id": str(self.project_id or "").strip(),
             "artifacts": [dict(item) for item in artifacts],
             "evidence": [
@@ -227,8 +225,6 @@ class ChangeCandidate:
         object.__setattr__(self, "asset_id", str(self.asset_id or "").strip())
         object.__setattr__(self, "asset_scope", asset_scope)
         object.__setattr__(
-            self, "organization_id", str(self.organization_id or "").strip())
-        object.__setattr__(
             self, "project_id", str(self.project_id or "").strip())
         object.__setattr__(self, "candidate_id", candidate_id)
         object.__setattr__(
@@ -247,7 +243,6 @@ class ChangeCandidate:
             "asset_scope": (
                 self.asset_scope.value
                 if isinstance(self.asset_scope, AssetScope) else ""),
-            "organization_id": self.organization_id,
             "project_id": self.project_id,
         })
 
@@ -256,7 +251,6 @@ class ChangeCandidate:
             return ()
         scope = AssetScope(self.asset_scope)
         required = {
-            AssetScope.ORGANIZATION: "organization_id",
             AssetScope.PROJECT: "project_id",
         }.get(scope)
         if required and not str(getattr(self, required) or "").strip():
