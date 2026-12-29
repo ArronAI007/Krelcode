@@ -145,3 +145,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   满足时标记 BLOCKED（不再悬挂 pending），`workflow_failure_policy=fail_fast`
   取消全部其它在飞节点，`cancel_siblings` 仅取消失败节点同 parallel_group 兄弟，
   始终保留 partial result/checkpoint 证据并记录 cascade_decisions 指标。
+- `contracts/recovery.py` + `scheduling/runtime/capacity.py`：
+  `SystemIncidentMode` / `system_incident_snapshot()` / `incident_transition_allowed()`
+  定义 L5 全局事故状态机（normal→degraded/draining/manual/fail_closed，
+  draining/manual→recovering→normal，fail_closed 只能回 recovering）；draining/manual/
+  recovering/fail_closed 拒绝新准入，manual/recovering/fail_closed 抑制自动重试；
+  LocalCapacityController / LocalTaskRuntime 暴露 transition_incident / incident_snapshot
+  并写入 CapacitySnapshot.incident_mode/reason。

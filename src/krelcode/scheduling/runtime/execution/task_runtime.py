@@ -18,6 +18,10 @@ from itertools import count
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, cast
 
+from krelcode.contracts.recovery import (
+    SystemIncidentMode,
+    SystemIncidentSnapshot,
+)
 from krelcode.contracts.runtime_state import RuntimeLease, RuntimeTaskStatus, TaskRecoveryBundle, validate_task_status_transition, RuntimeTaskState
 from krelcode.contracts.runtime_task import DurabilityProfile, TaskPriority, RuntimeTask, TaskSubmission
 from krelcode.contracts.runtime_ports import RuntimeRecoveryProbePort, RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
@@ -436,6 +440,17 @@ class LocalTaskRuntime(
 
     def begin_drain(self) -> None:
         self.capacity.begin_drain()
+
+    def transition_incident(
+        self,
+        mode: SystemIncidentMode | str,
+        *,
+        reason: str = "",
+    ) -> SystemIncidentSnapshot:
+        return self.capacity.transition_incident(mode, reason=reason)
+
+    def incident_snapshot(self) -> SystemIncidentSnapshot:
+        return self.capacity.incident_snapshot()
 
     async def drain(self, timeout_seconds: float = 30.0) -> tuple[str, ...]:
         self.capacity.begin_drain()

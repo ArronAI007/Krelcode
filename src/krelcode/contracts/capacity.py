@@ -461,6 +461,8 @@ class CapacitySnapshot:
     created_at: float = field(default_factory=time.time)
     metadata: Mapping[str, object] = field(default_factory=dict)
     backpressure: BackpressureSnapshot | None = None
+    incident_mode: str = "normal"
+    incident_reason: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -515,6 +517,10 @@ class CapacitySnapshot:
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self, "incident_mode", str(self.incident_mode or "normal"))
+        object.__setattr__(
+            self, "incident_reason", str(self.incident_reason or ""))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -531,6 +537,8 @@ class CapacitySnapshot:
                 if self.backpressure is not None else None),
             "created_at": self.created_at,
             "metadata": dict(self.metadata),
+            "incident_mode": self.incident_mode,
+            "incident_reason": self.incident_reason,
         }
 
 

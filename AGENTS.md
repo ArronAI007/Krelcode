@@ -134,7 +134,11 @@ python -m build
 - **副作用优先于重试**：`side_effect_state` 为 committed/unknown 时禁止自动重试
   （unknown 转人工核对，committed 还需按领域规则升级/补偿）；
 - L1 自动重试仅允许显式纯只读/幂等且无 tool side effect、无审批 grant 的瞬时失败
-  （timeout/connection/rate_limited），写操作、用户交互和确定性错误一律交上层处理。
+  （timeout/connection/rate_limited），写操作、用户交互和确定性错误一律交上层处理；
+- L5 全局事故状态（normal/degraded/draining/manual/recovering/fail_closed）只能按
+  `incident_transition_allowed` 的有序路径升级/恢复；draining/manual/recovering/fail_closed
+  拒绝新任务准入，manual/recovering/fail_closed 抑制自动重试，禁止从 manual/fail_closed
+  直接跳回 normal。
 
 ## 3. 编码约束
 

@@ -357,15 +357,130 @@ def build_error_envelope(
     )
 
 
+
+
+class SystemIncidentMode(str, Enum):
+    """Global L5 incident mode governing admission and auto-retry."""
+
+    NORMAL = "normal"
+    DEGRADED = "degraded"
+    DRAINING = "draining"
+    MANUAL = "manual"
+    RECOVERING = "recovering"
+    FAIL_CLOSED = "fail_closed"
+
+
+class IncidentTransitionError(ValueError):
+    """An illegal global incident state transition was requested."""
+
+
+@dataclass(frozen=True)
+class SystemIncidentSnapshot:
+    mode: SystemIncidentMode | str
+    reason: str = ""
+    allow_new_admissions: bool = True
+    suppress_auto_retry: bool = False
+
+    def __post_init__(self) -> None:
+        mode = SystemIncidentMode(self.mode)
+        object.__setattr__(self, "mode", mode)
+        object.__setattr__(self, "reason", str(self.reason or "").strip())
+        object.__setattr__(
+            self, "allow_new_admissions",
+            bool(self.allow_new_admissions))
+        object.__setattr__(
+            self, "suppress_auto_retry",
+            bool(self.suppress_auto_retry))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "mode": SystemIncidentMode(self.mode).value,
+            "reason": self.reason,
+            "allow_new_admissions": self.allow_new_admissions,
+            "suppress_auto_retry": self.suppress_auto_retry,
+        }
+
+
+_INCIDENT_TRANSITIONS: Mapping[
+    SystemIncidentMode, frozenset[SystemIncidentMode]
+] = MappingProxyType({
+    SystemIncidentMode.NORMAL: frozenset({
+        SystemIncidentMode.DEGRADED,
+        SystemIncidentMode.DRAINING,
+        SystemIncidentMode.MANUAL,
+        SystemIncidentMode.FAIL_CLOSED,
+    }),
+    SystemIncidentMode.DEGRADED: frozenset({
+        SystemIncidentMode.NORMAL,
+        SystemIncidentMode.DRAINING,
+        SystemIncidentMode.MANUAL,
+        SystemIncidentMode.FAIL_CLOSED,
+    }),
+    SystemIncidentMode.DRAINING: frozenset({
+        SystemIncidentMode.MANUAL,
+        SystemIncidentMode.RECOVERING,
+        SystemIncidentMode.FAIL_CLOSED,
+    }),
+    SystemIncidentMode.MANUAL: frozenset({
+        SystemIncidentMode.RECOVERING,
+        SystemIncidentMode.FAIL_CLOSED,
+    }),
+    SystemIncidentMode.RECOVERING: frozenset({
+        SystemIncidentMode.NORMAL,
+        SystemIncidentMode.FAIL_CLOSED,
+    }),
+    SystemIncidentMode.FAIL_CLOSED: frozenset({
+        SystemIncidentMode.RECOVERING,
+    }),
+})
+
+
+def incident_transition_allowed(
+    current: SystemIncidentMode | str,
+    target: SystemIncidentMode | str,
+) -> bool:
+    source = SystemIncidentMode(current)
+    destination = SystemIncidentMode(target)
+    return (
+        source is destination
+        or destination in _INCIDENT_TRANSITIONS[source]
+    )
+
+
+def system_incident_snapshot(
+    mode: SystemIncidentMode | str,
+    reason: str = "",
+) -> SystemIncidentSnapshot:
+    resolved = SystemIncidentMode(mode)
+    return SystemIncidentSnapshot(
+        mode=resolved,
+        reason=reason,
+        allow_new_admissions=resolved in {
+            SystemIncidentMode.NORMAL,
+            SystemIncidentMode.DEGRADED,
+        },
+        suppress_auto_retry=resolved in {
+            SystemIncidentMode.MANUAL,
+            SystemIncidentMode.RECOVERING,
+            SystemIncidentMode.FAIL_CLOSED,
+        },
+    )
+
+
 __all__ = [
     "ErrorAction",
     "ErrorEnvelope",
     "ErrorLayer",
     "FailureClass",
+    "IncidentTransitionError",
     "RecoveryDecision",
     "RecoveryStrategy",
     "Repairability",
     "SideEffectState",
+    "SystemIncidentMode",
+    "SystemIncidentSnapshot",
     "build_error_envelope",
     "failure_owner",
+    "incident_transition_allowed",
+    "system_incident_snapshot",
 ]

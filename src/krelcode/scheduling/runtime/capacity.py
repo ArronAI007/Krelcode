@@ -10,6 +10,13 @@ from typing import Mapping, Sequence
 
 from krelcode.contracts.capacity import CapacityDecision, CapacityReasonCode, CapacityResourceSnapshot, CapacitySnapshot, BackpressureMode, BackpressureSnapshot, PrewarmPoolSpec, TaskReadyStage, TaskReadyTimeline, TaskSchedulingClass
 from krelcode.contracts.concurrency import FairnessMetrics
+from krelcode.contracts.recovery import (
+    IncidentTransitionError,
+    SystemIncidentMode,
+    SystemIncidentSnapshot,
+    incident_transition_allowed,
+    system_incident_snapshot,
+)
 
 
 @dataclass(frozen=True)
@@ -80,6 +87,8 @@ class LocalCapacityController:
         self.limits = limits or CapacityLimits()
         self._lock = threading.RLock()
         self._drain_state = "serving"
+        self._incident_mode = SystemIncidentMode.NORMAL
+        self._incident_reason = ""
         self._timelines: dict[str, TaskReadyTimeline] = {}
         self._admitted = 0
         self._rejected = 0
@@ -101,14 +110,62 @@ class LocalCapacityController:
         with self._lock:
             return self._storage_pressure
 
+    @property
+    def incident_mode(self) -> SystemIncidentMode:
+        with self._lock:
+            return self._incident_mode
+
+    def incident_snapshot(self) -> SystemIncidentSnapshot:
+        with self._lock:
+            return system_incident_snapshot(
+                self._incident_mode, self._incident_reason)
+
+    def transition_incident(
+        self,
+        mode: SystemIncidentMode | str,
+        *,
+        reason: str = "",
+    ) -> SystemIncidentSnapshot:
+        target = SystemIncidentMode(mode)
+        with self._lock:
+            if not incident_transition_allowed(
+                self._incident_mode, target
+            ):
+                raise IncidentTransitionError(
+                    f"illegal incident transition: "
+                    f"{self._incident_mode.value} -> {target.value}")
+            self._incident_mode = target
+            self._incident_reason = str(reason or "").strip()
+            if target is SystemIncidentMode.DRAINING:
+                self._drain_state = "draining"
+            elif target in {
+                SystemIncidentMode.MANUAL,
+                SystemIncidentMode.RECOVERING,
+                SystemIncidentMode.FAIL_CLOSED,
+            }:
+                self._drain_state = "closed"
+            elif target in {
+                SystemIncidentMode.NORMAL,
+                SystemIncidentMode.DEGRADED,
+            }:
+                self._drain_state = "serving"
+            return system_incident_snapshot(
+                self._incident_mode, self._incident_reason)
+
     def begin_drain(self) -> None:
         with self._lock:
             if self._drain_state != "closed":
                 self._drain_state = "draining"
+                self._incident_mode = SystemIncidentMode.DRAINING
+                self._incident_reason = (
+                    self._incident_reason or "drain requested")
 
     def mark_closed(self) -> None:
         with self._lock:
             self._drain_state = "closed"
+            self._incident_mode = SystemIncidentMode.FAIL_CLOSED
+            self._incident_reason = (
+                self._incident_reason or "runtime closed")
 
     def update_storage_pressure(self, pressure: float) -> None:
         with self._lock:
@@ -129,6 +186,22 @@ class LocalCapacityController:
         queue_wait_p99_ms: float = 0.0,
     ) -> CapacityDecision:
         with self._lock:
+            incident = system_incident_snapshot(
+                self._incident_mode, self._incident_reason)
+            if not incident.allow_new_admissions:
+                reason_code = (
+                    CapacityReasonCode.DRAINING
+                    if self._incident_mode is SystemIncidentMode.DRAINING
+                    else CapacityReasonCode.CLOSED
+                )
+                return self._reject(
+                    task_id,
+                    reason_code,
+                    "incident",
+                    active,
+                    queued,
+                    ready,
+                )
             if self._drain_state == "draining":
                 return self._reject(
                     task_id,
@@ -375,6 +448,8 @@ class LocalCapacityController:
                         self.p99(self._queue_samples)),
                 ),
                 bottlenecks=bottlenecks,
+                incident_mode=self._incident_mode.value,
+                incident_reason=self._incident_reason,
             )
 
     def completion_rate_per_second(self) -> float:
