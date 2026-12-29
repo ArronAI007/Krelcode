@@ -6,15 +6,25 @@ from krelcode.core.layout import WorkspaceLayout
 import os
 import re
 import shutil
+import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import (
     Callable, Iterable, List, Mapping, Optional, Sequence, Tuple, cast,
 )
 
-from krelcode.contracts.environment import ContainerSessionPolicy
+from krelcode.contracts.environment import (
+    ContainerSessionPolicy,
+    ContainerSessionRef,
+    ContainerSessionState,
+)
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.core.process import ProcessIsolationKwargs, ProcessPlatform
+from krelcode.core.process import (
+    ProcessIsolationKwargs,
+    ProcessPlatform,
+    current_process_platform,
+)
 
 
 class SandboxRuntimePolicy:
@@ -397,7 +407,166 @@ def _bounded_directory_size(root: Path, *, limit_bytes: int) -> int:
     return total
 
 
-__all__ = ["SandboxRuntimePolicy"]
+
+
+@dataclass(frozen=True)
+class ContainerRunResult:
+    """Captured output of one container CLI/exec invocation."""
+
+    exit_code: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+class ContainerSessionError(RuntimeError):
+    """A persistent container session command failed."""
+
+
+def _run_container_cli(
+    argv: List[str],
+    timeout: float,
+) -> ContainerRunResult:
+    try:
+        completed = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ContainerSessionError(
+            f"container command timed out after {timeout:g}s: {argv[:2]}")
+    except OSError as exc:
+        raise ContainerSessionError(f"container command failed: {exc}")
+    return ContainerRunResult(
+        exit_code=int(completed.returncode or 0),
+        stdout=str(completed.stdout or ""),
+        stderr=str(completed.stderr or ""),
+    )
+
+
+class ContainerSessionManager:
+    """Start, exec, inspect and clean up one task-scoped container session.
+
+    Uses the same argv policy as ``ExecutionSandbox``. The CLI runner is
+    injectable so container lifecycle can be tested without Docker. The named
+    workspace volume is retained by default when a session is stopped so a
+    crashed task can recreate the container and reattach the same filesystem.
+    """
+
+    def __init__(
+        self,
+        runtime_policy: SandboxRuntimePolicy,
+        *,
+        platform: ProcessPlatform | None = None,
+        runner: CompatibilityRunner | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        self.runtime_policy = runtime_policy
+        self.platform = platform or current_process_platform()
+        self._runner = runner or _run_container_cli
+        self.timeout = max(0.1, float(timeout))
+
+    def start(
+        self,
+        policy: ContainerSessionPolicy,
+        *,
+        network_allowed: bool = False,
+        labels: Mapping[str, str] | None = None,
+        environment_id: str = "",
+        session_id: str = "",
+    ) -> ContainerSessionRef:
+        argv = self.runtime_policy.container_session_run_argv(
+            policy,
+            platform=self.platform,
+            network_allowed=network_allowed,
+            labels=labels,
+        )
+        result = self._runner(argv, self.timeout)
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                "container session start failed: "
+                f"exit={result.exit_code} {result.stderr.strip()[:500]}")
+        container_id = result.stdout.strip()
+        resolved_session_id = (
+            str(session_id or policy.metadata.get("session_id") or "")
+            or policy.container_name)
+        return ContainerSessionRef(
+            session_id=resolved_session_id,
+            environment_id=str(environment_id or ""),
+            container_name=policy.container_name,
+            workspace_volume=policy.workspace_volume,
+            workspace_mount=policy.workspace_mount or "/workspace",
+            image_reference=policy.image_reference,
+            image_digest=policy.image_digest,
+            state=ContainerSessionState.RUNNING,
+            task_id=str(policy.metadata.get("task_id") or ""),
+            metadata={
+                "container_id": container_id,
+                "labels": dict(labels or {}),
+            },
+        )
+
+    def exec(
+        self,
+        ref: ContainerSessionRef,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        timeout: float | None = None,
+    ) -> ContainerRunResult:
+        command = self.runtime_policy.container_session_exec_argv(
+            ref.container_name,
+            argv,
+            cwd=str(cwd or ref.workspace_mount or "/workspace"),
+            platform=self.platform,
+        )
+        return self._runner(
+            command,
+            self.timeout if timeout is None else max(0.1, float(timeout)),
+        )
+
+    def inspect(self, ref: ContainerSessionRef) -> ContainerRunResult:
+        return self._runner(
+            self.runtime_policy.container_session_inspect_argv(
+                ref.container_name),
+            self.timeout,
+        )
+
+    def cleanup(
+        self,
+        ref: ContainerSessionRef,
+        *,
+        remove_volume: bool = False,
+    ) -> tuple[ContainerRunResult, ...]:
+        commands = self.runtime_policy.container_session_cleanup_argv(
+            ref.container_name,
+            ref.workspace_volume,
+            remove_volume=remove_volume,
+        )
+        results: list[ContainerRunResult] = []
+        for command in commands:
+            result = self._runner(command, self.timeout)
+            results.append(result)
+            if result.exit_code != 0:
+                raise ContainerSessionError(
+                    "container session cleanup failed: "
+                    f"exit={result.exit_code} {result.stderr.strip()[:500]}")
+        return tuple(results)
+
+
+CompatibilityRunner = Callable[[List[str], float], ContainerRunResult]
+
+
+
+__all__ = [
+    "ContainerRunResult",
+    "ContainerSessionError",
+    "ContainerSessionManager",
+    "SandboxRuntimePolicy",
+]
 
 
 def _layout(root: Path) -> WorkspaceLayout:

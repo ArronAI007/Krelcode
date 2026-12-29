@@ -173,4 +173,8 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `SandboxRuntimePolicy` 提供持久容器 `run --detach --name ... --volume
   named_volume:/workspace:rw`（无 `--rm`、只读 rootfs、cap-drop、资源限制、network
   与 labels）、`exec`、`inspect`、`cleanup`（默认删容器保留命名卷，显式可删卷）
-  命令构造器，供后续 run_command/session manager 接线使用。
+  命令构造器；
+  `ContainerSessionManager`（可注入 runner）提供 start/exec/inspect/cleanup 实际
+  生命周期操作，start 返回 `ContainerSessionRef(state=running, container_id)`，
+  cleanup 默认保留命名卷，启动/清理失败显式抛 `ContainerSessionError`，供后续
+  run_command/EnvironmentLifecycleDriver 接线使用。

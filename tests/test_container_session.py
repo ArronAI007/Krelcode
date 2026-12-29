@@ -17,7 +17,12 @@ from krelcode.contracts.environment import (
 )
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.process import current_process_platform
-from krelcode.execution.safety.sandbox_runtime import SandboxRuntimePolicy
+from krelcode.execution.safety.sandbox_runtime import (
+    ContainerRunResult,
+    ContainerSessionError,
+    ContainerSessionManager,
+    SandboxRuntimePolicy,
+)
 
 
 def _contract() -> EnvironmentContract:
@@ -151,3 +156,80 @@ def test_disabled_or_incomplete_container_session_rejected() -> None:
     with pytest.raises(ValueError, match="不能为空"):
         runtime.container_session_exec_argv(
             "", ["true"], platform=current_process_platform())
+
+
+def test_container_session_manager_lifecycle_and_volume_retention(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    calls: list[tuple[list[str], float]] = []
+
+    def fake_runner(argv, timeout):
+        calls.append((list(argv), timeout))
+        if argv[1:2] == ["run"]:
+            return ContainerRunResult(0, stdout="container-id-1\n")
+        if argv[1:2] == ["exec"]:
+            return ContainerRunResult(0, stdout="exec-output\n")
+        return ContainerRunResult(0)
+
+    manager = ContainerSessionManager(
+        SandboxRuntimePolicy(SandboxResourceLimits(memory_mb=64)),
+        runner=fake_runner,
+    )
+    policy = ContainerSessionPolicy(
+        enabled=True,
+        container_name="krelcode-task-1",
+        workspace_volume="krelcode-ws-task-1",
+        workspace_mount="/workspace",
+        image_reference="python:3.12-slim",
+        metadata={"task_id": "task-1", "session_id": "session-1"},
+    )
+    ref = manager.start(
+        policy, environment_id="env-1", labels={"krelcode.test": "1"})
+    assert ref.container_name == "krelcode-task-1"
+    assert ref.workspace_volume == "krelcode-ws-task-1"
+    assert ref.task_id == "task-1"
+    assert ref.state.value == "running"
+    assert ref.metadata["container_id"] == "container-id-1"
+    assert calls[0][0][:2] == ["/usr/bin/docker", "run"]
+    assert "--detach" in calls[0][0]
+    assert "--rm" not in calls[0][0]
+
+    output = manager.exec(ref, ["python", "-V"])
+    assert output.stdout == "exec-output\n"
+    assert calls[1][0][:2] == ["/usr/bin/docker", "exec"]
+    assert calls[1][0][-2:] == ["python", "-V"]
+
+    cleanup = manager.cleanup(ref)
+    assert len(cleanup) == 1
+    assert calls[2][0] == [
+        "/usr/bin/docker", "rm", "-f", "krelcode-task-1"]
+    remove_both = manager.cleanup(ref, remove_volume=True)
+    assert len(remove_both) == 2
+    assert calls[3][0] == [
+        "/usr/bin/docker", "rm", "-f", "krelcode-task-1"]
+    assert calls[4][0] == [
+        "/usr/bin/docker", "volume", "rm", "krelcode-ws-task-1"]
+
+
+def test_container_session_manager_reports_start_failure(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    manager = ContainerSessionManager(
+        SandboxRuntimePolicy(SandboxResourceLimits()),
+        runner=lambda argv, timeout: ContainerRunResult(
+            125, stderr="daemon unavailable"),
+    )
+    policy = ContainerSessionPolicy(
+        enabled=True,
+        container_name="krelcode-task-x",
+        workspace_volume="krelcode-ws-x",
+        workspace_mount="/workspace",
+    )
+    with pytest.raises(ContainerSessionError, match="start failed"):
+        manager.start(policy)
