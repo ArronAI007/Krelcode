@@ -386,6 +386,7 @@ class PersistencePolicy:
     mode: PersistenceMode | str = PersistenceMode.TASK
     snapshot_on_start: bool = False
     snapshot_on_complete: bool = False
+    snapshot_on_failure: bool = True
     retain_workspace: bool = True
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -396,6 +397,8 @@ class PersistencePolicy:
         object.__setattr__(
             self, "snapshot_on_complete", bool(self.snapshot_on_complete))
         object.__setattr__(
+            self, "snapshot_on_failure", bool(self.snapshot_on_failure))
+        object.__setattr__(
             self, "retain_workspace", bool(self.retain_workspace))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -405,6 +408,7 @@ class PersistencePolicy:
             "mode": PersistenceMode(self.mode).value,
             "snapshot_on_start": self.snapshot_on_start,
             "snapshot_on_complete": self.snapshot_on_complete,
+            "snapshot_on_failure": self.snapshot_on_failure,
             "retain_workspace": self.retain_workspace,
             "metadata": dict(self.metadata),
         }
@@ -416,6 +420,7 @@ class PersistencePolicy:
             snapshot_on_start=bool(raw.get("snapshot_on_start", False)),
             snapshot_on_complete=bool(
                 raw.get("snapshot_on_complete", False)),
+            snapshot_on_failure=bool(raw.get("snapshot_on_failure", True)),
             retain_workspace=bool(raw.get("retain_workspace", True)),
             metadata=_mapping(raw.get("metadata")),
         )
@@ -424,7 +429,10 @@ class PersistencePolicy:
 @dataclass(frozen=True)
 class CleanupPolicy:
     on_success: CleanupMode | str = CleanupMode.ON_SUCCESS
-    on_failure: CleanupMode | str = CleanupMode.ON_TERMINAL
+    # Failed/crashed task workspaces are retained by default for debugging,
+    # diff inspection and resumable recovery; explicit policies may still opt
+    # into ON_TERMINAL/IMMEDIATE when retention is not wanted.
+    on_failure: CleanupMode | str = CleanupMode.KEEP
     revoke_secrets: bool = True
     require_artifact_transfer: bool = True
     retain_days: int = 0
@@ -461,7 +469,7 @@ class CleanupPolicy:
             on_success=str(
                 raw.get("on_success") or CleanupMode.ON_SUCCESS.value),
             on_failure=str(
-                raw.get("on_failure") or CleanupMode.ON_TERMINAL.value),
+                raw.get("on_failure") or CleanupMode.KEEP.value),
             revoke_secrets=bool(raw.get("revoke_secrets", True)),
             require_artifact_transfer=bool(
                 raw.get("require_artifact_transfer", True)),

@@ -312,3 +312,79 @@ def test_lifecycle_records_are_projected_to_typed_agent_events(
         for event in received
     )
     assert all(event.task_id == "task-events" for event in received)
+
+
+def test_failure_retains_workspace_and_failure_snapshot_by_default(
+    tmp_path: Path,
+) -> None:
+    assert CleanupPolicy().on_failure is CleanupMode.KEEP
+    assert PersistencePolicy().snapshot_on_failure is True
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "tracked.py").write_text("original")
+    provisioner = LocalEnvironmentProvisioner(
+        workspace,
+        sandbox=ExecutionSandbox(
+            workspace,
+            backend="static",
+            network=False,
+            resource_limits=SandboxResourceLimits(
+                cpu_seconds=30,
+                memory_mb=512,
+                storage_mb=100,
+                process_limit=32,
+            ),
+        ),
+        state_root=tmp_path / ".krelcode" / "environments",
+    )
+    artifacts = LocalArtifactStore(tmp_path / ".krelcode" / "artifacts")
+    lifecycle = EnvironmentLifecycleDriver(
+        provisioner,
+        artifact_store=artifacts,
+        workspace_root=workspace,
+    )
+    contract = EnvironmentContract(
+        environment_id="test-failure-retain",
+        kind=EnvironmentKind.ISOLATED_WORKSPACE,
+        image=EnvironmentImage(),
+        network=NetworkPolicy(
+            mode=NetworkMode.DENY,
+            require_enforcement=False,
+        ),
+        resources=EnvironmentResourceLimits(
+            cpu_seconds=30,
+            memory_mb=512,
+            storage_mb=100,
+            process_limit=32,
+        ),
+        cleanup=CleanupPolicy(
+            on_success=CleanupMode.ON_SUCCESS,
+            on_failure=CleanupMode.KEEP,
+        ),
+        persistence=PersistencePolicy(
+            snapshot_on_start=True,
+            snapshot_on_complete=False,
+            snapshot_on_failure=True,
+        ),
+    )
+
+    async def scenario():
+        lease = await lifecycle.start(
+            contract, task_id="task-failure", session_id="session-1")
+        debug_file = Path(lease.instance.workspace_root) / "debug.txt"
+        debug_file.write_text("crash evidence")
+        completion = await lifecycle.finish(
+            lease, success=False, actor="test")
+        return lease, completion
+
+    lease, completion = asyncio.run(scenario())
+    assert completion.disposed is False
+    assert completion.snapshot_id
+    assert completion.snapshot_ref is not None
+    assert completion.snapshot_ref.purpose == "task_failure"
+    assert (Path(lease.instance.workspace_root) / "debug.txt").read_text() == (
+        "crash evidence")
+    assert Path(completion.snapshot_ref.path).is_dir()
+    assert (
+        Path(completion.snapshot_ref.path) / "debug.txt"
+    ).read_text() == "crash evidence"

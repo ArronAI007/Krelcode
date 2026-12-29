@@ -68,11 +68,12 @@ def build_task_environment_contract(
             mode=base.persistence.mode,
             snapshot_on_start=True,
             snapshot_on_complete=True,
+            snapshot_on_failure=True,
             retain_workspace=base.persistence.retain_workspace,
         ),
         cleanup=CleanupPolicy(
             on_success=CleanupMode.KEEP,
-            on_failure=CleanupMode.ON_TERMINAL,
+            on_failure=CleanupMode.KEEP,
             revoke_secrets=True,
             require_artifact_transfer=True,
         ),

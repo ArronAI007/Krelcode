@@ -154,3 +154,15 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   recovering/fail_closed 拒绝新准入，manual/recovering/fail_closed 抑制自动重试；
   LocalCapacityController / LocalTaskRuntime 暴露 transition_incident / incident_snapshot
   并写入 CapacitySnapshot.incident_mode/reason。
+
+## 任务工作区失败保留（P0）
+
+- `contracts/environment_models.py`：`CleanupPolicy.on_failure` 默认改为 `KEEP`（显式
+  `ON_TERMINAL/IMMEDIATE` 仍可关闭），`PersistencePolicy` 新增 `snapshot_on_failure=True`；
+- `scheduling/runtime/environment/lifecycle.py`：成功时按 `snapshot_on_complete` 快照，
+  失败/崩溃时按 `snapshot_on_failure` 生成 `task_failure` 快照并保留工作区；快照记录由
+  `runtime_environment_finish.py` 写入 workspace continuation、task state 的
+  `workspace_snapshot_id`、object reference 与 recovery bundle；
+- `scheduling/runtime/environment/templates.py`：任务环境模板失败时保持工作区与快照；
+- 目的：失败现场可 diff/调试/恢复，成功环境仍可按 `CleanupMode` 清理；孤儿环境由
+  `EnvironmentReaper` / storage retention 机制回收。

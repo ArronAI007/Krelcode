@@ -421,13 +421,22 @@ class EnvironmentLifecycleDriver:
                 )
                 raise
             warnings.append(str(exc))
-        should_snapshot = (
-            lease.contract.persistence.snapshot_on_complete
-            if capture_snapshot is None else capture_snapshot
-        )
+        if capture_snapshot is None:
+            persistence = lease.contract.persistence
+            should_snapshot = (
+                persistence.snapshot_on_complete
+                if success else persistence.snapshot_on_failure
+            )
+        else:
+            should_snapshot = capture_snapshot
         if should_snapshot:
             snapshot_started = time.perf_counter()
-            snapshot = await self.provisioner.snapshot(instance.instance_id)
+            snapshot = await self.provisioner.snapshot(
+                instance.instance_id,
+                purpose=(
+                    "task_completion" if success else "task_failure"),
+                created_by="environment.lifecycle",
+            )
             snapshot_id = snapshot.snapshot_id
             snapshot_ref = snapshot
             await self.events.emit_async(

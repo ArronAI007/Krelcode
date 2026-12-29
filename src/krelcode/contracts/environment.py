@@ -414,7 +414,15 @@ class EnvironmentRuntimePort(Protocol):
 
     def inspect(self, instance_id: str) -> EnvironmentInstance: ...
 
-    async def snapshot(self, instance_id: str) -> EnvironmentSnapshotRef: ...
+    async def snapshot(
+        self,
+        instance_id: str,
+        *,
+        purpose: str = "",
+        created_by: str = "",
+        dependency_lock_digest: str = "",
+        external_state: Mapping[str, object] | None = None,
+    ) -> EnvironmentSnapshotRef: ...
 
     async def restore(
         self,
