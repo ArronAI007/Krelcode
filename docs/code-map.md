@@ -176,5 +176,11 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   命令构造器；
   `ContainerSessionManager`（可注入 runner）提供 start/exec/inspect/cleanup 实际
   生命周期操作，start 返回 `ContainerSessionRef(state=running, container_id)`，
-  cleanup 默认保留命名卷，启动/清理失败显式抛 `ContainerSessionError`，供后续
-  run_command/EnvironmentLifecycleDriver 接线使用。
+  cleanup 默认保留命名卷，启动/清理失败显式抛 `ContainerSessionError`；
+- 已接入 `EnvironmentLifecycleDriver`（contract metadata
+  `persistent_container_session=true` 时启动，成功按 `remove_on_success` 清理，
+  失败按 `retain_on_failure` stop 保留现场并更新 instance metadata）和
+  `LocalEnvironmentApi.execute`（有 `container_session` 时经 manager.exec 执行，
+  容器 cwd 映射到 workspace_mount）；容器 workspace 使用隔离宿主 workspace 的
+  bind source，确保现有 snapshot/restore 能看到容器内修改；bootstrap 两处组装
+  根注入 `ContainerSessionManager`。

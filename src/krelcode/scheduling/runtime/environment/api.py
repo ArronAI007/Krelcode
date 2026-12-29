@@ -45,11 +45,9 @@ class LocalEnvironmentApi:
         self._sessions: dict[str, EnvironmentSession] = {}
         self._events: dict[str, list[EnvironmentApiEvent]] = {}
         self._idempotency: dict[str, EnvironmentSession] = {}
-
     def list_templates(self) -> tuple[dict[str, object], ...]:
         return tuple(
             item.to_dict() for item in self.template_registry.list())
-
     def get_template(
         self,
         template_id: str,
@@ -57,7 +55,6 @@ class LocalEnvironmentApi:
     ) -> Mapping[str, object] | None:
         template = self.template_registry.get(template_id, version)
         return template.to_dict() if template is not None else None
-
     async def create(
         self,
         request: EnvironmentApiCreateRequest,
@@ -265,7 +262,6 @@ class LocalEnvironmentApi:
         if request.idempotency_key:
             self._idempotency[request.idempotency_key] = session
         return session
-
     async def inspect(self, environment_id: str) -> EnvironmentSession:
         session = self._sessions.get(environment_id)
         if session is None:
@@ -293,6 +289,9 @@ class LocalEnvironmentApi:
                 environment_id=environment_id,
                 operation="execute",
             )
+        container_result = await execute_container_if_needed(self, environment_id, lease, request, workspace, cwd)
+        if container_result is not None:
+            return container_result
         sandbox = getattr(self.pool.provisioner, "sandbox", None)
         rebind = getattr(sandbox, "rebind", None)
         if callable(rebind):
@@ -921,6 +920,7 @@ class LocalEnvironmentApi:
 # re-exported from .api_support (public surface preserved)
 from .api_support import (
     _operation_supported as _operation_supported,
+    execute_container_if_needed as execute_container_if_needed,
 )
 
 

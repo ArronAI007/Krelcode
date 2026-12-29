@@ -16,6 +16,7 @@ from krelcode.contracts.environment_reuse_policy import EnvironmentReusePolicy
 from krelcode.scheduling.runtime.execution.resources import RuntimeResourceAdapter
 from krelcode.scheduling.runtime.environment import EnvironmentIdleReaper, EnvironmentPool, EnvironmentResourceRegistry, LocalEnvironmentProvisioner, install_runtime_environment_binders
 from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.execution.safety.sandbox_runtime import ContainerSessionManager
 from krelcode.execution.mcp.task_runtime import TaskMCPRuntime
 from krelcode.execution.safety.credentials import LocalCredentialBroker
 from krelcode.execution.safety.egress import LocalEgressProxyBroker, egress_enforcement_from_mapping
@@ -200,6 +201,13 @@ async def start_daemon_environment(
             layout.environment_lifecycle),
         EnvironmentBusEventSink(loop.services.core.bus),
     ))
+    container_session_manager = None
+    environment_sandbox = getattr(environment_runtime, "sandbox", None)
+    container_runtime_policy = getattr(
+        environment_sandbox, "runtime_policy", None)
+    if container_runtime_policy is not None:
+        container_session_manager = ContainerSessionManager(
+            container_runtime_policy)
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
         artifact_store=artifact_store,
@@ -216,6 +224,7 @@ async def start_daemon_environment(
         resources=environment_resources,
         strict_contract=bool(
             environment_config.get("strict_contract", True)),
+        container_sessions=container_session_manager,
     )
     environment_pool = EnvironmentPool(
         environment_runtime,

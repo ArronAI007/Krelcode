@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 
 from krelcode.contracts.environment import (
@@ -15,6 +18,7 @@ from krelcode.contracts.environment import (
     NetworkPolicy,
     container_session_policy_for,
 )
+from krelcode.contracts.environment_api import EnvironmentExecRequest
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.process import current_process_platform
 from krelcode.execution.safety.sandbox_runtime import (
@@ -22,6 +26,9 @@ from krelcode.execution.safety.sandbox_runtime import (
     ContainerSessionError,
     ContainerSessionManager,
     SandboxRuntimePolicy,
+)
+from krelcode.scheduling.runtime.environment.api_support import (
+    execute_container_if_needed,
 )
 
 
@@ -233,3 +240,52 @@ def test_container_session_manager_reports_start_failure(monkeypatch) -> None:
     )
     with pytest.raises(ContainerSessionError, match="start failed"):
         manager.start(policy)
+
+
+def test_environment_api_execute_uses_container_session(tmp_path) -> None:
+    workspace = tmp_path / "workspace"
+    subdir = workspace / "pkg"
+    subdir.mkdir(parents=True)
+    calls: list[tuple[object, list[str], str, float, object]] = []
+
+    class FakeManager:
+        def exec(self, ref, argv, *, cwd=None, timeout=None, env=None):
+            calls.append((ref, list(argv), str(cwd), float(timeout), dict(env or {})))
+            return ContainerRunResult(0, stdout="container-ok\n")
+
+    ref = ContainerSessionRef(
+        session_id="s1",
+        environment_id="env-1",
+        container_name="krelcode-task-1",
+        workspace_volume="krelcode-ws-1",
+        workspace_mount="/workspace",
+        state=ContainerSessionState.RUNNING,
+    )
+    events: list[tuple[str, str, dict[str, object]]] = []
+
+    def record_event(environment_id, event_type, payload):
+        events.append((environment_id, event_type, dict(payload)))
+        return SimpleNamespace(event_cursor=9)
+
+    api = SimpleNamespace(
+        pool=SimpleNamespace(lifecycle=SimpleNamespace(
+            container_sessions=FakeManager())),
+        _record_event=record_event,
+    )
+    lease = SimpleNamespace(metadata={"container_session": ref.to_dict()})
+    request = EnvironmentExecRequest(
+        command="pytest -q", cwd="pkg", timeout_seconds=12.0,
+        env={"PYTHONUNBUFFERED": "1"})
+    result = asyncio.run(execute_container_if_needed(
+        api, "env-1", lease, request, workspace, subdir))
+    assert result is not None
+    assert result.exit_code == 0
+    assert result.stdout == "container-ok\n"
+    assert result.event_cursor == 9
+    assert result.metadata["runtime"] == "container"
+    assert result.metadata["container_cwd"] == "/workspace/pkg"
+    assert calls[0][1] == ["/bin/sh", "-lc", "pytest -q"]
+    assert calls[0][2] == "/workspace/pkg"
+    assert calls[0][3] == 12.0
+    assert calls[0][4] == {"PYTHONUNBUFFERED": "1"}
+    assert events[-1][1] == "environment.executed"

@@ -9,8 +9,22 @@ from typing import Mapping, Optional
 
 from krelcode.contracts.artifact import ArtifactRef, ArtifactStorePort
 from krelcode.contracts.credentials import CredentialBrokerPort
-from krelcode.contracts.environment import EnvironmentCreateRequest, EnvironmentInstance, EnvironmentRuntimePort, EnvironmentSnapshotRef, EnvironmentState
-from krelcode.contracts.environment_models import CleanupMode, EnvironmentContract
+from krelcode.contracts.environment import (
+    ContainerSessionPolicy,
+    ContainerSessionRef,
+    ContainerSessionState,
+    EnvironmentCreateRequest,
+    EnvironmentInstance,
+    EnvironmentRuntimePort,
+    EnvironmentSnapshotRef,
+    EnvironmentState,
+    container_session_policy_for,
+)
+from krelcode.contracts.environment_models import (
+    CleanupMode,
+    EnvironmentContract,
+    EnvironmentKind,
+)
 from krelcode.contracts.environment_runtime import ArtifactTransferPolicy, EnvironmentCompletion, EnvironmentDeploymentMode, EnvironmentLease, EnvironmentLifecyclePhase, EnvironmentLoadProfile
 from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.egress import EgressProxyPort
@@ -23,15 +37,15 @@ from .workspace import (
     transfer_directories,
     verify_task_workspace,
 )
-
+from krelcode.execution.safety.sandbox_runtime import (
+    ContainerSessionManager,
+)
 
 class EnvironmentLifecycleError(RuntimeError):
     pass
 
-
 def _elapsed_ms(started: float) -> float:
     return max(0.0, (time.perf_counter() - started) * 1000.0)
-
 
 def _capability_grant(
     contract: EnvironmentContract,
@@ -48,7 +62,6 @@ def _capability_grant(
     except (TypeError, ValueError):
         return None
 
-
 class EnvironmentLifecycleDriver:
     def __init__(
         self,
@@ -63,8 +76,10 @@ class EnvironmentLifecycleDriver:
         strict_contract: bool = True,
         workspace_root: Optional[Path] = None,
         resources: Optional[EnvironmentResourceRegistry] = None,
+        container_sessions: Optional[ContainerSessionManager] = None,
     ) -> None:
         self.provisioner = provisioner
+        self.container_sessions = container_sessions
         self.credential_broker = credential_broker
         self.egress_proxy = egress_proxy
         self.events = event_recorder or EnvironmentEventRecorder(None)
@@ -218,6 +233,18 @@ class EnvironmentLifecycleDriver:
             backend=instance.backend,
             detail=trace_detail,
         )
+        if (
+            self.container_sessions is not None
+            and self._persistent_container_requested(contract, metadata)
+        ):
+            instance, session_metadata = await self._start_container_session(
+                contract,
+                instance,
+                task_id=task_id,
+                session_id=session_id,
+                metadata=metadata,
+            )
+            metadata = {**dict(metadata or {}), **session_metadata}
         try:
             await self.bind_environment(instance)
         except Exception:
@@ -236,6 +263,195 @@ class EnvironmentLifecycleDriver:
             expires_at=instance.expires_at,
             metadata=metadata or {},
         )
+
+    @staticmethod
+    def _persistent_container_requested(
+        contract: EnvironmentContract,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> bool:
+        if EnvironmentKind(contract.kind) is not EnvironmentKind.CONTAINER:
+            return False
+        flag = (
+            (metadata or {}).get("persistent_container_session")
+            if (metadata or {}).get("persistent_container_session") is not None
+            else contract.metadata.get("persistent_container_session")
+        )
+        return bool(flag)
+
+    async def _start_container_session(
+        self,
+        contract: EnvironmentContract,
+        instance: EnvironmentInstance,
+        *,
+        task_id: str,
+        session_id: str,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> tuple[EnvironmentInstance, dict[str, object]]:
+        if self.container_sessions is None:
+            return instance, {}
+        session_key = str(session_id or instance.session_id or "")
+        policy = container_session_policy_for(
+            contract,
+            task_id=task_id or instance.task_id,
+            session_id=session_key,
+            enabled=True,
+            remove_on_success=bool(
+                contract.metadata.get("container_remove_on_success", True)),
+            retain_on_failure=bool(
+                contract.metadata.get("container_retain_on_failure", True)),
+            retention_days=int(str(
+                contract.metadata.get("container_retention_days") or 7)),
+            workspace_host_path=instance.workspace_root,
+        )
+        started = time.perf_counter()
+        try:
+            ref = self.container_sessions.start(
+                policy,
+                network_allowed=contract.network.permits_network,
+                environment_id=instance.instance_id,
+                session_id=session_key or policy.container_name,
+            )
+        except Exception as exc:
+            await self.provisioner.dispose(instance.instance_id)
+            raise EnvironmentLifecycleError(
+                f"container session start failed: "
+                f"{type(exc).__name__}: {exc}") from exc
+        session_metadata: dict[str, object] = {
+            "container_session": ref.to_dict(),
+            "container_session_policy": policy.to_dict(),
+        }
+        updater = getattr(self.provisioner, "update_metadata", None)
+        if callable(updater):
+            instance = await updater(
+                instance.instance_id, session_metadata)
+        await self.events.emit_async(
+            environment_id=instance.instance_id,
+            action="container_session_started",
+            state=instance.state,
+            phase=EnvironmentLifecyclePhase.BIND,
+            duration_ms=_elapsed_ms(started),
+            task_id=task_id,
+            session_id=session_key,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+            detail={
+                "container_name": ref.container_name,
+                "workspace_volume": ref.workspace_volume,
+                "workspace_bind_source": ref.workspace_bind_source,
+                "workspace_mount": ref.workspace_mount,
+                "state": ContainerSessionState(ref.state).value,
+            },
+        )
+        return instance, session_metadata
+
+    async def _finish_container_session(
+        self,
+        lease: EnvironmentLease,
+        instance: EnvironmentInstance,
+        *,
+        success: bool,
+    ) -> tuple[EnvironmentInstance, list[str]]:
+        warnings: list[str] = []
+        if self.container_sessions is None:
+            return instance, warnings
+        raw_ref = (
+            lease.metadata.get("container_session")
+            or instance.metadata.get("container_session")
+        )
+        if not isinstance(raw_ref, Mapping):
+            return instance, warnings
+        try:
+            ref = ContainerSessionRef.from_mapping(raw_ref)
+        except (TypeError, ValueError) as exc:
+            warnings.append(
+                f"container session metadata invalid: "
+                f"{type(exc).__name__}: {exc}")
+            return instance, warnings
+        raw_policy = (
+            lease.metadata.get("container_session_policy")
+            or instance.metadata.get("container_session_policy")
+        )
+        policy = (
+            ContainerSessionPolicy.from_mapping(raw_policy)
+            if isinstance(raw_policy, Mapping) else ContainerSessionPolicy(
+                enabled=True, container_name=ref.container_name,
+                workspace_volume=ref.workspace_volume,
+                workspace_bind_source=ref.workspace_bind_source,
+                workspace_mount=ref.workspace_mount,
+                image_reference=ref.image_reference))
+        started = time.perf_counter()
+        new_state = ContainerSessionState.RETAINED
+        action = "container_session_retained"
+        try:
+            if success and policy.remove_on_success:
+                self.container_sessions.cleanup(
+                    ref, remove_volume=policy.remove_on_success)
+                new_state = ContainerSessionState.DISPOSED
+                action = "container_session_disposed"
+            elif not success and not policy.retain_on_failure:
+                self.container_sessions.cleanup(ref, remove_volume=True)
+                new_state = ContainerSessionState.DISPOSED
+                action = "container_session_disposed"
+            else:
+                self.container_sessions.stop(ref)
+                new_state = ContainerSessionState.RETAINED
+                action = "container_session_retained"
+        except Exception as exc:
+            warnings.append(
+                f"container session cleanup: {type(exc).__name__}: {exc}")
+            new_state = ContainerSessionState.FAILED
+            action = "container_session_cleanup_failed"
+        updated = replace(
+            instance,
+            state=instance.state,
+            updated_at=time.time(),
+            metadata={
+                **dict(instance.metadata),
+                "container_session": replace(
+                    ref,
+                    state=new_state,
+                    last_seen_at=time.time(),
+                    metadata={
+                        **dict(ref.metadata),
+                        "last_transition": action,
+                        "success": success,
+                    },
+                ).to_dict(),
+                "container_session_policy": policy.to_dict(),
+            },
+        )
+        updater = getattr(self.provisioner, "update_metadata", None)
+        if callable(updater):
+            try:
+                updated = await updater(
+                    instance.instance_id,
+                    {"container_session": updated.metadata["container_session"],
+                     "container_session_policy": updated.metadata[
+                         "container_session_policy"]},
+                )
+            except Exception as exc:
+                warnings.append(
+                    f"container session metadata update: "
+                    f"{type(exc).__name__}: {exc}")
+        await self.events.emit_async(
+            environment_id=instance.instance_id,
+            action=action,
+            state=instance.state,
+            phase=EnvironmentLifecyclePhase.DISPOSE,
+            duration_ms=_elapsed_ms(started),
+            task_id=lease.task_id,
+            session_id=lease.session_id,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+            detail={
+                "container_name": ref.container_name,
+                "workspace_volume": ref.workspace_volume,
+                "state": new_state.value,
+                "success": success,
+                "warnings": list(warnings),
+            },
+        )
+        return updated, warnings
 
     async def bind_environment(self, instance: EnvironmentInstance) -> None:
         if self.resources is None:
@@ -421,6 +637,9 @@ class EnvironmentLifecycleDriver:
                 )
                 raise
             warnings.append(str(exc))
+        instance, container_warnings = await self._finish_container_session(
+            lease, instance, success=success)
+        warnings.extend(container_warnings)
         if capture_snapshot is None:
             persistence = lease.contract.persistence
             should_snapshot = (
@@ -572,7 +791,6 @@ class EnvironmentLifecycleDriver:
             except Exception:
                 success = False
         return success
-
 
 __all__ = [
     "EnvironmentLifecycleDriver",

@@ -146,6 +146,8 @@ class SandboxRuntimePolicy:
         executable = self._container_executable()
         limits = self.resource_limits
         mount = str(policy.workspace_mount or "/workspace")
+        volume_source = (
+            policy.workspace_bind_source or policy.workspace_volume)
         out = [
             executable,
             "run",
@@ -171,7 +173,7 @@ class SandboxRuntimePolicy:
             "--workdir",
             mount,
             "--volume",
-            f"{policy.workspace_volume}:{mount}:rw",
+            f"{volume_source}:{mount}:rw",
         ]
         if not platform.windows:
             out += ["--user", f"{os.getuid()}:{os.getgid()}"]
@@ -198,6 +200,7 @@ class SandboxRuntimePolicy:
         *,
         cwd: str = "/workspace",
         platform: ProcessPlatform,
+        env: Optional[Mapping[str, str]] = None,
     ) -> List[str]:
         executable = self._container_executable()
         name = str(container_name or "").strip()
@@ -206,8 +209,17 @@ class SandboxRuntimePolicy:
         out = [executable, "exec", "--workdir", str(cwd)]
         if not platform.windows:
             out += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        for key, value in sorted((env or {}).items()):
+            out += ["--env", f"{key}={value}"]
         out += [name, *argv]
         return out
+
+    def container_session_stop_argv(self, container_name: str) -> List[str]:
+        executable = self._container_executable()
+        name = str(container_name or "").strip()
+        if not name:
+            raise ValueError("container session container_name 不能为空")
+        return [executable, "stop", name]
 
     def container_session_cleanup_argv(
         self,
@@ -498,6 +510,7 @@ class ContainerSessionManager:
             environment_id=str(environment_id or ""),
             container_name=policy.container_name,
             workspace_volume=policy.workspace_volume,
+            workspace_bind_source=policy.workspace_bind_source,
             workspace_mount=policy.workspace_mount or "/workspace",
             image_reference=policy.image_reference,
             image_digest=policy.image_digest,
@@ -516,12 +529,14 @@ class ContainerSessionManager:
         *,
         cwd: str | None = None,
         timeout: float | None = None,
+        env: Optional[Mapping[str, str]] = None,
     ) -> ContainerRunResult:
         command = self.runtime_policy.container_session_exec_argv(
             ref.container_name,
             argv,
             cwd=str(cwd or ref.workspace_mount or "/workspace"),
             platform=self.platform,
+            env=env,
         )
         return self._runner(
             command,
@@ -535,6 +550,18 @@ class ContainerSessionManager:
             self.timeout,
         )
 
+    def stop(self, ref: ContainerSessionRef) -> ContainerRunResult:
+        result = self._runner(
+            self.runtime_policy.container_session_stop_argv(
+                ref.container_name),
+            self.timeout,
+        )
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                "container session stop failed: "
+                f"exit={result.exit_code} {result.stderr.strip()[:500]}")
+        return result
+
     def cleanup(
         self,
         ref: ContainerSessionRef,
@@ -543,8 +570,8 @@ class ContainerSessionManager:
     ) -> tuple[ContainerRunResult, ...]:
         commands = self.runtime_policy.container_session_cleanup_argv(
             ref.container_name,
-            ref.workspace_volume,
-            remove_volume=remove_volume,
+            "" if ref.workspace_bind_source else ref.workspace_volume,
+            remove_volume=remove_volume and not ref.workspace_bind_source,
         )
         results: list[ContainerRunResult] = []
         for command in commands:

@@ -22,6 +22,7 @@ from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecyc
 from krelcode.scheduling.runtime.environment.prewarm import configure_prewarm_pools
 from krelcode.scheduling.runtime.environment.api import LocalEnvironmentApi
 from krelcode.execution.safety.sandbox import ExecutionSandbox, SandboxError
+from krelcode.execution.safety.sandbox_runtime import ContainerSessionManager
 from krelcode.state.storage.artifact_store import LocalArtifactStore
 from krelcode.state.storage.evidence_store import LocalEvidenceStore
 from krelcode.state.storage.durable_commit_store import LocalDurableCommitStore
@@ -247,6 +248,13 @@ async def build_core_services(
         lifecycle_registry=storage_lifecycle_registry,
         require_scope=context.local_policy.enabled,
     )
+    container_session_manager = None
+    environment_sandbox = getattr(environment_runtime, "sandbox", None)
+    container_runtime_policy = getattr(
+        environment_sandbox, "runtime_policy", None)
+    if container_runtime_policy is not None:
+        container_session_manager = ContainerSessionManager(
+            container_runtime_policy)
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
         artifact_store=artifact_store,
@@ -262,6 +270,7 @@ async def build_core_services(
         workspace_root=loop.tool_context.workspace_root,
         resources=environment_resources,
         strict_contract=environment_settings.strict_contract,
+        container_sessions=container_session_manager,
     )
     environment_pool = EnvironmentPool(
         environment_runtime,

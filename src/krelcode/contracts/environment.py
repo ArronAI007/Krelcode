@@ -426,6 +426,7 @@ class ContainerSessionPolicy:
     enabled: bool = False
     container_name: str = ""
     workspace_volume: str = ""
+    workspace_bind_source: str = ""
     workspace_mount: str = ""
     image_reference: str = ""
     image_digest: str = ""
@@ -438,8 +439,8 @@ class ContainerSessionPolicy:
     def __post_init__(self) -> None:
         object.__setattr__(self, "enabled", bool(self.enabled))
         for name in (
-            "container_name", "workspace_volume", "workspace_mount",
-            "image_reference", "image_digest",
+            "container_name", "workspace_volume", "workspace_bind_source",
+            "workspace_mount", "image_reference", "image_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -452,11 +453,16 @@ class ContainerSessionPolicy:
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
+    @property
+    def uses_named_volume(self) -> bool:
+        return not bool(self.workspace_bind_source)
+
     def to_dict(self) -> dict[str, object]:
         return {
             "enabled": self.enabled,
             "container_name": self.container_name,
             "workspace_volume": self.workspace_volume,
+            "workspace_bind_source": self.workspace_bind_source,
             "workspace_mount": self.workspace_mount,
             "image_reference": self.image_reference,
             "image_digest": self.image_digest,
@@ -473,6 +479,8 @@ class ContainerSessionPolicy:
             enabled=bool(raw.get("enabled", False)),
             container_name=str(raw.get("container_name") or ""),
             workspace_volume=str(raw.get("workspace_volume") or ""),
+            workspace_bind_source=str(
+                raw.get("workspace_bind_source") or ""),
             workspace_mount=str(raw.get("workspace_mount") or ""),
             image_reference=str(raw.get("image_reference") or ""),
             image_digest=str(raw.get("image_digest") or ""),
@@ -494,6 +502,7 @@ class ContainerSessionRef:
     container_name: str
     workspace_volume: str
     workspace_mount: str
+    workspace_bind_source: str = ""
     image_reference: str = ""
     image_digest: str = ""
     backend: str = "container"
@@ -506,8 +515,8 @@ class ContainerSessionRef:
     def __post_init__(self) -> None:
         for name in (
             "session_id", "environment_id", "container_name",
-            "workspace_volume", "workspace_mount", "image_reference",
-            "image_digest", "backend", "task_id",
+            "workspace_volume", "workspace_mount", "workspace_bind_source",
+            "image_reference", "image_digest", "backend", "task_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -533,6 +542,7 @@ class ContainerSessionRef:
             "container_name": self.container_name,
             "workspace_volume": self.workspace_volume,
             "workspace_mount": self.workspace_mount,
+            "workspace_bind_source": self.workspace_bind_source,
             "image_reference": self.image_reference,
             "image_digest": self.image_digest,
             "backend": self.backend,
@@ -551,6 +561,8 @@ class ContainerSessionRef:
             container_name=str(raw.get("container_name") or ""),
             workspace_volume=str(raw.get("workspace_volume") or ""),
             workspace_mount=str(raw.get("workspace_mount") or ""),
+            workspace_bind_source=str(
+                raw.get("workspace_bind_source") or ""),
             image_reference=str(raw.get("image_reference") or ""),
             image_digest=str(raw.get("image_digest") or ""),
             backend=str(raw.get("backend") or "container"),
@@ -571,8 +583,14 @@ def container_session_policy_for(
     remove_on_success: bool = True,
     retain_on_failure: bool = True,
     retention_days: int = 7,
+    workspace_host_path: str = "",
 ) -> ContainerSessionPolicy:
-    """Derive deterministic task-scoped container and named volume names."""
+    """Derive deterministic task-scoped container and named volume names.
+
+    ``workspace_host_path`` mounts an isolated task workspace directory into
+    the container so Krelcode workspace snapshots/restore see the same files;
+    when omitted, a named Docker volume persists the container workspace.
+    """
     key = (task_id or session_id or contract.environment_id or "task").strip()
     digest = hashlib.sha256(
         f"{contract.digest}:{key}".encode("utf-8")).hexdigest()[:16]
@@ -583,6 +601,7 @@ def container_session_policy_for(
         enabled=bool(enabled),
         container_name=f"krelcode-{digest}",
         workspace_volume=f"krelcode-ws-{digest}",
+        workspace_bind_source=str(workspace_host_path or ""),
         workspace_mount=mount,
         image_reference=image_ref,
         image_digest=image_digest,
