@@ -1,0 +1,153 @@
+"""Task-scoped persistent container session contracts and argv builders."""
+
+from __future__ import annotations
+
+import pytest
+
+from krelcode.contracts.environment import (
+    ContainerSessionPolicy,
+    ContainerSessionRef,
+    ContainerSessionState,
+    EnvironmentContract,
+    EnvironmentImage,
+    EnvironmentKind,
+    NetworkMode,
+    NetworkPolicy,
+    container_session_policy_for,
+)
+from krelcode.contracts.governance import SandboxResourceLimits
+from krelcode.core.process import current_process_platform
+from krelcode.execution.safety.sandbox_runtime import SandboxRuntimePolicy
+
+
+def _contract() -> EnvironmentContract:
+    return EnvironmentContract(
+        environment_id="container-task",
+        kind=EnvironmentKind.CONTAINER,
+        image=EnvironmentImage(
+            reference="python:3.12-slim", digest="sha256:" + "a" * 64),
+        network=NetworkPolicy(
+            mode=NetworkMode.DENY, require_enforcement=False),
+        metadata={"container_workspace_mount": "/workspace"},
+    )
+
+
+def test_task_container_policy_is_deterministic_and_retains_failure_volume() -> None:
+    contract = _contract()
+    first = container_session_policy_for(
+        contract, task_id="task-1", session_id="session-1", enabled=True)
+    same = container_session_policy_for(
+        contract, task_id="task-1", session_id="other", enabled=True)
+    other = container_session_policy_for(
+        contract, task_id="task-2", session_id="session-1", enabled=True)
+    assert first.container_name == same.container_name
+    assert first.workspace_volume == same.workspace_volume
+    assert first.container_name != other.container_name
+    assert first.workspace_volume != other.workspace_volume
+    assert first.workspace_mount == "/workspace"
+    assert first.image_reference == "python:3.12-slim"
+    assert first.image_digest == "sha256:" + "a" * 64
+    assert first.remove_on_success is True
+    assert first.retain_on_failure is True
+    assert first.read_only_rootfs is True
+    assert first.metadata["task_id"] == "task-1"
+    assert first.metadata["session_id"] == "session-1"
+
+
+def test_container_session_ref_round_trip() -> None:
+    ref = ContainerSessionRef(
+        session_id="c-session-1",
+        environment_id="env-1",
+        container_name="krelcode-abc",
+        workspace_volume="krelcode-ws-abc",
+        workspace_mount="/workspace",
+        image_reference="python:3.12-slim",
+        image_digest="sha256:" + "b" * 64,
+        state=ContainerSessionState.RETAINED,
+        task_id="task-1",
+        metadata={"crash": True},
+    )
+    restored = ContainerSessionRef.from_mapping(ref.to_dict())
+    assert restored.state is ContainerSessionState.RETAINED
+    assert restored.container_name == "krelcode-abc"
+    assert restored.workspace_volume == "krelcode-ws-abc"
+    assert restored.metadata["crash"] is True
+
+
+def test_persistent_container_argv_builders(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    policy = ContainerSessionPolicy(
+        enabled=True,
+        container_name="krelcode-task-1",
+        workspace_volume="krelcode-ws-task-1",
+        workspace_mount="/workspace",
+        image_reference="python:3.12-slim",
+        metadata={"task_id": "task-1", "session_id": "session-1"},
+    )
+    runtime = SandboxRuntimePolicy(
+        SandboxResourceLimits(
+            cpu_seconds=5,
+            memory_mb=128,
+            storage_mb=10,
+            process_limit=16,
+        ),
+        container_image="python:3.12-slim",
+    )
+    platform = current_process_platform()
+    run = runtime.container_session_run_argv(
+        policy,
+        platform=platform,
+        network_allowed=False,
+        labels={"krelcode.test": "1"},
+    )
+    run_text = " ".join(run)
+    assert run[:2] == ["/usr/bin/docker", "run"]
+    assert "--detach" in run and "--rm" not in run
+    assert "--name krelcode-task-1" in run_text
+    assert "--volume krelcode-ws-task-1:/workspace:rw" in run_text
+    assert "--read-only" in run
+    assert "--cap-drop ALL" in run_text
+    assert "--security-opt no-new-privileges" in run_text
+    assert "--network none" in run_text
+    assert "--memory 128m" in run_text
+    assert "--pids-limit 16" in run_text
+    assert "--ulimit cpu=5" in run_text
+    assert "--label krelcode.managed=true" in run_text
+    assert "--label krelcode.task_id=task-1" in run_text
+    assert "--label krelcode.test=1" in run_text
+    assert run[-2:] == ["sleep", "infinity"]
+
+    exec_argv = runtime.container_session_exec_argv(
+        "krelcode-task-1", ["/bin/true"], cwd="/workspace",
+        platform=platform)
+    assert exec_argv[:3] == ["/usr/bin/docker", "exec", "--workdir"]
+    assert "krelcode-task-1" in exec_argv
+    assert exec_argv[-1] == "/bin/true"
+
+    cleanup = runtime.container_session_cleanup_argv(
+        "krelcode-task-1", "krelcode-ws-task-1")
+    assert cleanup == [["/usr/bin/docker", "rm", "-f", "krelcode-task-1"]]
+    with_volume = runtime.container_session_cleanup_argv(
+        "krelcode-task-1", "krelcode-ws-task-1", remove_volume=True)
+    assert with_volume[-1] == [
+        "/usr/bin/docker", "volume", "rm", "krelcode-ws-task-1"]
+    assert runtime.container_session_inspect_argv("krelcode-task-1") == [
+        "/usr/bin/docker", "inspect", "krelcode-task-1"]
+
+
+def test_disabled_or_incomplete_container_session_rejected() -> None:
+    runtime = SandboxRuntimePolicy(SandboxResourceLimits())
+    with pytest.raises(ValueError, match="未启用"):
+        runtime.container_session_run_argv(
+            ContainerSessionPolicy(), platform=current_process_platform())
+    with pytest.raises(ValueError, match="缺少"):
+        runtime.container_session_run_argv(
+            ContainerSessionPolicy(
+                enabled=True, container_name="only-name"),
+            platform=current_process_platform())
+    with pytest.raises(ValueError, match="不能为空"):
+        runtime.container_session_exec_argv(
+            "", ["true"], platform=current_process_platform())

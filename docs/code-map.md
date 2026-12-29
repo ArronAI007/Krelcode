@@ -166,3 +166,11 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - `scheduling/runtime/environment/templates.py`：任务环境模板失败时保持工作区与快照；
 - 目的：失败现场可 diff/调试/恢复，成功环境仍可按 `CleanupMode` 清理；孤儿环境由
   `EnvironmentReaper` / storage retention 机制回收。
+- P1 容器会话基础（`contracts/environment.py` +
+  `execution/safety/sandbox_runtime.py`）：新增 `ContainerSessionPolicy`、
+  `ContainerSessionRef`、`ContainerSessionState` 与确定性
+  `container_session_policy_for()`（task/environment digest 派生 container/volume 名）；
+  `SandboxRuntimePolicy` 提供持久容器 `run --detach --name ... --volume
+  named_volume:/workspace:rw`（无 `--rm`、只读 rootfs、cap-drop、资源限制、network
+  与 labels）、`exec`、`inspect`、`cleanup`（默认删容器保留命名卷，显式可删卷）
+  命令构造器，供后续 run_command/session manager 接线使用。

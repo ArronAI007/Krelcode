@@ -9,9 +9,10 @@ import shutil
 import time
 from pathlib import Path
 from typing import (
-    Callable, Iterable, List, Optional, Sequence, Tuple, cast,
+    Callable, Iterable, List, Mapping, Optional, Sequence, Tuple, cast,
 )
 
+from krelcode.contracts.environment import ContainerSessionPolicy
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.process import ProcessIsolationKwargs, ProcessPlatform
 
@@ -102,6 +103,126 @@ class SandboxRuntimePolicy:
                 f"Sandbox 临时存储已超过配额: {used} > {limit_bytes} bytes")
         self._storage_scan = (sandbox_dir, now, used)
 
+    @staticmethod
+    def _container_executable() -> str:
+        executable = (
+            shutil.which("docker")
+            or shutil.which("podman")
+            or shutil.which("nerdctl")
+        )
+        if not executable:
+            raise ValueError("container backend 需要 docker、podman 或 nerdctl")
+        return executable
+
+    def container_session_run_argv(
+        self,
+        policy: ContainerSessionPolicy,
+        *,
+        platform: ProcessPlatform,
+        network_allowed: bool = False,
+        labels: Mapping[str, str] | None = None,
+        entrypoint: Sequence[str] = ("sleep", "infinity"),
+    ) -> List[str]:
+        """Build argv that starts one task-scoped persistent container.
+
+        The named workspace volume survives container removal, so a crashed or
+        restarted task can recreate the container from policy/ref metadata and
+        reattach the same filesystem state. No ``--rm`` is used.
+        """
+        if not policy.enabled:
+            raise ValueError("container session policy 未启用")
+        if not policy.container_name or not policy.workspace_volume:
+            raise ValueError("container session 缺少 container_name/workspace_volume")
+        executable = self._container_executable()
+        limits = self.resource_limits
+        mount = str(policy.workspace_mount or "/workspace")
+        out = [
+            executable,
+            "run",
+            "--detach",
+            "--init",
+            "--name",
+            policy.container_name,
+            "--label",
+            "krelcode.managed=true",
+            "--label",
+            f"krelcode.session_id={policy.metadata.get('session_id', '')}",
+            "--label",
+            f"krelcode.task_id={policy.metadata.get('task_id', '')}",
+            "--read-only",
+            "--tmpfs",
+            "/run:rw",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--network",
+            "bridge" if network_allowed else "none",
+            "--workdir",
+            mount,
+            "--volume",
+            f"{policy.workspace_volume}:{mount}:rw",
+        ]
+        if not platform.windows:
+            out += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        if limits.memory_mb is not None:
+            out += ["--memory", f"{limits.memory_mb}m"]
+        if limits.process_limit is not None:
+            out += ["--pids-limit", str(limits.process_limit)]
+        if limits.cpu_seconds is not None:
+            out += ["--ulimit", f"cpu={limits.cpu_seconds}"]
+        if limits.storage_mb is not None:
+            out += ["--tmpfs", f"/tmp:rw,size={limits.storage_mb}m"]
+        file_limit_mb = self.file_limit_mb
+        if file_limit_mb is not None:
+            out += ["--ulimit", f"fsize={file_limit_mb * 1024 * 1024}"]
+        for key, value in sorted((labels or {}).items()):
+            out += ["--label", f"{key}={value}"]
+        out += [policy.image_reference or self.container_image, *entrypoint]
+        return out
+
+    def container_session_exec_argv(
+        self,
+        container_name: str,
+        argv: Sequence[str],
+        *,
+        cwd: str = "/workspace",
+        platform: ProcessPlatform,
+    ) -> List[str]:
+        executable = self._container_executable()
+        name = str(container_name or "").strip()
+        if not name:
+            raise ValueError("container session container_name 不能为空")
+        out = [executable, "exec", "--workdir", str(cwd)]
+        if not platform.windows:
+            out += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        out += [name, *argv]
+        return out
+
+    def container_session_cleanup_argv(
+        self,
+        container_name: str,
+        workspace_volume: str = "",
+        *,
+        remove_volume: bool = False,
+    ) -> List[List[str]]:
+        executable = self._container_executable()
+        name = str(container_name or "").strip()
+        if not name:
+            raise ValueError("container session container_name 不能为空")
+        commands: List[List[str]] = [[executable, "rm", "-f", name]]
+        volume = str(workspace_volume or "").strip()
+        if remove_volume and volume:
+            commands.append([executable, "volume", "rm", volume])
+        return commands
+
+    def container_session_inspect_argv(self, container_name: str) -> List[str]:
+        executable = self._container_executable()
+        name = str(container_name or "").strip()
+        if not name:
+            raise ValueError("container session container_name 不能为空")
+        return [executable, "inspect", name]
+
     def container_argv(
         self,
         argv: Sequence[str],
@@ -113,13 +234,7 @@ class SandboxRuntimePolicy:
         network_allowed: bool,
         platform: ProcessPlatform,
     ) -> List[str]:
-        executable = (
-            shutil.which("docker")
-            or shutil.which("podman")
-            or shutil.which("nerdctl")
-        )
-        if not executable:
-            raise ValueError("container backend 需要 docker、podman 或 nerdctl")
+        executable = self._container_executable()
         limits = self.resource_limits
         out = [
             executable,

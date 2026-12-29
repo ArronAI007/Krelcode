@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 from dataclasses import dataclass, field
+from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
@@ -405,6 +406,198 @@ class EnvironmentCreateRequest:
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
 
+
+
+class ContainerSessionState(str, Enum):
+    """Persistent task-scoped container session lifecycle."""
+
+    CONFIGURED = "configured"
+    RUNNING = "running"
+    STOPPED = "stopped"
+    FAILED = "failed"
+    RETAINED = "retained"
+    DISPOSED = "disposed"
+
+
+@dataclass(frozen=True)
+class ContainerSessionPolicy:
+    """Task-scoped container + named workspace volume policy."""
+
+    enabled: bool = False
+    container_name: str = ""
+    workspace_volume: str = ""
+    workspace_mount: str = ""
+    image_reference: str = ""
+    image_digest: str = ""
+    read_only_rootfs: bool = True
+    remove_on_success: bool = True
+    retain_on_failure: bool = True
+    retention_days: int = 7
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "enabled", bool(self.enabled))
+        for name in (
+            "container_name", "workspace_volume", "workspace_mount",
+            "image_reference", "image_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        for name in (
+            "read_only_rootfs", "remove_on_success", "retain_on_failure",
+        ):
+            object.__setattr__(self, name, bool(getattr(self, name)))
+        object.__setattr__(
+            self, "retention_days", max(0, int(self.retention_days)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "enabled": self.enabled,
+            "container_name": self.container_name,
+            "workspace_volume": self.workspace_volume,
+            "workspace_mount": self.workspace_mount,
+            "image_reference": self.image_reference,
+            "image_digest": self.image_digest,
+            "read_only_rootfs": self.read_only_rootfs,
+            "remove_on_success": self.remove_on_success,
+            "retain_on_failure": self.retain_on_failure,
+            "retention_days": self.retention_days,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "ContainerSessionPolicy":
+        return cls(
+            enabled=bool(raw.get("enabled", False)),
+            container_name=str(raw.get("container_name") or ""),
+            workspace_volume=str(raw.get("workspace_volume") or ""),
+            workspace_mount=str(raw.get("workspace_mount") or ""),
+            image_reference=str(raw.get("image_reference") or ""),
+            image_digest=str(raw.get("image_digest") or ""),
+            read_only_rootfs=bool(raw.get("read_only_rootfs", True)),
+            remove_on_success=bool(raw.get("remove_on_success", True)),
+            retain_on_failure=bool(raw.get("retain_on_failure", True)),
+            retention_days=max(
+                0, _optional_int(raw.get("retention_days")) or 7),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class ContainerSessionRef:
+    """Persisted metadata needed to reattach or rebuild one task container."""
+
+    session_id: str
+    environment_id: str
+    container_name: str
+    workspace_volume: str
+    workspace_mount: str
+    image_reference: str = ""
+    image_digest: str = ""
+    backend: str = "container"
+    state: ContainerSessionState | str = ContainerSessionState.CONFIGURED
+    task_id: str = ""
+    created_at: float = field(default_factory=time.time)
+    last_seen_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "session_id", "environment_id", "container_name",
+            "workspace_volume", "workspace_mount", "image_reference",
+            "image_digest", "backend", "task_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.session_id:
+            raise ValueError("ContainerSessionRef.session_id 不能为空")
+        if not self.container_name:
+            raise ValueError("ContainerSessionRef.container_name 不能为空")
+        if not self.workspace_volume:
+            raise ValueError("ContainerSessionRef.workspace_volume 不能为空")
+        object.__setattr__(
+            self, "state", ContainerSessionState(self.state))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self, "last_seen_at", max(0.0, float(self.last_seen_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "session_id": self.session_id,
+            "environment_id": self.environment_id,
+            "container_name": self.container_name,
+            "workspace_volume": self.workspace_volume,
+            "workspace_mount": self.workspace_mount,
+            "image_reference": self.image_reference,
+            "image_digest": self.image_digest,
+            "backend": self.backend,
+            "state": ContainerSessionState(self.state).value,
+            "task_id": self.task_id,
+            "created_at": self.created_at,
+            "last_seen_at": self.last_seen_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "ContainerSessionRef":
+        return cls(
+            session_id=str(raw.get("session_id") or ""),
+            environment_id=str(raw.get("environment_id") or ""),
+            container_name=str(raw.get("container_name") or ""),
+            workspace_volume=str(raw.get("workspace_volume") or ""),
+            workspace_mount=str(raw.get("workspace_mount") or ""),
+            image_reference=str(raw.get("image_reference") or ""),
+            image_digest=str(raw.get("image_digest") or ""),
+            backend=str(raw.get("backend") or "container"),
+            state=str(raw.get("state") or "configured"),
+            task_id=str(raw.get("task_id") or ""),
+            created_at=_optional_float(raw.get("created_at")) or 0.0,
+            last_seen_at=_optional_float(raw.get("last_seen_at")) or 0.0,
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+def container_session_policy_for(
+    contract: EnvironmentContract,
+    *,
+    task_id: str = "",
+    session_id: str = "",
+    enabled: bool = False,
+    remove_on_success: bool = True,
+    retain_on_failure: bool = True,
+    retention_days: int = 7,
+) -> ContainerSessionPolicy:
+    """Derive deterministic task-scoped container and named volume names."""
+    key = (task_id or session_id or contract.environment_id or "task").strip()
+    digest = hashlib.sha256(
+        f"{contract.digest}:{key}".encode("utf-8")).hexdigest()[:16]
+    mount = str(contract.metadata.get("container_workspace_mount") or "/workspace")
+    image_ref = str(contract.image.reference or "python:3.12-slim")
+    image_digest = str(contract.image.digest or "")
+    return ContainerSessionPolicy(
+        enabled=bool(enabled),
+        container_name=f"krelcode-{digest}",
+        workspace_volume=f"krelcode-ws-{digest}",
+        workspace_mount=mount,
+        image_reference=image_ref,
+        image_digest=image_digest,
+        remove_on_success=remove_on_success,
+        retain_on_failure=retain_on_failure,
+        retention_days=retention_days,
+        metadata={
+            "contract_digest": contract.digest,
+            "key": key,
+            "task_id": task_id,
+            "session_id": session_id,
+        },
+    )
+
+
 class EnvironmentRuntimePort(Protocol):
     def preflight(self, contract: EnvironmentContract) -> EnvironmentCompatibility: ...
 
@@ -499,6 +692,10 @@ def _optional_int(value: object) -> Optional[int]:
 
 
 __all__ = [
+    "ContainerSessionPolicy",
+    "ContainerSessionRef",
+    "ContainerSessionState",
+    "container_session_policy_for",
     "CleanupMode",
     "CleanupPolicy",
     "EnvironmentAuditPolicy",
