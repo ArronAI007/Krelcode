@@ -387,6 +387,8 @@ class CoreRuntimeServices:
     ] = None
     #: 单用户进程级 Gateway 配额（LLM/MCP/Agent 共享；bootstrap 注入）
     gateway_quota: Optional["GatewayQuotaPort"] = None
+    #: Provider-native 离线 batch runner（仅后台纯请求；bootstrap 注入）
+    offline_batch_runner: Optional[object] = None
 
 
 @dataclass(slots=True)

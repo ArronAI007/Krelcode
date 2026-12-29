@@ -12,6 +12,7 @@ from krelcode.core.errors import ConfigError
 from krelcode.core.settings import Settings
 from krelcode.core.messages import Message, ToolCall
 from krelcode.scheduling.gateway.health import LocalProviderHealth
+from krelcode.scheduling.gateway.llm_recovery import OfflineBatchRunner
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.metrics import InMemoryGatewayMetrics
 from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
@@ -96,6 +97,15 @@ def response_cache_of(
     """Return the shared exact-response cache carried by a built provider."""
     value = getattr(provider, "response_cache", None)
     return value if isinstance(value, ResponseCache) else None
+
+
+def offline_batch_runner_of(provider: LLMProvider) -> OfflineBatchRunner:
+    """Return the shared offline batch runner carried by a built provider."""
+    getter = getattr(provider, "offline_batch_runner", None)
+    if not callable(getter):
+        raise ConfigError("当前 provider 不支持 provider-native offline batch")
+    return cast(OfflineBatchRunner, getter(
+        cache=response_cache_of(provider)))
 
 
 def build_scoped_llm_gateway(

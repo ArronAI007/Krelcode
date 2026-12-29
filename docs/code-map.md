@@ -107,3 +107,18 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 | `core/`、`contracts/` | 保持顶层不变 |
 
 模块内部仍可按领域分子包；跨层只允许经 `contracts` 端口或 `bootstrap` 注入。
+
+## 离线批处理车道（provider-native batch）
+
+后台可延迟的纯请求（无流式、无 tools、无副作用）可走独立批处理车道，不与前台
+交互 turn 合并，也不会把多个 agent 的相似 prompt 拼成一条补全请求：
+
+- `contracts/gateway_reliability.py`：`BatchRequestItem`、`BatchItemOutcome`、
+  `BatchJobHandle`、`BatchJobState`、`BatchJobStatus`/`BatchItemStatus`；
+- `decision/llm/cache.py`：共享 `ResponseCache` 的精确请求 single-flight 与可注入
+  路径的 `JsonBatchJobStore`（跨重启轮询）；
+- `scheduling/gateway/llm_recovery.py`：`OfflineBatchRunner`——只对支持
+  `submit_batch`/`poll_batch`/`fetch_batch_results` 的 provider 生效，负责精确重复
+  item 去重、缓存复用、per-item 部分失败、超时可见和共享配额/health 接线；
+- `decision/llm/providers/{openai,anthropic}.py`：原生 Batch API 适配器，保留每条
+  item 的独立结果与 usage，不合并 prompt；本轮不做通用语义聚类。

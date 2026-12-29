@@ -12,7 +12,14 @@ import time
 from dataclasses import replace
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence
 
-from krelcode.core.errors import ConfigError, LLMHTTPError
+from krelcode.contracts.gateway_reliability import (
+    BatchItemOutcome,
+    BatchItemStatus,
+    BatchJobHandle,
+    BatchJobStatus,
+    BatchRequestItem,
+)
+from krelcode.core.errors import ConfigError, LLMError, LLMHTTPError
 from krelcode.core.context_usage import CacheSegmentSnapshot
 from krelcode.core.messages import INVALID_ARGUMENTS_KEY, ImageBlock, Message, ResourceBlock, StructuredBlock, TextBlock, ToolCall, ToolResultBlock
 from ..base import (
@@ -466,6 +473,301 @@ class OpenAIProvider:
             )
         finally:
             resp.close()
+
+    # -- provider-native offline batch API -------------------------------------
+
+    supports_batch = True
+
+    def build_batch_jsonl(self, items: Sequence[BatchRequestItem]) -> str:
+        lines: List[str] = []
+        for item in items:
+            body: Dict[str, Any] = {
+                **self.generation,
+                "model": self.model,
+                "messages": to_openai_messages(item.messages),
+                "stream": False,
+            }
+            if item.tools:
+                body["tools"] = tool_specs_to_openai(
+                    [dict(tool) for tool in item.tools])
+            if item.max_tokens > 0:
+                body["max_tokens"] = item.max_tokens
+            lines.append(json.dumps({
+                "custom_id": item.custom_id,
+                "method": "POST",
+                "url": "/v1/chat/completions",
+                "body": body,
+            }, ensure_ascii=False, separators=(",", ":")))
+        return "\n".join(lines) + ("\n" if lines else "")
+
+    async def _batch_http(
+        self,
+        method: str,
+        url: str,
+        headers: Dict[str, str],
+        body: Optional[bytes],
+        timeout: Optional[float] = None,
+    ) -> bytes:
+        if not self.api_key:
+            raise ConfigError(
+                "缺少 API key：请设置 OPENAI_API_KEY（或配置文件；--mock 可离线体验）")
+        response = await asend(
+            self._transport, method, url, headers, body,
+            timeout if timeout is not None else self.timeout,
+        )
+        try:
+            raw = await aread(response)
+        finally:
+            response.close()
+        if response.status < 200 or response.status >= 300:
+            raise LLMHTTPError(
+                response.status, raw.decode("utf-8", "replace"), self.name,
+                headers=dict(getattr(response, "headers", {}) or {}))
+        return raw
+
+    async def submit_batch(
+        self,
+        items: Sequence[BatchRequestItem],
+        *,
+        timeout: Optional[float] = None,
+    ) -> BatchJobHandle:
+        if not items:
+            raise ValueError("batch items 不能为空")
+        boundary = "----krelcode-batch-boundary"
+        jsonl = self.build_batch_jsonl(items).encode("utf-8")
+        multipart = b"".join([
+            (f"--{boundary}\r\nContent-Disposition: form-data; "
+             "name=\"purpose\"\r\n\r\nbatch\r\n").encode("utf-8"),
+            (f"--{boundary}\r\nContent-Disposition: form-data; "
+             "name=\"file\"; filename=\"batch.jsonl\"\r\n"
+             "Content-Type: application/jsonl\r\n\r\n").encode("utf-8"),
+            jsonl,
+            f"\r\n--{boundary}--\r\n".encode("utf-8"),
+        ])
+        raw = await self._batch_http(
+            "POST", f"{self.base_url}/files",
+            {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            },
+            multipart, timeout,
+        )
+        uploaded = json.loads(raw.decode("utf-8"))
+        file_id = str(uploaded.get("id") or "")
+        if not file_id:
+            raise LLMError("OpenAI batch upload response missing file id")
+        create_body = json.dumps({
+            "input_file_id": file_id,
+            "endpoint": "/v1/chat/completions",
+            "completion_window": "24h",
+        }).encode("utf-8")
+        raw_batch = await self._batch_http(
+            "POST", f"{self.base_url}/batches",
+            {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            create_body, timeout,
+        )
+        data = json.loads(raw_batch.decode("utf-8"))
+        handle = _openai_batch_handle(
+            data, self.name, self.model,
+            tuple(item.custom_id for item in items),
+        )
+        metadata = dict(handle.metadata)
+        metadata["input_file_id"] = file_id
+        return BatchJobHandle(
+            job_id=handle.job_id,
+            provider=handle.provider,
+            status=handle.status,
+            item_ids=handle.item_ids,
+            model=handle.model,
+            submitted_at=handle.submitted_at,
+            completed_at=handle.completed_at,
+            metadata=metadata,
+        )
+
+    async def poll_batch(self, job_id: str) -> BatchJobHandle:
+        raw = await self._batch_http(
+            "GET", f"{self.base_url}/batches/{job_id}",
+            {"Authorization": f"Bearer {self.api_key}"}, None,
+        )
+        data = json.loads(raw.decode("utf-8"))
+        return _openai_batch_handle(data, self.name, self.model)
+
+    async def cancel_batch(self, job_id: str) -> BatchJobHandle:
+        raw = await self._batch_http(
+            "POST", f"{self.base_url}/batches/{job_id}/cancel",
+            {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            b"{}",
+        )
+        return _openai_batch_handle(
+            json.loads(raw.decode("utf-8")), self.name, self.model)
+
+    async def fetch_batch_results(
+        self,
+        job_id: str,
+        item_ids: Sequence[str] = (),
+    ) -> Sequence[BatchItemOutcome]:
+        handle = await self.poll_batch(job_id)
+        outcomes: dict[str, BatchItemOutcome] = {}
+        output_file_id = str(handle.metadata.get("output_file_id") or "")
+        if output_file_id:
+            raw = await self._batch_http(
+                "GET", f"{self.base_url}/files/{output_file_id}/content",
+                {"Authorization": f"Bearer {self.api_key}"}, None,
+            )
+            outcomes.update(_openai_batch_outcomes(raw))
+        error_file_id = str(handle.metadata.get("error_file_id") or "")
+        if error_file_id:
+            raw = await self._batch_http(
+                "GET", f"{self.base_url}/files/{error_file_id}/content",
+                {"Authorization": f"Bearer {self.api_key}"}, None,
+            )
+            for custom_id, outcome in _openai_batch_outcomes(
+                raw, force_error=True,
+            ).items():
+                outcomes.setdefault(custom_id, outcome)
+        if item_ids:
+            ordered = [
+                outcomes[custom_id] for custom_id in item_ids
+                if custom_id in outcomes
+            ]
+            ordered.extend(
+                outcome for custom_id, outcome in outcomes.items()
+                if custom_id not in set(item_ids)
+            )
+            return tuple(ordered)
+        return tuple(
+            outcomes[custom_id] for custom_id in sorted(outcomes))
+
+
+def _openai_batch_status(raw: str) -> BatchJobStatus:
+    value = str(raw or "").strip().lower()
+    if value in ("validating", "queued", "submitted"):
+        return BatchJobStatus.SUBMITTED
+    if value in ("completed", "succeeded"):
+        return BatchJobStatus.COMPLETED
+    if value == "failed":
+        return BatchJobStatus.FAILED
+    if value == "expired":
+        return BatchJobStatus.EXPIRED
+    if value == "cancelled":
+        return BatchJobStatus.CANCELLED
+    return BatchJobStatus.IN_PROGRESS
+
+
+def _openai_batch_handle(
+    data: Dict[str, Any],
+    provider: str,
+    model: str,
+    item_ids: Sequence[str] = (),
+) -> BatchJobHandle:
+    status = _openai_batch_status(str(data.get("status") or ""))
+    metadata: Dict[str, object] = {
+        "remote_job_id": str(data.get("id") or ""),
+        "output_file_id": str(data.get("output_file_id") or ""),
+        "error_file_id": str(data.get("error_file_id") or ""),
+        "request_counts": data.get("request_counts") or {},
+    }
+    errors = data.get("errors")
+    if errors:
+        metadata["error"] = json.dumps(errors, ensure_ascii=False)
+        metadata["errors"] = errors
+    completed_raw = (
+        data.get("completed_at")
+        or data.get("failed_at")
+        or data.get("cancelled_at")
+        or data.get("expired_at")
+    )
+    return BatchJobHandle(
+        job_id=str(data.get("id") or ""),
+        provider=provider,
+        status=status,
+        item_ids=tuple(item_ids),
+        model=model,
+        submitted_at=float(data.get("created_at") or 0.0),
+        completed_at=(
+            float(completed_raw) if completed_raw is not None else None),
+        metadata=metadata,
+    )
+
+
+def _openai_batch_outcomes(
+    raw: bytes,
+    *,
+    force_error: bool = False,
+) -> Dict[str, BatchItemOutcome]:
+    outcomes: Dict[str, BatchItemOutcome] = {}
+    text = raw.decode("utf-8", "replace")
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"OpenAI batch result JSONL 非法: {exc}") from exc
+        if not isinstance(record, dict):
+            continue
+        custom_id = str(record.get("custom_id") or "")
+        if not custom_id:
+            continue
+        error = record.get("error")
+        response = record.get("response")
+        if force_error or error:
+            outcomes[custom_id] = BatchItemOutcome(
+                custom_id=custom_id,
+                status=BatchItemStatus.FAILED,
+                error=json.dumps(
+                    error or record, ensure_ascii=False)[:1000],
+            )
+            continue
+        response = response if isinstance(response, dict) else {}
+        status_code = int(response.get("status_code") or 0)
+        body = response.get("body")
+        body = body if isinstance(body, dict) else {}
+        if status_code < 200 or status_code >= 300 or not body:
+            outcomes[custom_id] = BatchItemOutcome(
+                custom_id=custom_id,
+                status=BatchItemStatus.FAILED,
+                error=json.dumps(
+                    body.get("error") or body or {
+                        "status_code": status_code},
+                    ensure_ascii=False)[:1000],
+            )
+            continue
+        choices = body.get("choices")
+        choice = (
+            choices[0] if isinstance(choices, list) and choices
+            and isinstance(choices[0], dict) else {}
+        )
+        message = choice.get("message")
+        message = message if isinstance(message, dict) else {}
+        if message.get("tool_calls"):
+            outcomes[custom_id] = BatchItemOutcome(
+                custom_id=custom_id,
+                status=BatchItemStatus.FAILED,
+                error="offline batch 不支持 tool_calls 响应",
+            )
+            continue
+        usage_raw = body.get("usage")
+        usage = normalize_usage(
+            usage_raw if isinstance(usage_raw, dict) else {})
+        outcomes[custom_id] = BatchItemOutcome(
+            custom_id=custom_id,
+            status=BatchItemStatus.SUCCEEDED,
+            content=str(message.get("content") or ""),
+            usage=usage,
+            finish_reason=str(choice.get("finish_reason") or ""),
+            metadata={
+                "provider_request_id": str(record.get("id") or ""),
+            },
+        )
+    return outcomes
 
 
 

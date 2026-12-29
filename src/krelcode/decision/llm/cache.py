@@ -14,8 +14,10 @@ import json
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Mapping, Optional, Tuple
 
+from krelcode.contracts.gateway_reliability import BatchJobState
 from krelcode.core.errors import ConfigError
 
 
@@ -372,8 +374,87 @@ class ResponseCache:
             self._inflight.clear()
 
 
+class BatchJobError(RuntimeError):
+    """Invalid or unsupported offline batch operation."""
+
+
+class BatchJobTimeout(BatchJobError):
+    """Polling deadline elapsed while a provider batch is still running."""
+
+
+class InMemoryBatchJobStore:
+    """In-process durable-view substitute for tests and short-lived jobs."""
+
+    def __init__(self) -> None:
+        self._states: dict[str, BatchJobState] = {}
+
+    def save(self, state: BatchJobState) -> None:
+        self._states[state.job_id] = state
+
+    def load(self, job_id: str) -> Optional[BatchJobState]:
+        return self._states.get(str(job_id or "").strip())
+
+    def list_pending(self) -> tuple[BatchJobState, ...]:
+        return tuple(
+            state for state in self._states.values() if not state.terminal)
+
+
+class JsonBatchJobStore:
+    """Restart-safe JSON journal for provider-native offline batch jobs."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+
+    def _read(self) -> dict[str, dict[str, object]]:
+        if not self.path.exists():
+            return {}
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BatchJobError(
+                f"batch job journal 损坏或不可读: {self.path}: {exc}"
+            ) from exc
+        if not isinstance(raw, dict):
+            raise BatchJobError(f"batch job journal 格式非法: {self.path}")
+        return {
+            str(key): dict(value)
+            for key, value in raw.items()
+            if isinstance(value, dict)
+        }
+
+    def save(self, state: BatchJobState) -> None:
+        data = self._read()
+        data[state.job_id] = state.to_dict()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_name(f".{self.path.name}.tmp")
+        temp.write_text(
+            json.dumps(data, ensure_ascii=False, sort_keys=True),
+            encoding="utf-8",
+        )
+        temp.replace(self.path)
+
+    def load(self, job_id: str) -> Optional[BatchJobState]:
+        raw = self._read().get(str(job_id or "").strip())
+        return BatchJobState.from_dict(raw) if raw is not None else None
+
+    def list_pending(self) -> tuple[BatchJobState, ...]:
+        states = []
+        for raw in self._read().values():
+            try:
+                state = BatchJobState.from_dict(raw)
+            except (TypeError, ValueError):
+                continue
+            if not state.terminal:
+                states.append(state)
+        return tuple(states)
+
+
 __all__ = [
     "CACHE_MODES",
+    "BatchJobError",
+    "BatchJobTimeout",
+    "InMemoryBatchJobStore",
+    "JsonBatchJobStore",
     "CACHE_PREFERENCES",
     "CacheCapabilities",
     "CacheNegotiation",

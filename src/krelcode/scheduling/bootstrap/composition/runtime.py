@@ -26,6 +26,7 @@ from krelcode.decision.agent.turn.assemble.runtime_services import BrowserRuntim
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import Tool, ToolDescriptor, ToolSource
 from krelcode.decision.local_policy import LocalPolicy
+from krelcode.core.errors import ConfigError
 from krelcode.execution.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.extensions import ExtensionRegistry, replace_runtime_extensions
 from krelcode.state.knowledge import KnowledgeSearchTool, LocalKnowledgeBase, openai_embedding_from_config
@@ -59,7 +60,7 @@ from krelcode.execution.plugins import PluginRecord
 from krelcode.scheduling.subagent.limits import AgentQuota
 from krelcode.scheduling.subagent.sidechain import SidechainStore
 from .foundation import build_runtime_foundation
-from .providers import gateway_quota_of
+from .providers import gateway_quota_of, offline_batch_runner_of
 from .mcp import compose_mcp_config
 from .memory import resolve_auto_memory_mode, resolve_auto_memory_thresholds
 from .model_switcher import SubagentManagerPort as _SubagentManagerPort
@@ -463,6 +464,10 @@ async def build_loop(
             layout.tool_definition_trust),
     )
     loop.services.core.gateway_quota = gateway_quota_of(llm)
+    try:
+        loop.services.core.offline_batch_runner = offline_batch_runner_of(llm)
+    except ConfigError:
+        loop.services.core.offline_batch_runner = None
     loop.services.core.progress_config = {
         key: getattr(Settings.from_config(config).runtime, key)
         for key in (

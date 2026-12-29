@@ -19,7 +19,14 @@ import os
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 
-from krelcode.core.errors import ConfigError, LLMHTTPError
+from krelcode.contracts.gateway_reliability import (
+    BatchItemOutcome,
+    BatchItemStatus,
+    BatchJobHandle,
+    BatchJobStatus,
+    BatchRequestItem,
+)
+from krelcode.core.errors import ConfigError, LLMError, LLMHTTPError
 from krelcode.core.messages import INVALID_ARGUMENTS_KEY, ImageBlock, Message, ResourceBlock, ROLE_ASSISTANT, ROLE_SYSTEM, ROLE_TOOL, ROLE_USER, StructuredBlock, TextBlock, ToolCall
 from ..base import (
     FINISH_LENGTH, FINISH_STOP, FINISH_TOOLS, EvidenceChannel, LLMEvent,
@@ -602,10 +609,184 @@ class AnthropicProvider:
         finally:
             resp.close()
 
+    # -- provider-native offline batch API -------------------------------------
+
+    supports_batch = True
+
+    def build_batch_requests(
+        self, items: Sequence[BatchRequestItem],
+    ) -> List[Dict[str, Any]]:
+        requests: List[Dict[str, Any]] = []
+        for item in items:
+            request = self.build_request(
+                item.messages,
+                [dict(tool) for tool in item.tools] or None)
+            params = json.loads(request["body"].decode("utf-8"))
+            params.pop("stream", None)
+            if item.max_tokens > 0:
+                params["max_tokens"] = item.max_tokens
+            requests.append({"custom_id": item.custom_id, "params": params})
+        return requests
+
+    async def _batch_http(
+        self, method: str, url: str, body: Optional[bytes],
+        timeout: Optional[float] = None,
+    ) -> bytes:
+        if not self.api_key:
+            raise ConfigError(
+                "缺少 API key：请设置 ANTHROPIC_API_KEY（或配置文件；--mock 可离线体验）")
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+        }
+        response = await asend(
+            self._transport, method, url, headers, body,
+            timeout if timeout is not None else self.timeout)
+        try:
+            raw = await aread(response)
+        finally:
+            response.close()
+        if response.status < 200 or response.status >= 300:
+            raise LLMHTTPError(
+                response.status, raw.decode("utf-8", "replace"), self.name,
+                headers=dict(getattr(response, "headers", {}) or {}))
+        return raw
+
+    async def submit_batch(
+        self, items: Sequence[BatchRequestItem],
+        *, timeout: Optional[float] = None,
+    ) -> BatchJobHandle:
+        if not items:
+            raise ValueError("batch items 不能为空")
+        raw = await self._batch_http(
+            "POST", f"{self.base_url}/v1/messages/batches",
+            json.dumps({"requests": self.build_batch_requests(items)}).encode(),
+            timeout)
+        return _anthropic_batch_handle(
+            json.loads(raw.decode("utf-8")), self.name, self.model,
+            tuple(item.custom_id for item in items))
+
+    async def poll_batch(self, job_id: str) -> BatchJobHandle:
+        raw = await self._batch_http(
+            "GET", f"{self.base_url}/v1/messages/batches/{job_id}", None)
+        return _anthropic_batch_handle(
+            json.loads(raw.decode("utf-8")), self.name, self.model)
+
+    async def cancel_batch(self, job_id: str) -> BatchJobHandle:
+        raw = await self._batch_http(
+            "POST", f"{self.base_url}/v1/messages/batches/{job_id}/cancel",
+            b"{}")
+        return _anthropic_batch_handle(
+            json.loads(raw.decode("utf-8")), self.name, self.model)
+
+    async def fetch_batch_results(
+        self, job_id: str, item_ids: Sequence[str] = (),
+    ) -> Sequence[BatchItemOutcome]:
+        handle = await self.poll_batch(job_id)
+        url = str(handle.metadata.get("results_url") or "") or (
+            f"{self.base_url}/v1/messages/batches/{job_id}/results")
+        outcomes = _anthropic_batch_outcomes(
+            await self._batch_http("GET", url, None))
+        if not item_ids:
+            return tuple(outcomes[key] for key in sorted(outcomes))
+        ordered = [
+            outcomes[key] for key in item_ids if key in outcomes]
+        ordered.extend(
+            outcome for key, outcome in outcomes.items()
+            if key not in set(item_ids))
+        return tuple(ordered)
 
 
+_ANTHROPIC_BATCH_STATUSES = {
+    "ended": BatchJobStatus.COMPLETED,
+    "completed": BatchJobStatus.COMPLETED,
+    "cancelled": BatchJobStatus.CANCELLED,
+    "canceled": BatchJobStatus.CANCELLED,
+    "expired": BatchJobStatus.EXPIRED,
+    "failed": BatchJobStatus.FAILED,
+}
 
 
+def _anthropic_batch_status(data: Dict[str, Any]) -> BatchJobStatus:
+    raw = str(data.get("processing_status") or "").strip().lower()
+    return _ANTHROPIC_BATCH_STATUSES.get(raw, BatchJobStatus.IN_PROGRESS)
+
+
+def _anthropic_batch_handle(
+    data: Dict[str, Any], provider: str, model: str,
+    item_ids: Sequence[str] = (),
+) -> BatchJobHandle:
+    ended = data.get("ended_at") or data.get("archived_at")
+    return BatchJobHandle(
+        job_id=str(data.get("id") or ""),
+        provider=provider,
+        status=_anthropic_batch_status(data),
+        item_ids=tuple(item_ids),
+        model=model,
+        submitted_at=float(data.get("created_at") or 0.0),
+        completed_at=float(ended) if ended is not None else None,
+        metadata={
+            "remote_job_id": str(data.get("id") or ""),
+            "processing_status": str(data.get("processing_status") or ""),
+            "results_url": str(data.get("results_url") or ""),
+            "request_counts": data.get("request_counts") or {},
+        })
+
+
+def _anthropic_batch_outcomes(raw: bytes) -> Dict[str, BatchItemOutcome]:
+    outcomes: Dict[str, BatchItemOutcome] = {}
+    for line in raw.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"Anthropic batch result JSONL 非法: {exc}") from exc
+        if not isinstance(record, dict):
+            continue
+        custom_id = str(record.get("custom_id") or "")
+        if not custom_id:
+            continue
+        result = record.get("result")
+        result = result if isinstance(result, dict) else {}
+        kind = str(result.get("type") or "")
+        if kind != "succeeded":
+            status = (
+                BatchItemStatus.EXPIRED if kind == "expired"
+                else BatchItemStatus.CANCELLED if kind == "canceled"
+                else BatchItemStatus.FAILED)
+            outcomes[custom_id] = BatchItemOutcome(
+                custom_id=custom_id, status=status,
+                error=json.dumps(
+                    result.get("error") or result, ensure_ascii=False)[:1000])
+            continue
+        message = result.get("message")
+        message = message if isinstance(message, dict) else {}
+        blocks = message.get("content")
+        blocks = blocks if isinstance(blocks, list) else []
+        if any(
+            isinstance(block, dict) and block.get("type") == "tool_use"
+            for block in blocks
+        ):
+            outcomes[custom_id] = BatchItemOutcome(
+                custom_id=custom_id, status=BatchItemStatus.FAILED,
+                error="offline batch 不支持 tool_use 响应")
+            continue
+        usage_raw = message.get("usage")
+        stop_reason = str(message.get("stop_reason") or "")
+        outcomes[custom_id] = BatchItemOutcome(
+            custom_id=custom_id,
+            status=BatchItemStatus.SUCCEEDED,
+            content="".join(
+                str(block.get("text") or "") for block in blocks
+                if isinstance(block, dict) and block.get("type") == "text"),
+            usage=normalize_usage(
+                usage_raw if isinstance(usage_raw, dict) else {}),
+            finish_reason=_STOP_REASON_MAP.get(stop_reason, stop_reason),
+            metadata={"provider_request_id": str(message.get("id") or "")})
+    return outcomes
 
 
 def _parse_input(raw: str) -> Dict[str, Any]:
