@@ -181,3 +181,15 @@ python -m build
 [ ] 文档（CONFIG.md / ARCHITECTURE.md / docs/*）与行为同步
 [ ] 新增 docs/*.md 已从 README.md「文档」列表可达
 ```
+
+### 2.4 Saga 补偿编排（强制）
+
+- 多步骤长事务必须通过 `SagaCoordinator`（`scheduling/runtime/execution/durable_recovery.py`）
+  编排：步骤状态与日志持久化到 `store`（`InMemorySagaStore` / `LocalSagaStore` 原子 JSON），
+  崩溃后可按已完成步骤 resume，禁止重复执行已完成步骤；
+- 失败自动进入 `COMPENSATING` 并仅对已完成步骤逆序执行补偿，补偿支持显式重试上限；
+  部分补偿失败必须保留 `COMPENSATION_FAILED` 与失败日志，不得伪报已补偿；
+- 取消（`cancel`）同样按逆序补偿已完成步骤，无已完成步骤时进入 `CANCELLED`；
+- 每步/每补偿具有稳定 `idempotency_key` / `compensation_idempotency_key`，补偿处理器
+  必须可被安全重试，禁止用随机键掩盖失败；
+- 测试必须覆盖成功日志、失败逆序补偿与重试、补偿失败 fail-closed、崩溃 resume、取消。

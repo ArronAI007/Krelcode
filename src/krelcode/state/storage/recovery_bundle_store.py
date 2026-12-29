@@ -12,6 +12,10 @@ from krelcode.contracts.checkpoint import CheckpointPruneResult, CheckpointReten
 from krelcode.contracts.runtime_state import TaskRecoveryBundle
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskEventCursor
 from krelcode.contracts.side_effects import SideEffectStatus
+from krelcode.contracts.recovery import (
+    SagaInstance,
+    SagaStatus,
+)
 from krelcode.core.durable_files import atomic_write_text
 
 
@@ -405,7 +409,96 @@ def _safe_id(value: str) -> str:
     return text
 
 
+
+
+class SagaStoreError(RuntimeError):
+    pass
+
+
+class InMemorySagaStore:
+    def __init__(self) -> None:
+        self._states: dict[str, SagaInstance] = {}
+        self._lock = threading.RLock()
+
+    def save(self, saga: SagaInstance) -> SagaInstance:
+        with self._lock:
+            self._states[saga.saga_id] = saga
+            return saga
+
+    def load(self, saga_id: str) -> SagaInstance | None:
+        with self._lock:
+            return self._states.get(str(saga_id or "").strip())
+
+    def list_pending(self) -> tuple[SagaInstance, ...]:
+        with self._lock:
+            return tuple(
+                saga for saga in self._states.values()
+                if not saga.terminal
+            )
+
+
+class LocalSagaStore:
+    """One atomic JSON file per Saga instance (durable crash recovery)."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = Path(directory)
+        self._lock = threading.RLock()
+
+    def _path(self, saga_id: str) -> Path:
+        safe = _safe_id(saga_id)
+        if not safe:
+            raise SagaStoreError(f"Saga id 非法: {saga_id!r}")
+        return self.directory / f"{safe}.json"
+
+    def save(self, saga: SagaInstance) -> SagaInstance:
+        with self._lock:
+            path = self._path(saga.saga_id)
+            self.directory.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(
+                path,
+                json.dumps(
+                    saga.to_dict(),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                ) + "\n",
+            )
+            return saga
+
+    def load(self, saga_id: str) -> SagaInstance | None:
+        with self._lock:
+            path = self._path(saga_id)
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return None
+            except (OSError, json.JSONDecodeError) as exc:
+                raise SagaStoreError(f"Saga 读取失败: {exc}") from exc
+            if not isinstance(raw, Mapping):
+                raise SagaStoreError("Saga 格式非法")
+            try:
+                return SagaInstance.from_mapping(raw)
+            except (TypeError, ValueError) as exc:
+                raise SagaStoreError(f"Saga 内容非法: {exc}") from exc
+
+    def list_pending(self) -> tuple[SagaInstance, ...]:
+        if not self.directory.is_dir():
+            return ()
+        pending: list[SagaInstance] = []
+        for path in sorted(self.directory.glob("*.json")):
+            try:
+                saga = self.load(path.stem)
+            except SagaStoreError:
+                continue
+            if saga is not None and not saga.terminal:
+                pending.append(saga)
+        return tuple(pending)
+
+
 __all__ = [
+    "InMemorySagaStore",
+    "LocalSagaStore",
     "LocalTaskRecoveryBundleStore",
     "RecoveryBundleStoreError",
+    "SagaStoreError",
 ]

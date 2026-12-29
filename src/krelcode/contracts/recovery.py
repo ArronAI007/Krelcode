@@ -489,7 +489,6 @@ _INCIDENT_TRANSITIONS: Mapping[
     }),
 })
 
-
 def incident_transition_allowed(
     current: SystemIncidentMode | str,
     target: SystemIncidentMode | str,
@@ -500,7 +499,6 @@ def incident_transition_allowed(
         source is destination
         or destination in _INCIDENT_TRANSITIONS[source]
     )
-
 
 def system_incident_snapshot(
     mode: SystemIncidentMode | str,
@@ -521,8 +519,266 @@ def system_incident_snapshot(
         },
     )
 
+class SagaStatus(str, Enum):
+    CREATED = "created"
+    RUNNING = "running"
+    COMPENSATING = "compensating"
+    COMPLETED = "completed"
+    COMPENSATED = "compensated"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    COMPENSATION_FAILED = "compensation_failed"
+
+class SagaStepStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    COMPENSATING = "compensating"
+    COMPENSATED = "compensated"
+    COMPENSATION_FAILED = "compensation_failed"
+    SKIPPED = "skipped"
+
+_SAGA_TERMINAL = frozenset({
+    SagaStatus.COMPLETED,
+    SagaStatus.COMPENSATED,
+    SagaStatus.FAILED,
+    SagaStatus.CANCELLED,
+    SagaStatus.COMPENSATION_FAILED,
+})
+
+@dataclass(frozen=True)
+class SagaStep:
+    step_id: str
+    name: str = ""
+    status: SagaStepStatus | str = SagaStepStatus.PENDING
+    attempts: int = 0
+    max_attempts: int = 1
+    compensation_attempts: int = 0
+    compensation_max_attempts: int = 1
+    idempotency_key: str = ""
+    compensation_idempotency_key: str = ""
+    error: str = ""
+    result_digest: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        step_id = str(self.step_id or "").strip()
+        if not step_id:
+            raise ValueError("SagaStep.step_id 不能为空")
+        object.__setattr__(self, "step_id", step_id)
+        object.__setattr__(
+            self, "name", str(self.name or step_id).strip())
+        object.__setattr__(self, "status", SagaStepStatus(self.status))
+        object.__setattr__(
+            self, "attempts", max(0, int(self.attempts)))
+        object.__setattr__(
+            self, "max_attempts", max(1, int(self.max_attempts)))
+        object.__setattr__(
+            self,
+            "compensation_attempts",
+            max(0, int(self.compensation_attempts)),
+        )
+        object.__setattr__(
+            self,
+            "compensation_max_attempts",
+            max(1, int(self.compensation_max_attempts)),
+        )
+        for name in (
+            "idempotency_key", "compensation_idempotency_key",
+            "error", "result_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "step_id": self.step_id,
+            "name": self.name,
+            "status": SagaStepStatus(self.status).value,
+            "attempts": self.attempts,
+            "max_attempts": self.max_attempts,
+            "compensation_attempts": self.compensation_attempts,
+            "compensation_max_attempts": self.compensation_max_attempts,
+            "idempotency_key": self.idempotency_key,
+            "compensation_idempotency_key": (
+                self.compensation_idempotency_key),
+            "error": self.error,
+            "result_digest": self.result_digest,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "SagaStep":
+        metadata = raw.get("metadata")
+        return cls(
+            step_id=str(raw.get("step_id") or ""),
+            name=str(raw.get("name") or ""),
+            status=str(raw.get("status") or "pending"),
+            attempts=int(str(raw.get("attempts") or 0)),
+            max_attempts=max(1, int(str(raw.get("max_attempts") or 1))),
+            compensation_attempts=int(
+                str(raw.get("compensation_attempts") or 0)),
+            compensation_max_attempts=max(
+                1, int(str(raw.get("compensation_max_attempts") or 1))),
+            idempotency_key=str(raw.get("idempotency_key") or ""),
+            compensation_idempotency_key=str(
+                raw.get("compensation_idempotency_key") or ""),
+            error=str(raw.get("error") or ""),
+            result_digest=str(raw.get("result_digest") or ""),
+            metadata=metadata if isinstance(metadata, Mapping) else {},
+        )
+
+@dataclass(frozen=True)
+class SagaLogEntry:
+    sequence: int
+    event_type: str
+    saga_id: str
+    step_id: str = ""
+    timestamp: float = 0.0
+    details: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "sequence", max(1, int(self.sequence)))
+        for name in ("event_type", "saga_id", "step_id"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.event_type or not self.saga_id:
+            raise ValueError("SagaLogEntry 缺少 event_type/saga_id")
+        object.__setattr__(
+            self, "timestamp", max(0.0, float(self.timestamp)))
+        object.__setattr__(
+            self, "details", MappingProxyType(dict(self.details)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "sequence": self.sequence,
+            "event_type": self.event_type,
+            "saga_id": self.saga_id,
+            "step_id": self.step_id,
+            "timestamp": self.timestamp,
+            "details": dict(self.details),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "SagaLogEntry":
+        details = raw.get("details")
+        return cls(
+            sequence=int(str(raw.get("sequence") or 1)),
+            event_type=str(raw.get("event_type") or ""),
+            saga_id=str(raw.get("saga_id") or ""),
+            step_id=str(raw.get("step_id") or ""),
+            timestamp=float(str(raw.get("timestamp") or 0.0)),
+            details=details if isinstance(details, Mapping) else {},
+        )
+
+
+@dataclass(frozen=True)
+class SagaInstance:
+    saga_id: str
+    task_id: str = ""
+    status: SagaStatus | str = SagaStatus.CREATED
+    steps: tuple[SagaStep, ...] = ()
+    log: tuple[SagaLogEntry, ...] = ()
+    current_step_index: int = 0
+    error: str = ""
+    version: int = 1
+    created_at: float = 0.0
+    updated_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        saga_id = str(self.saga_id or "").strip()
+        if not saga_id:
+            raise ValueError("SagaInstance.saga_id 不能为空")
+        object.__setattr__(self, "saga_id", saga_id)
+        object.__setattr__(
+            self, "task_id", str(self.task_id or "").strip())
+        object.__setattr__(self, "status", SagaStatus(self.status))
+        object.__setattr__(self, "steps", tuple(self.steps))
+        object.__setattr__(self, "log", tuple(self.log))
+        object.__setattr__(
+            self, "current_step_index",
+            max(0, int(self.current_step_index)),
+        )
+        object.__setattr__(self, "error", str(self.error or "").strip())
+        object.__setattr__(self, "version", max(1, int(self.version)))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self, "updated_at", max(0.0, float(self.updated_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def terminal(self) -> bool:
+        return SagaStatus(self.status) in _SAGA_TERMINAL
+
+    @property
+    def completed_step_ids(self) -> tuple[str, ...]:
+        return tuple(
+            step.step_id for step in self.steps
+            if SagaStepStatus(step.status) is SagaStepStatus.COMPLETED)
+
+    def step(self, step_id: str) -> SagaStep | None:
+        return next(
+            (step for step in self.steps if step.step_id == step_id), None)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "saga_id": self.saga_id,
+            "task_id": self.task_id,
+            "status": SagaStatus(self.status).value,
+            "steps": [step.to_dict() for step in self.steps],
+            "log": [entry.to_dict() for entry in self.log],
+            "current_step_index": self.current_step_index,
+            "error": self.error,
+            "version": self.version,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "SagaInstance":
+        raw_steps = raw.get("steps")
+        raw_log = raw.get("log")
+        metadata = raw.get("metadata")
+        return cls(
+            saga_id=str(raw.get("saga_id") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            status=str(raw.get("status") or "created"),
+            steps=tuple(
+                SagaStep.from_mapping(item)
+                for item in (raw_steps if isinstance(raw_steps, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            log=tuple(
+                SagaLogEntry.from_mapping(item)
+                for item in (raw_log if isinstance(raw_log, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            current_step_index=int(
+                str(raw.get("current_step_index") or 0)),
+            error=str(raw.get("error") or ""),
+            version=max(1, int(str(raw.get("version") or 1))),
+            created_at=float(str(raw.get("created_at") or 0.0)),
+            updated_at=float(str(raw.get("updated_at") or 0.0)),
+            metadata=metadata if isinstance(metadata, Mapping) else {},
+        )
+
+
+
 
 __all__ = [
+    "SagaInstance",
+    "SagaLogEntry",
+    "SagaStatus",
+    "SagaStep",
+    "SagaStepStatus",
     "ErrorAction",
     "ErrorEnvelope",
     "ErrorLayer",

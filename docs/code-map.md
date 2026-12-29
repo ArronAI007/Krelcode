@@ -229,3 +229,21 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `ActionRequest.idempotency_key` 的 digest 纳入业务 key；`SideEffectIdentity.derive`
   的 seed 纳入 `business_operation_id`，副作用记录 metadata 保存
   `business_idempotency_key`；相同逻辑重试稳定、不同业务操作隔离。
+
+## Saga 补偿编排
+
+- `contracts/recovery.py`：Saga DTO（`SagaStatus` / `SagaStepStatus` / `SagaStep` /
+  `SagaLogEntry` / `SagaInstance`，含 `terminal`、`completed_step_ids`、`step()`）；
+  `contracts/recovery_actions.py` 提供纯函数 `new_saga` / `append_saga_log` /
+  `update_saga_step` / `update_saga_status`（稳定 step/compensation 幂等键与连续
+  `SagaLogEntry.sequence`）；
+- `state/storage/recovery_bundle_store.py`：`InMemorySagaStore`、`LocalSagaStore`
+  （每 Saga 一个原子 JSON 文件，`load`/`save`/`list_pending`，损坏时显式
+  `SagaStoreError`）；
+- `scheduling/runtime/execution/durable_recovery.py`：`SagaStepHandler` 与
+  `SagaCoordinator`（`run`/`resume`/`cancel`/`get`/`pending`）：步骤失败按
+  `max_attempts` 重试，自动 `COMPENSATING` 逆序补偿已完成步骤、补偿按
+  `compensation_max_attempts` 重试，任何补偿失败进入 `COMPENSATION_FAILED`；
+  崩溃后 `run`/`resume` 跳过已完成步骤并从持久化日志续跑；带持久化事件日志；
+- `scheduling/runtime/execution/__init__.py` 门面导出 `SagaCoordinator` /
+  `SagaStepHandler`；测试见 `tests/test_saga_framework.py`。

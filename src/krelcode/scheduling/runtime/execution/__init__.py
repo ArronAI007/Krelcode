@@ -67,6 +67,8 @@ __all__ = [
     "ResultReferenceOutputProjector",
     "TemplateWorkflowSubmissionFactory",
     "WaitStoreWorkflowWaitResolver",
+    "SagaCoordinator",
+    "SagaStepHandler",
     "build_hitl_metrics",
     "PendingWaitGateAction",
     "PendingWaitGateDecision",

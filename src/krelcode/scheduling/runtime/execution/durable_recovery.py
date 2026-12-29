@@ -2,8 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Awaitable, Callable, Mapping, Sequence
+
+from krelcode.contracts.recovery_actions import (
+    append_saga_log,
+    new_saga,
+    update_saga_status,
+    update_saga_step,
+)
+from krelcode.contracts.recovery import (
+    SagaInstance,
+    SagaStatus,
+    SagaStep,
+    SagaStepStatus,
+)
+
+import time
+from typing import Any, cast
 
 from krelcode.contracts.durable_execution import DurableExecutionMetrics, DurableTaskLocation, TakeoverMode, TakeoverOutcome, TakeoverResult
 from krelcode.contracts.execution_fence import ExecutionFenceAcquireMode
@@ -425,3 +444,329 @@ class DurableTaskTakeoverCoordinator:
 
 
 __all__ = ["DurableTaskLocator", "DurableTaskTakeoverCoordinator"]
+
+@dataclass(frozen=True)
+class SagaStepHandler:
+    """Runtime callbacks for one Saga step (not persisted in contracts)."""
+
+    step_id: str
+    name: str = ""
+    execute: Callable[[], Awaitable[object]] | None = None
+    compensate: Callable[[SagaStep], Awaitable[object]] | None = None
+    max_attempts: int = 1
+    compensation_max_attempts: int = 1
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+
+class SagaCoordinator:
+    """Orchestrated Saga with persisted log, retries, resume and compensation."""
+
+    def __init__(
+        self,
+        store: object,
+        *,
+        clock: Callable[[], float] | None = None,
+        auto_compensate: bool = True,
+    ) -> None:
+        self.store: Any = store
+        self._clock = clock or time.time
+        self.auto_compensate = bool(auto_compensate)
+
+    def get(self, saga_id: str) -> SagaInstance | None:
+        return cast(SagaInstance | None, self.store.load(saga_id))
+
+    def pending(self) -> tuple[SagaInstance, ...]:
+        lister = getattr(self.store, "list_pending", None)
+        return tuple(lister()) if callable(lister) else ()
+
+    def _save(self, saga: SagaInstance) -> SagaInstance:
+        self.store.save(saga)
+        return saga
+
+    def _record(
+        self,
+        saga: SagaInstance,
+        event_type: str,
+        *,
+        step_id: str = "",
+        details: Mapping[str, object] | None = None,
+    ) -> SagaInstance:
+        return self._save(append_saga_log(
+            saga,
+            event_type,
+            step_id=step_id,
+            details=details,
+            timestamp=float(self._clock()),
+        ))
+
+    @staticmethod
+    def _result_digest(value: object) -> str:
+        try:
+            encoded = json.dumps(
+                value,
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            )
+        except (TypeError, ValueError):
+            encoded = str(value)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    async def run(
+        self,
+        saga_id: str,
+        handlers: Sequence[SagaStepHandler],
+        *,
+        task_id: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> SagaInstance:
+        by_id = {handler.step_id: handler for handler in handlers}
+        saga = cast(SagaInstance | None, self.store.load(saga_id))
+        if saga is None:
+            specs = [
+                SagaStep(
+                    step_id=handler.step_id,
+                    name=handler.name or handler.step_id,
+                    max_attempts=max(1, int(handler.max_attempts)),
+                    compensation_max_attempts=max(
+                        1, int(handler.compensation_max_attempts)),
+                    metadata=handler.metadata,
+                )
+                for handler in handlers
+            ]
+            saga = self._save(new_saga(
+                saga_id,
+                specs,
+                task_id=task_id,
+                metadata=metadata or {},
+                created_at=float(self._clock()),
+            ))
+            saga = self._record(saga, "saga_created")
+        elif saga.terminal:
+            return saga
+        else:
+            saga = self._record(saga, "saga_resumed")
+        if saga.status is SagaStatus.COMPENSATING:
+            return await self._compensate(saga, by_id)
+        if saga.status is SagaStatus.CREATED:
+            saga = self._save(update_saga_status(saga, SagaStatus.RUNNING))
+            saga = self._record(saga, "saga_started")
+        for index, step in enumerate(saga.steps):
+            if SagaStepStatus(step.status) in {
+                SagaStepStatus.COMPLETED, SagaStepStatus.SKIPPED,
+            }:
+                continue
+            handler = by_id.get(step.step_id)
+            if handler is None or handler.execute is None:
+                return await self._fail(
+                    saga,
+                    by_id,
+                    step.step_id,
+                    f"no execute handler for saga step {step.step_id}",
+                )
+            if saga.current_step_index != index:
+                saga = self._save(replace(saga, current_step_index=index))
+            saga, ok = await self._run_forward_step(saga, handler)
+            if not ok:
+                failed_step = saga.step(step.step_id)
+                return await self._fail(
+                    saga, by_id, step.step_id,
+                    str(failed_step.error if failed_step is not None else ""))
+        saga = self._save(update_saga_status(
+            saga, SagaStatus.COMPLETED, current_step_index=len(saga.steps)))
+        return self._record(saga, "saga_completed")
+
+    async def _run_forward_step(
+        self,
+        saga: SagaInstance,
+        handler: SagaStepHandler,
+    ) -> tuple[SagaInstance, bool]:
+        step = saga.step(handler.step_id)
+        assert step is not None
+        max_attempts = max(1, int(handler.max_attempts))
+        first_attempt = step.attempts + 1
+        for attempt in range(first_attempt, max_attempts + 1):
+            saga = self._save(update_saga_step(
+                saga,
+                handler.step_id,
+                status=SagaStepStatus.RUNNING,
+                attempts=attempt,
+                error="",
+            ))
+            saga = self._record(
+                saga, "step_started", step_id=handler.step_id,
+                details={"attempt": attempt})
+            try:
+                assert handler.execute is not None
+                result = await handler.execute()
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                if attempt < max_attempts:
+                    saga = self._save(update_saga_step(
+                        saga, handler.step_id,
+                        status=SagaStepStatus.RUNNING,
+                        attempts=attempt, error=error))
+                    saga = self._record(
+                        saga, "step_retry_scheduled",
+                        step_id=handler.step_id,
+                        details={"attempt": attempt, "error": error})
+                    continue
+                saga = self._save(update_saga_step(
+                    saga, handler.step_id,
+                    status=SagaStepStatus.FAILED,
+                    attempts=attempt, error=error))
+                saga = self._record(
+                    saga, "step_failed", step_id=handler.step_id,
+                    details={"attempt": attempt, "error": error})
+                return saga, False
+            digest = self._result_digest(result)
+            saga = self._save(update_saga_step(
+                saga, handler.step_id,
+                status=SagaStepStatus.COMPLETED,
+                attempts=attempt, error="", result_digest=digest))
+            saga = self._record(
+                saga, "step_completed", step_id=handler.step_id,
+                details={"attempt": attempt, "result_digest": digest})
+            return saga, True
+        error = step.error or "max attempts exhausted"
+        saga = self._save(update_saga_step(
+            saga, handler.step_id,
+            status=SagaStepStatus.FAILED, error=error))
+        return saga, False
+
+    async def _fail(
+        self,
+        saga: SagaInstance,
+        handlers: Mapping[str, SagaStepHandler],
+        step_id: str,
+        error: str,
+    ) -> SagaInstance:
+        if not self.auto_compensate:
+            saga = self._save(update_saga_status(
+                saga, SagaStatus.FAILED, error=error))
+            return self._record(
+                saga, "saga_failed", step_id=step_id,
+                details={"error": error})
+        saga = self._save(update_saga_status(
+            saga, SagaStatus.COMPENSATING, error=error))
+        saga = self._record(
+            saga, "saga_compensating", step_id=step_id,
+            details={"error": error})
+        return await self._compensate(saga, handlers)
+
+    async def _compensate(
+        self,
+        saga: SagaInstance,
+        handlers: Mapping[str, SagaStepHandler],
+    ) -> SagaInstance:
+        failed = False
+        for step in reversed(saga.steps):
+            if SagaStepStatus(step.status) is not SagaStepStatus.COMPLETED:
+                continue
+            handler = handlers.get(step.step_id)
+            if handler is None or handler.compensate is None:
+                saga = self._save(update_saga_step(
+                    saga, step.step_id,
+                    status=SagaStepStatus.COMPENSATION_FAILED,
+                    error="no compensation handler",
+                ))
+                saga = self._record(
+                    saga, "compensation_failed", step_id=step.step_id,
+                    details={"error": "no compensation handler"})
+                failed = True
+                continue
+            max_attempts = max(1, int(handler.compensation_max_attempts))
+            succeeded = False
+            for attempt in range(
+                step.compensation_attempts + 1, max_attempts + 1,
+            ):
+                saga = self._save(update_saga_step(
+                    saga, step.step_id,
+                    status=SagaStepStatus.COMPENSATING,
+                    compensation_attempts=attempt,
+                    error="",
+                ))
+                saga = self._record(
+                    saga, "compensation_started", step_id=step.step_id,
+                    details={"attempt": attempt})
+                try:
+                    await handler.compensate(step)
+                except Exception as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+                    if attempt < max_attempts:
+                        saga = self._record(
+                            saga, "compensation_retry_scheduled",
+                            step_id=step.step_id,
+                            details={"attempt": attempt, "error": error})
+                        continue
+                    saga = self._save(update_saga_step(
+                        saga, step.step_id,
+                        status=SagaStepStatus.COMPENSATION_FAILED,
+                        compensation_attempts=attempt, error=error))
+                    saga = self._record(
+                        saga, "compensation_failed", step_id=step.step_id,
+                        details={"attempt": attempt, "error": error})
+                    failed = True
+                else:
+                    saga = self._save(update_saga_step(
+                        saga, step.step_id,
+                        status=SagaStepStatus.COMPENSATED,
+                        compensation_attempts=attempt, error=""))
+                    saga = self._record(
+                        saga, "compensation_completed", step_id=step.step_id,
+                        details={"attempt": attempt})
+                    succeeded = True
+                    break
+            if not succeeded and not failed:
+                failed = True
+        status = (
+            SagaStatus.COMPENSATION_FAILED if failed
+            else SagaStatus.COMPENSATED
+        )
+        saga = self._save(update_saga_status(
+            saga, status, error=saga.error if failed else ""))
+        return self._record(
+            saga,
+            "saga_compensation_failed" if failed else "saga_compensated",
+            details={"compensated_steps": [
+                step.step_id for step in saga.steps
+                if SagaStepStatus(step.status) is SagaStepStatus.COMPENSATED
+            ]},
+        )
+
+    async def resume(
+        self,
+        saga_id: str,
+        handlers: Sequence[SagaStepHandler],
+    ) -> SagaInstance:
+        return await self.run(saga_id, handlers)
+
+    async def cancel(
+        self,
+        saga_id: str,
+        handlers: Sequence[SagaStepHandler],
+        *,
+        reason: str = "saga cancelled",
+    ) -> SagaInstance:
+        saga = cast(SagaInstance | None, self.store.load(saga_id))
+        if saga is None:
+            raise KeyError(f"未知 Saga: {saga_id}")
+        if saga.terminal:
+            return saga
+        by_id = {handler.step_id: handler for handler in handlers}
+        if not saga.completed_step_ids:
+            saga = self._save(update_saga_status(
+                saga, SagaStatus.CANCELLED, error=reason))
+            return self._record(
+                saga, "saga_cancelled", details={"reason": reason})
+        saga = self._save(update_saga_status(
+            saga, SagaStatus.COMPENSATING, error=reason))
+        saga = self._record(
+            saga, "saga_compensating", details={"reason": reason})
+        return await self._compensate(saga, by_id)
+
+
+__all__ = [
+    "SagaCoordinator",
+    "SagaStepHandler",
+]

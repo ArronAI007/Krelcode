@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Sequence
 
 from krelcode.contracts.task_lifecycle import TaskRecoveryDecision
 from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord
+from krelcode.contracts.recovery import (
+    SagaInstance,
+    SagaLogEntry,
+    SagaStatus,
+    SagaStep,
+    SagaStepStatus,
+)
 
 
 class TaskRecoveryAction(str, Enum):
@@ -494,12 +501,150 @@ def plan_compensation_transaction(
     return tuple(decisions)
 
 
+
+def new_saga(
+    saga_id: str,
+    step_specs: Sequence[SagaStep | Mapping[str, object]],
+    *,
+    task_id: str = "",
+    metadata: Mapping[str, object] | None = None,
+    created_at: float = 0.0,
+) -> SagaInstance:
+    steps: list[SagaStep] = []
+    seen: set[str] = set()
+    for raw in step_specs:
+        step = raw if isinstance(raw, SagaStep) else SagaStep.from_mapping(raw)
+        if step.step_id in seen:
+            raise ValueError(f"Saga step_id 重复: {step.step_id}")
+        seen.add(step.step_id)
+        if not step.idempotency_key:
+            step = replace(
+                step, idempotency_key=f"{saga_id}:{step.step_id}:action")
+        if not step.compensation_idempotency_key:
+            step = replace(
+                step,
+                compensation_idempotency_key=(
+                    f"{saga_id}:{step.step_id}:compensation"),
+            )
+        steps.append(step)
+    return SagaInstance(
+        saga_id=saga_id,
+        task_id=task_id,
+        status=SagaStatus.CREATED,
+        steps=tuple(steps),
+        created_at=created_at,
+        updated_at=created_at,
+        metadata=metadata or {},
+    )
+
+
+def append_saga_log(
+    saga: SagaInstance,
+    event_type: str,
+    *,
+    step_id: str = "",
+    details: Mapping[str, object] | None = None,
+    timestamp: float = 0.0,
+) -> SagaInstance:
+    entry = SagaLogEntry(
+        sequence=len(saga.log) + 1,
+        event_type=event_type,
+        saga_id=saga.saga_id,
+        step_id=step_id,
+        timestamp=timestamp,
+        details=details or {},
+    )
+    return SagaInstance(
+        saga_id=saga.saga_id,
+        task_id=saga.task_id,
+        status=saga.status,
+        steps=saga.steps,
+        log=(*saga.log, entry),
+        current_step_index=saga.current_step_index,
+        error=saga.error,
+        version=saga.version + 1,
+        created_at=saga.created_at,
+        updated_at=max(saga.updated_at, timestamp),
+        metadata=saga.metadata,
+    )
+
+
+def update_saga_step(
+    saga: SagaInstance,
+    step_id: str,
+    *,
+    status: SagaStepStatus | str | None = None,
+    attempts: int | None = None,
+    compensation_attempts: int | None = None,
+    error: str | None = None,
+    result_digest: str | None = None,
+    metadata: Mapping[str, object] | None = None,
+) -> SagaInstance:
+    updated_steps: list[SagaStep] = []
+    found = False
+    for step in saga.steps:
+        if step.step_id != step_id:
+            updated_steps.append(step)
+            continue
+        found = True
+        updated_steps.append(SagaStep(
+            step_id=step.step_id,
+            name=step.name,
+            status=status if status is not None else step.status,
+            attempts=step.attempts if attempts is None else attempts,
+            max_attempts=step.max_attempts,
+            compensation_attempts=(
+                step.compensation_attempts
+                if compensation_attempts is None else compensation_attempts),
+            compensation_max_attempts=step.compensation_max_attempts,
+            idempotency_key=step.idempotency_key,
+            compensation_idempotency_key=step.compensation_idempotency_key,
+            error=step.error if error is None else error,
+            result_digest=(
+                step.result_digest
+                if result_digest is None else result_digest),
+            metadata=(
+                step.metadata if metadata is None
+                else {**dict(step.metadata), **dict(metadata)}),
+        ))
+    if not found:
+        raise KeyError(f"未知 Saga step: {step_id}")
+    return replace(saga, steps=tuple(updated_steps), version=saga.version + 1)
+
+
+def update_saga_status(
+    saga: SagaInstance,
+    status: SagaStatus | str,
+    *,
+    error: str = "",
+    current_step_index: int | None = None,
+) -> SagaInstance:
+    return replace(
+        saga,
+        status=SagaStatus(status),
+        error=str(error or saga.error),
+        current_step_index=(
+            saga.current_step_index
+            if current_step_index is None else current_step_index),
+        version=saga.version + 1,
+    )
+
+
 __all__ = [
     "CompensationDecision",
     "SideEffectRecoveryProjection",
     "TaskRecoveryAction",
+    "SagaInstance",
+    "SagaLogEntry",
+    "SagaStatus",
+    "SagaStep",
+    "SagaStepStatus",
     "TaskRecoveryProjection",
+    "append_saga_log",
     "decide_side_effect_recovery",
+    "new_saga",
     "plan_compensation_transaction",
     "project_task_recovery",
+    "update_saga_status",
+    "update_saga_step",
 ]
