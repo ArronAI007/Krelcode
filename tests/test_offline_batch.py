@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Optional, Sequence, cast
 
 import pytest
@@ -43,7 +44,7 @@ def _item(custom_id: str, text: str, **kwargs: object) -> BatchRequestItem:
         custom_id=custom_id,
         messages=(Message.user(text),),
         task_id=f"task-{custom_id}",
-        metadata={"project": "p"},
+        metadata={"project": "p", "scheduling_class": "background"},
         **kwargs,
     )
 
@@ -202,6 +203,35 @@ def test_offline_batch_runner_rejects_tools_duplicates_and_unsupported() -> None
             )
         with pytest.raises(BatchJobError, match="未知"):
             await runner.run("missing", [_item("a", "q")])
+        foreground = BatchRequestItem(
+            custom_id="fg",
+            messages=(Message.user("realtime"),),
+            metadata={"scheduling_class": "interactive"},
+        )
+        with pytest.raises(BatchJobError, match="后台"):
+            await runner.run("fake", [foreground])
+        high_priority = BatchRequestItem(
+            custom_id="hp",
+            messages=(Message.user("urgent"),),
+            metadata={"priority": "high"},
+        )
+        with pytest.raises(BatchJobError, match="后台"):
+            await runner.run("fake", [high_priority])
+        too_soon = BatchRequestItem(
+            custom_id="soon",
+            messages=(Message.user("deadline"),),
+            deadline_at=time.time() + 1.0,
+            metadata={"scheduling_class": "background"},
+        )
+        with pytest.raises(BatchJobError, match="deadline"):
+            await runner.run("fake", [too_soon])
+        low_priority = BatchRequestItem(
+            custom_id="low",
+            messages=(Message.user("low priority"),),
+            metadata={"priority": "low"},
+        )
+        assert low_priority.is_background is True
+        assert foreground.is_background is False
         plain_gateway = LLMGateway({"plain": provider})
         plain_runner = OfflineBatchRunner({"plain": plain_gateway})
         with pytest.raises(BatchJobError, match="不支持"):

@@ -83,12 +83,15 @@ class OfflineBatchRunner:
         cache: Optional[ResponseCache] = None,
         clock: Optional[Callable[[], float]] = None,
         sleep: Optional[Callable[[float], Awaitable[None]]] = None,
+        min_deadline_seconds: float = 60.0,
     ) -> None:
         self._providers = dict(providers)
         self._store = store or InMemoryBatchJobStore()
         self._cache = cache or ResponseCache()
         self._clock = clock or time.time
         self._sleep = sleep or asyncio.sleep
+        self._min_deadline_seconds = max(
+            0.0, float(min_deadline_seconds))
         self._cache_job_seq = 0
 
     @staticmethod
@@ -110,11 +113,11 @@ class OfflineBatchRunner:
                 f"provider {name} 不支持 provider-native batch API")
         return cast(BatchCapableProvider, provider)
 
-    @staticmethod
-    def _validate_items(items: Sequence[BatchRequestItem]) -> None:
+    def _validate_items(self, items: Sequence[BatchRequestItem]) -> None:
         if not items:
             raise BatchJobError("离线 batch 至少需要一个 item")
         seen: set[str] = set()
+        now = self._clock()
         for item in items:
             if not isinstance(item, BatchRequestItem):
                 raise BatchJobError("batch item 类型非法")
@@ -124,6 +127,16 @@ class OfflineBatchRunner:
             if item.custom_id in seen:
                 raise BatchJobError(
                     f"batch custom_id 重复: {item.custom_id}")
+            if not item.is_background:
+                raise BatchJobError(
+                    "离线 batch 仅接受后台/低优先级请求，"
+                    f"拒绝前台交互 item: {item.custom_id}")
+            if (
+                item.deadline_at is not None
+                and item.deadline_at - now < self._min_deadline_seconds
+            ):
+                raise BatchJobError(
+                    f"batch item deadline 过近，拒绝延迟调度: {item.custom_id}")
             seen.add(item.custom_id)
 
     @staticmethod

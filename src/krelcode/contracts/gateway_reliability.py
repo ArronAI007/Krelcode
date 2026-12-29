@@ -91,6 +91,30 @@ class BatchRequestItem:
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
+    @property
+    def is_background(self) -> bool:
+        """Whether this item is explicitly deferred/background eligible.
+
+        Foreground/interactive requests must not wait for a provider-native
+        batch window.  Callers must opt in via scheduling_class=background,
+        priority=low, or an explicit background/deferred/batch_eligible flag.
+        """
+        metadata = self.metadata
+        scheduling = str(
+            metadata.get("scheduling_class") or "").strip().lower()
+        priority = str(metadata.get("priority") or "").strip().lower()
+        if scheduling in ("interactive", "normal"):
+            return False
+        if priority in ("urgent", "high"):
+            return False
+        return bool(
+            scheduling == "background"
+            or priority == "low"
+            or metadata.get("background") is True
+            or metadata.get("deferred") is True
+            or metadata.get("batch_eligible") is True
+        )
+
 
 @dataclass(frozen=True)
 class BatchItemOutcome:

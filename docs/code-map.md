@@ -118,7 +118,9 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - `decision/llm/cache.py`：共享 `ResponseCache` 的精确请求 single-flight 与可注入
   路径的 `JsonBatchJobStore`（跨重启轮询）；
 - `scheduling/gateway/llm_recovery.py`：`OfflineBatchRunner`——只对支持
-  `submit_batch`/`poll_batch`/`fetch_batch_results` 的 provider 生效，负责精确重复
-  item 去重、缓存复用、per-item 部分失败、超时可见和共享配额/health 接线；
+  `submit_batch`/`poll_batch`/`fetch_batch_results` 的 provider 生效，并强制
+  `BatchRequestItem.is_background`（backend/low 显式标记，拒绝 interactive 与过近
+  deadline，前台实时请求不进入批处理），负责精确重复 item 去重、缓存复用、per-item
+  部分失败、超时可见和共享配额/health 接线；
 - `decision/llm/providers/{openai,anthropic}.py`：原生 Batch API 适配器，保留每条
   item 的独立结果与 usage，不合并 prompt；本轮不做通用语义聚类。
