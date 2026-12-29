@@ -21,6 +21,9 @@ from krelcode.contracts.environment import (
 from krelcode.contracts.environment_api import EnvironmentExecRequest
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.process import current_process_platform
+from krelcode.execution.safety.sandbox import ExecutionSandbox
+from krelcode.execution.safety.tool_context import ToolContext
+from krelcode.execution.tools.builtin.run_command import RunCommandTool
 from krelcode.execution.safety.sandbox_runtime import (
     ContainerRunResult,
     ContainerSessionError,
@@ -289,3 +292,40 @@ def test_environment_api_execute_uses_container_session(tmp_path) -> None:
     assert calls[0][3] == 12.0
     assert calls[0][4] == {"PYTHONUNBUFFERED": "1"}
     assert events[-1][1] == "environment.executed"
+
+
+def test_run_command_uses_container_session_when_attached(tmp_path) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "sub").mkdir(parents=True)
+    calls: list[tuple[object, list[str], str, float, object]] = []
+
+    class FakeManager:
+        def exec(self, ref, argv, *, cwd=None, timeout=None, env=None):
+            calls.append((ref, list(argv), str(cwd), float(timeout), env))
+            return ContainerRunResult(0, stdout="container ok\n")
+
+    ref = ContainerSessionRef(
+        session_id="s1",
+        environment_id="env-1",
+        container_name="krelcode-task-1",
+        workspace_volume="krelcode-ws-1",
+        workspace_mount="/workspace",
+        state=ContainerSessionState.RUNNING,
+    )
+    ctx = ToolContext(
+        workspace_root=workspace,
+        sandbox=ExecutionSandbox(workspace, backend="static"),
+        sandbox_enabled=True,
+        container_session=ref.to_dict(),
+        container_session_manager=FakeManager(),
+    )
+    result = asyncio.run(RunCommandTool().execute(
+        {"command": "echo hi", "cwd": "sub", "timeout": 10}, ctx))
+    assert result.is_error is False
+    assert "exit_code: 0" in result.content
+    assert "container ok" in result.content
+    assert result.data["sandbox_backend"] == "container-session"
+    assert result.data["container_cwd"] == "/workspace/sub"
+    assert calls[0][1] == ["/bin/sh", "-lc", "echo hi"]
+    assert calls[0][2] == "/workspace/sub"
+    assert calls[0][3] == 10.0

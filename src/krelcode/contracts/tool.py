@@ -365,6 +365,10 @@ class ToolContext:
         default=None, repr=False)
     environment: Optional[EnvironmentContract] = None
     environment_id: str = ""
+    container_session: Optional[Mapping[str, object]] = field(
+        default=None, repr=False)
+    container_session_manager: Optional[object] = field(
+        default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.sandbox_enabled:

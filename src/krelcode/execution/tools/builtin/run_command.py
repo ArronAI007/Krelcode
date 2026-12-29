@@ -14,12 +14,15 @@ import asyncio
 import codecs
 import os
 import time
+from pathlib import Path
 from dataclasses import replace
-from typing import Any, Dict
+from typing import Any, Dict, Mapping, Sequence
 
 from krelcode.contracts.tool import ToolContext, ToolExecutionRuntime
 from krelcode.contracts.credentials import CredentialBrokerPort, CredentialGrant, CredentialUseRequest, credential_references_for_tool
 from krelcode.contracts.tool import ToolResult
+from krelcode.contracts.environment import ContainerSessionRef
+from krelcode.execution.safety.sandbox_runtime import ContainerSessionError
 from krelcode.core.process import command_termination_facts, process_group_id, process_isolation_kwargs, shell_argv, stop_process_tree, terminate_process_tree
 from krelcode.core.fsutils import truncate_middle
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
@@ -278,6 +281,24 @@ Sandbox and safety:
             argv = shell_argv(command)
             env = scrub_environment(os.environ)
             process_kwargs = process_isolation_kwargs()
+        container_session = getattr(ctx, "container_session", None)
+        container_manager = getattr(ctx, "container_session_manager", None)
+        if (
+            isinstance(container_session, dict)
+            and container_manager is not None
+        ):
+            result = await _execute_container_command(
+                ctx,
+                container_session,
+                container_manager,
+                command=command,
+                cwd=cwd,
+                timeout=timeout,
+                env=credential_env or None,
+            )
+            if credential_broker is not None and credential_grant is not None:
+                await credential_broker.revoke(credential_grant.grant_id)
+            return result
         profile = getattr(prepared, "permission_profile", None) if sandbox is not None else None
         profile_value = getattr(profile, "value", "workspace")
         backend_name = (
@@ -463,6 +484,97 @@ Sandbox and safety:
                 "sandbox_auto_user_install": auto_user_install,
             },
         )
+
+
+
+
+async def _execute_container_command(
+    ctx: ToolContext,
+    raw_ref: Mapping[str, object],
+    manager: object,
+    *,
+    command: str,
+    cwd: Path | str,
+    timeout: float,
+    env: Dict[str, str] | None,
+) -> ToolResult:
+    ref = ContainerSessionRef.from_mapping(raw_ref)
+    workspace = Path(ctx.workspace_root).resolve()
+    relative = Path(cwd).resolve().relative_to(workspace)
+    mount = ref.workspace_mount or "/workspace"
+    container_cwd = (
+        mount if str(relative) == "." else f"{mount}/{relative.as_posix()}")
+    started = time.perf_counter()
+    await ctx.emit_progress(
+        f"容器会话命令运行中（超时 {timeout:g}s）",
+        {
+            "container_name": ref.container_name,
+            "container_cwd": container_cwd,
+            "timeout": timeout,
+        },
+    )
+    try:
+        output = await asyncio.to_thread(
+            getattr(manager, "exec"),
+            ref,
+            ["/bin/sh", "-lc", command],
+            cwd=container_cwd,
+            timeout=timeout,
+            env=env,
+        )
+    except ContainerSessionError as exc:
+        timed_out = "timed out" in str(exc).lower()
+        return ToolResult(
+            content=f"容器命令失败: {exc}",
+            is_error=True,
+            data=_command_data(
+                termination="timeout" if timed_out else "launch_error",
+                exit_code=None,
+                root_pid=0,
+                parent_pid=os.getpid(),
+                process_group_id=0,
+                duration_ms=_elapsed_ms(started),
+                output_bytes=0,
+                output_truncated=False,
+                timed_out=timed_out,
+            ) | {
+                "sandbox_backend": "container-session",
+                "container_name": ref.container_name,
+                "container_cwd": container_cwd,
+            },
+        )
+    output_text = str(output.stdout or "") + str(output.stderr or "")
+    bounded, truncated = _bounded_text(
+        output_text[:MAX_OUTPUT_CHARS],
+        output_text[-MAX_OUTPUT_CHARS:],
+        len(output_text),
+    )
+    exit_code = int(output.exit_code)
+    if output_text:
+        await ctx.emit_output(
+            output_text[:MAX_OUTPUT_CHARS], "combined")
+    content = (
+        f"exit_code: {exit_code}\n"
+        f"{bounded if bounded.strip() else '（无输出）'}"
+    )
+    return ToolResult(
+        content=content,
+        is_error=exit_code != 0,
+        data=_command_data(
+            exit_code=exit_code,
+            timed_out=False,
+            root_pid=0,
+            parent_pid=os.getpid(),
+            process_group_id=0,
+            duration_ms=_elapsed_ms(started),
+            output_bytes=len(output_text.encode("utf-8")),
+            output_truncated=truncated,
+        ) | {
+            "sandbox_backend": "container-session",
+            "container_name": ref.container_name,
+            "container_cwd": container_cwd,
+        },
+    )
 
 
 def _clamp_timeout(value: Any) -> float:

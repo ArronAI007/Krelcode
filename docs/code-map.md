@@ -183,4 +183,7 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `LocalEnvironmentApi.execute`（有 `container_session` 时经 manager.exec 执行，
   容器 cwd 映射到 workspace_mount）；容器 workspace 使用隔离宿主 workspace 的
   bind source，确保现有 snapshot/restore 能看到容器内修改；bootstrap 两处组装
-  根注入 `ContainerSessionManager`。
+  根注入 `ContainerSessionManager`；`ToolContext` 增加
+  `container_session/container_session_manager`，`run_command` 在 agent 工具
+  路径优先通过任务容器会话执行（仍先经过审批/sandbox audit/凭据签发），
+  `tool_execution_setup` 从当前任务 environment lease 注入这两个字段。

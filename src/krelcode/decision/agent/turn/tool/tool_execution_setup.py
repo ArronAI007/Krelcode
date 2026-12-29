@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Dict, Optional, cast
+from typing import Dict, Optional, cast, Mapping
 
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.tool import (
@@ -236,9 +236,29 @@ async def build_tool_run_context(
         str(getattr(principal, "identity_digest", "") or "")
         if principal is not None else ""
     )
+    lease = getattr(host, "_environment_leases", {}).get(
+        str(getattr(host, "current_task_id", "") or ""))
+    lease_metadata = (
+        getattr(lease, "metadata", {}) if lease is not None else {})
+    container_session = (
+        lease_metadata.get("container_session")
+        if isinstance(lease_metadata, Mapping) else None)
+    lifecycle = getattr(host, "environment_lifecycle", None)
+    container_manager = getattr(lifecycle, "container_sessions", None)
+    if container_manager is None:
+        pool = getattr(host, "environment_pool", None)
+        container_manager = getattr(
+            getattr(pool, "lifecycle", None),
+            "container_sessions",
+            None,
+        )
     execution_ctx = replace(
         host._turn_tool_context,
         tool_descriptor=descriptor,
+        container_session=(
+            container_session
+            if isinstance(container_session, Mapping) else None),
+        container_session_manager=container_manager,
         tool_catalog=resolved.pool,
         progress_emitter=emit_progress,
         output_emitter=emit_output,
