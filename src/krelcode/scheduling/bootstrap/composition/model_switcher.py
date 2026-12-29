@@ -37,7 +37,7 @@ from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.model_catalog import fetch_provider_models
 from krelcode.decision.llm.registry import API_KEY_ENV, PROVIDERS, create_provider, resolve_settings
 from krelcode.decision.llm.retry import RetryingProvider, RetryPolicy
-from .providers import build_scoped_llm_gateway
+from .providers import build_scoped_llm_gateway, response_cache_of
 from krelcode.decision.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.decision.governance.control_plane.helpers import governance_for_change
 
@@ -164,6 +164,7 @@ def build_model_switcher(
                     quota=shared_quota,
                     metrics=getattr(loop.llm, "metrics", None),
                     retries=int(args.retries),
+                    response_cache=response_cache_of(loop.llm),
                 )
             elif args.retries > 0:
                 provider = RetryingProvider(

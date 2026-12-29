@@ -90,6 +90,14 @@ def gateway_quota_of(
     return value if isinstance(value, InMemoryGatewayQuota) else None
 
 
+def response_cache_of(
+    provider: LLMProvider,
+) -> Optional[ResponseCache]:
+    """Return the shared exact-response cache carried by a built provider."""
+    value = getattr(provider, "response_cache", None)
+    return value if isinstance(value, ResponseCache) else None
+
+
 def build_scoped_llm_gateway(
     provider_name: str,
     provider: LLMProvider,
@@ -97,9 +105,10 @@ def build_scoped_llm_gateway(
     quota: GatewayQuotaPort,
     metrics: Optional[GatewayMetricsPort] = None,
     retries: int = 0,
+    response_cache: Optional[ResponseCache] = None,
 ) -> LLMProvider:
-    """Wrap a per-agent/switch provider while sharing process quota."""
-    return cast(LLMProvider, LLMGateway(
+    """Wrap a per-agent/switch provider while sharing process quota/cache."""
+    gateway: LLMProvider = cast(LLMProvider, LLMGateway(
         {provider_name: provider},
         default_provider=provider_name,
         routing_mode=ModelRoutingMode.OFF,
@@ -110,6 +119,9 @@ def build_scoped_llm_gateway(
         retry_base_delay_seconds=1.0,
         retry_max_delay_seconds=30.0,
     ))
+    if response_cache is not None:
+        return cast(LLMProvider, StaleCacheProvider(gateway, response_cache))
+    return gateway
 
 
 def build_llm(

@@ -11,7 +11,7 @@ from krelcode.decision.llm.base import LLMProvider
 from krelcode.decision.llm.registry import ProviderSettings, create_provider, resolve_settings
 from krelcode.decision.llm.retry import RetryingProvider, RetryPolicy
 from krelcode.scheduling.subagent.model_aliases import resolve_agent_model_spec
-from .providers import build_scoped_llm_gateway
+from .providers import build_scoped_llm_gateway, response_cache_of
 
 
 def build_subagent_llm_resolver(
@@ -61,6 +61,7 @@ def build_subagent_llm_resolver(
                 f"Agent Definition 模型 {provider_name}/{model_name} 缺少 API key"
             )
         shared_quota = getattr(parent_provider, "quota", None)
+        shared_cache = response_cache_of(parent_provider)
         provider: LLMProvider = inner
         if shared_quota is not None:
             provider = build_scoped_llm_gateway(
@@ -69,6 +70,7 @@ def build_subagent_llm_resolver(
                 quota=shared_quota,
                 metrics=getattr(parent_provider, "metrics", None),
                 retries=int(args.retries),
+                response_cache=shared_cache,
             )
         elif args.retries > 0:
             provider = RetryingProvider(

@@ -8,8 +8,10 @@ never emits cache-control fields that its provider or model does not support.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Mapping, Optional, Tuple
@@ -294,7 +296,12 @@ def prepared_request_cache_key(
 
 
 class ResponseCache:
-    """Bounded in-memory TTL cache for L4 stale read-only fallback answers."""
+    """Bounded process-local TTL cache and exact-request single-flight table.
+
+    One instance can be shared by the main gateway and every scoped
+    gateway/agent.  Identical read-only requests then share both the in-flight
+    call and the completed answer, while different keys still run in parallel.
+    """
 
     def __init__(
         self,
@@ -307,15 +314,36 @@ class ResponseCache:
         self.ttl_seconds = max(0.0, float(ttl_seconds))
         self._clock = clock or time.monotonic
         self._entries: dict[str, CachedResponse] = {}
+        self._inflight: dict[str, asyncio.Lock] = {}
+        self._lock = threading.RLock()
+
+    def inflight_lock(self, key: str) -> asyncio.Lock:
+        """Return the shared single-flight lock for one exact request key."""
+        with self._lock:
+            lock = self._inflight.get(key)
+            if lock is None:
+                if len(self._inflight) >= 256:
+                    self._inflight = {
+                        item_key: item_lock
+                        for item_key, item_lock in self._inflight.items()
+                        if item_lock.locked()
+                    }
+                lock = asyncio.Lock()
+                self._inflight[key] = lock
+            return lock
 
     def get(self, key: str) -> Optional[CachedResponse]:
-        cached = self._entries.get(key)
-        if cached is None:
-            return None
-        if self.ttl_seconds <= 0 or self._clock() - cached.created_at > self.ttl_seconds:
-            self._entries.pop(key, None)
-            return None
-        return cached
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is None:
+                return None
+            if (
+                self.ttl_seconds <= 0
+                or self._clock() - cached.created_at > self.ttl_seconds
+            ):
+                self._entries.pop(key, None)
+                return None
+            return cached
 
     def put(
         self,
@@ -327,18 +355,21 @@ class ResponseCache:
     ) -> None:
         if not str(content or "").strip():
             return
-        self._entries[key] = CachedResponse(
-            content=str(content),
-            provider=str(provider or ""),
-            model=str(model or ""),
-            created_at=self._clock(),
-        )
-        while len(self._entries) > self.max_entries:
-            oldest = next(iter(self._entries))
-            self._entries.pop(oldest, None)
+        with self._lock:
+            self._entries[key] = CachedResponse(
+                content=str(content),
+                provider=str(provider or ""),
+                model=str(model or ""),
+                created_at=self._clock(),
+            )
+            while len(self._entries) > self.max_entries:
+                oldest = next(iter(self._entries))
+                self._entries.pop(oldest, None)
 
     def clear(self) -> None:
-        self._entries.clear()
+        with self._lock:
+            self._entries.clear()
+            self._inflight.clear()
 
 
 __all__ = [

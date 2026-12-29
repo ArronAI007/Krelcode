@@ -30,6 +30,11 @@ from krelcode.core.messages import Message
 from krelcode.scheduling.gateway.llm import LLMGateway
 from krelcode.scheduling.gateway.quota import InMemoryGatewayQuota
 from krelcode.scheduling.gateway.quota_models import AdaptiveConcurrencyLimiter
+from krelcode.scheduling.bootstrap.composition.providers import (
+    build_scoped_llm_gateway,
+    response_cache_of,
+)
+from krelcode.decision.llm.cache import ResponseCache
 
 
 class _SlowProvider:
@@ -255,3 +260,62 @@ def test_agents_sharing_quota_do_not_retry_rate_limit_in_lockstep() -> None:
     assert delays[0] == pytest.approx(5.5)
     assert delays[1] == pytest.approx(6.05)
     assert delays[1] > delays[0]
+
+
+def test_scoped_gateway_agents_share_exact_request_single_flight_and_cache() -> None:
+    async def scenario() -> tuple[int, int, list[str]]:
+        cache = ResponseCache(max_entries=32, ttl_seconds=60.0)
+        quota = InMemoryGatewayQuota(
+            GatewayQuota(
+                max_concurrent=8,
+                max_requests_per_minute=100,
+                max_tokens_per_minute=100_000,
+            ),
+            adaptive_limiter=AdaptiveConcurrencyLimiter(),
+        )
+        first_inner = _SlowProvider()
+        second_inner = _SlowProvider()
+        first_gateway = build_scoped_llm_gateway(
+            "slow", first_inner, quota=quota, response_cache=cache)
+        second_gateway = build_scoped_llm_gateway(
+            "slow", second_inner, quota=quota, response_cache=cache)
+        assert response_cache_of(first_gateway) is cache
+        assert response_cache_of(second_gateway) is cache
+        messages = [Message.user("shared background work")]
+
+        first = asyncio.create_task(
+            collect(first_gateway, messages))
+        await asyncio.wait_for(first_inner.started.wait(), timeout=1)
+        second = asyncio.create_task(
+            collect(second_gateway, messages))
+        await asyncio.sleep(0.01)
+        assert first_inner.calls == 1
+        assert second_inner.calls == 0
+        first_inner.release.set()
+        results = await asyncio.gather(first, second)
+        values = [str(result.message.content) for result in results]
+        return first_inner.calls, second_inner.calls, values
+
+    first_calls, second_calls, values = asyncio.run(scenario())
+    assert first_calls == 1
+    assert second_calls == 0
+    assert values == ["answer", "answer"]
+
+
+def test_opt_in_fresh_hit_serves_cached_answer_without_expiring_provider() -> None:
+    async def scenario() -> tuple[int, list[str]]:
+        inner = _SlowProvider()
+        inner.release.set()
+        cache = ResponseCache(max_entries=8, ttl_seconds=60.0)
+        provider = StaleCacheProvider(inner, cache, fresh_hits=True)
+        messages = [Message.user("repeatable background prompt")]
+        first = await collect(provider, messages)
+        second = await collect(provider, messages)
+        return inner.calls, [
+            str(first.message.content),
+            str(second.message.content),
+        ]
+
+    calls, values = asyncio.run(scenario())
+    assert calls == 1
+    assert values == ["answer", "answer"]
