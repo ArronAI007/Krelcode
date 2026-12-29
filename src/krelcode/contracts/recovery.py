@@ -90,6 +90,45 @@ class RecoveryDecision:
             "evidence": dict(self.evidence),
         }
 
+    def to_error_envelope(
+        self,
+        *,
+        side_effect_state: SideEffectState | str | None = None,
+        origin_layer: ErrorLayer | str | None = None,
+        owner_layer: ErrorLayer | str | None = None,
+        error_code: str = "",
+    ) -> "ErrorEnvelope":
+        """Project an existing L2/L3 RecoveryDecision into ErrorEnvelope."""
+        effect = (
+            SideEffectState.NONE
+            if side_effect_state is None
+            else SideEffectState(side_effect_state)
+        )
+        strategy = RecoveryStrategy(self.strategy)
+        action = _RECOVERY_STRATEGY_ACTION.get(
+            strategy, ErrorAction.ESCALATE)
+        if self.requires_user and action not in {
+            ErrorAction.HUMAN, ErrorAction.FAIL_CLOSED,
+        }:
+            action = ErrorAction.HUMAN
+        return build_error_envelope(
+            self.failure_class,
+            origin_layer=origin_layer,
+            owner_layer=owner_layer,
+            action=action,
+            error_code=error_code or f"recovery:{strategy.value}",
+            side_effect_state=effect,
+            retryable=(
+                self.retryable
+                and action not in {
+                    ErrorAction.HUMAN, ErrorAction.FAIL_CLOSED,
+                }
+            ),
+            attempt=self.attempt,
+            evidence=self.evidence,
+            reason=self.reason,
+        )
+
 
 
 
@@ -147,6 +186,22 @@ _FAILURE_OWNER: Mapping[FailureClass, tuple[ErrorLayer, ErrorAction]] = (
             ErrorLayer.L4_WORKFLOW, ErrorAction.REPAIR),
         FailureClass.INTERNAL: (
             ErrorLayer.L5_SYSTEM, ErrorAction.FAIL_CLOSED),
+    })
+)
+
+_RECOVERY_STRATEGY_ACTION: Mapping[RecoveryStrategy, ErrorAction] = (
+    MappingProxyType({
+        RecoveryStrategy.BOUNDED_BACKOFF: ErrorAction.RETRY,
+        RecoveryStrategy.FIX_ARGUMENTS: ErrorAction.REPAIR,
+        RecoveryStrategy.REBUILD_ENVIRONMENT: ErrorAction.REPAIR,
+        RecoveryStrategy.WAIT_FOR_PERMISSION: ErrorAction.WAIT,
+        RecoveryStrategy.WAIT_FOR_STORAGE: ErrorAction.WAIT,
+        RecoveryStrategy.REPLAN: ErrorAction.REPLAN,
+        RecoveryStrategy.NARROW_SCOPE: ErrorAction.REPLAN,
+        RecoveryStrategy.QUERY_SIDE_EFFECT: ErrorAction.HUMAN,
+        RecoveryStrategy.DELEGATE_VERIFICATION: ErrorAction.ESCALATE,
+        RecoveryStrategy.ESCALATE: ErrorAction.ESCALATE,
+        RecoveryStrategy.FAIL: ErrorAction.FAIL_CLOSED,
     })
 )
 

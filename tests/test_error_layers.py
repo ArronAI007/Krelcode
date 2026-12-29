@@ -9,6 +9,8 @@ from krelcode.contracts.recovery import (
     ErrorEnvelope,
     ErrorLayer,
     FailureClass,
+    RecoveryDecision,
+    RecoveryStrategy,
     Repairability,
     SideEffectState,
     build_error_envelope,
@@ -118,3 +120,45 @@ def test_escalation_preserves_cause_chain_and_clears_retry() -> None:
         "l3_loop:no_progress:no_progress",
     )
     assert escalated.correlation["task_id"] == "task-1"
+
+
+def test_recovery_decision_projects_to_error_envelope() -> None:
+    replan = RecoveryDecision(
+        failure_class=FailureClass.REPEATED_EXPLORATION,
+        strategy=RecoveryStrategy.REPLAN,
+        repairability=Repairability.REPLAN,
+        reason="same action failed repeatedly",
+        retryable=True,
+        requires_replan=True,
+        attempt=2,
+        evidence={"signature": "tool:write_file"},
+    ).to_error_envelope()
+    assert replan.layer is ErrorLayer.L3_LOOP
+    assert replan.owner_layer is ErrorLayer.L3_LOOP
+    assert replan.action is ErrorAction.REPLAN
+    assert replan.retryable is True
+    assert replan.attempt == 2
+    assert replan.error_code == "recovery:replan"
+
+    escalate = RecoveryDecision(
+        failure_class=FailureClass.NO_PROGRESS,
+        strategy=RecoveryStrategy.ESCALATE,
+        repairability=Repairability.USER_ACTION,
+        reason="loop exhausted",
+        retryable=True,
+        requires_user=True,
+        attempt=3,
+    ).to_error_envelope()
+    assert escalate.action is ErrorAction.HUMAN
+    assert escalate.retryable is False
+    assert escalate.repairability is Repairability.USER_ACTION
+
+    unknown = RecoveryDecision(
+        failure_class=FailureClass.TRANSIENT_PROVIDER,
+        strategy=RecoveryStrategy.BOUNDED_BACKOFF,
+        repairability=Repairability.AUTO_RETRY,
+        reason="unknown side effect",
+        retryable=True,
+    ).to_error_envelope(side_effect_state=SideEffectState.UNKNOWN)
+    assert unknown.action is ErrorAction.HUMAN
+    assert unknown.retryable is False

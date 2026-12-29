@@ -132,7 +132,10 @@ async def record_recovery_decision(
     host: RecoveryHostPort,
     decision: RecoveryDecision,
 ) -> Observation:
-    record = decision.to_dict()
+    record = {
+        **decision.to_dict(),
+        "error_envelope": decision.to_error_envelope().to_dict(),
+    }
     observation = Observation(
         observation_id=(
             f"obs-recovery-{host._current_turn_id}-{decision.attempt}"),
