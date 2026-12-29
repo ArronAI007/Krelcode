@@ -61,6 +61,8 @@ from krelcode.scheduling.subagent.limits import AgentQuota
 from krelcode.scheduling.subagent.sidechain import SidechainStore
 from .foundation import build_runtime_foundation
 from .providers import gateway_quota_of, offline_batch_runner_of
+from krelcode.decision.llm.cache import JsonBatchJobStore
+
 from .mcp import compose_mcp_config
 from .memory import resolve_auto_memory_mode, resolve_auto_memory_thresholds
 from .model_switcher import SubagentManagerPort as _SubagentManagerPort
@@ -465,7 +467,10 @@ async def build_loop(
     )
     loop.services.core.gateway_quota = gateway_quota_of(llm)
     try:
-        loop.services.core.offline_batch_runner = offline_batch_runner_of(llm)
+        loop.services.core.offline_batch_runner = offline_batch_runner_of(
+            llm,
+            store=JsonBatchJobStore(layout.offline_batch_jobs),
+        )
     except ConfigError:
         loop.services.core.offline_batch_runner = None
     loop.services.core.progress_config = {

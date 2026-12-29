@@ -99,13 +99,17 @@ def response_cache_of(
     return value if isinstance(value, ResponseCache) else None
 
 
-def offline_batch_runner_of(provider: LLMProvider) -> OfflineBatchRunner:
+def offline_batch_runner_of(
+    provider: LLMProvider,
+    *,
+    store: Optional[object] = None,
+) -> OfflineBatchRunner:
     """Return the shared offline batch runner carried by a built provider."""
     getter = getattr(provider, "offline_batch_runner", None)
     if not callable(getter):
         raise ConfigError("当前 provider 不支持 provider-native offline batch")
     return cast(OfflineBatchRunner, getter(
-        cache=response_cache_of(provider)))
+        cache=response_cache_of(provider), store=store))
 
 
 def build_scoped_llm_gateway(

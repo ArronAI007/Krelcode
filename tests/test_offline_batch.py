@@ -441,9 +441,16 @@ def test_anthropic_native_batch_submit_poll_and_result_parsing() -> None:
     asyncio.run(scenario())
 
 
-def test_gateway_helper_exposes_shared_offline_batch_runner() -> None:
+def test_gateway_helper_exposes_shared_offline_batch_runner(tmp_path) -> None:
     provider = _FakeBatchProvider()
     gateway = LLMGateway({"fake": provider})
-    runner = offline_batch_runner_of(gateway)
-    assert isinstance(runner, OfflineBatchRunner)
-    assert runner is offline_batch_runner_of(gateway)
+
+    async def scenario() -> None:
+        store = JsonBatchJobStore(tmp_path / "batch-jobs.json")
+        runner = offline_batch_runner_of(gateway, store=store)
+        assert isinstance(runner, OfflineBatchRunner)
+        assert runner is offline_batch_runner_of(gateway)
+        state = await runner.submit("fake", [_item("a", "q")])
+        assert store.load(state.job_id) is not None
+
+    asyncio.run(scenario())

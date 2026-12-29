@@ -116,7 +116,8 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - `contracts/gateway_reliability.py`：`BatchRequestItem`、`BatchItemOutcome`、
   `BatchJobHandle`、`BatchJobState`、`BatchJobStatus`/`BatchItemStatus`；
 - `decision/llm/cache.py`：共享 `ResponseCache` 的精确请求 single-flight 与可注入
-  路径的 `JsonBatchJobStore`（跨重启轮询）；
+  路径的 `JsonBatchJobStore`（跨重启轮询；bootstrap 默认使用
+  `WorkspaceLayout.offline_batch_jobs` 即 `.krelcode/runtime/batch-jobs.json`）；
 - `scheduling/gateway/llm_recovery.py`：`OfflineBatchRunner`——只对支持
   `submit_batch`/`poll_batch`/`fetch_batch_results` 的 provider 生效，并强制
   `BatchRequestItem.is_background`（backend/low 显式标记，拒绝 interactive 与过近

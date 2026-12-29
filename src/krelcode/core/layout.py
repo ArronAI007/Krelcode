@@ -67,6 +67,11 @@ class WorkspaceLayout:
         return self.runtime / "daemon-tasks.json"
 
     @property
+    def offline_batch_jobs(self) -> Path:
+        """Durable provider-native offline batch job journal."""
+        return self.runtime / "batch-jobs.json"
+
+    @property
     def execution_fences(self) -> Path:
         return self.runtime / "execution-fences.json"
 
