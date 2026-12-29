@@ -125,3 +125,18 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   部分失败、超时可见和共享配额/health 接线；
 - `decision/llm/providers/{openai,anthropic}.py`：原生 Batch API 适配器，保留每条
   item 的独立结果与 usage，不合并 prompt；本轮不做通用语义聚类。
+
+## 错误归属层（L1-L5）
+
+错误处理遵循“按层分类、单一重试所有者、显式升级”：
+
+- `contracts/recovery.py`：`ErrorLayer`（L1 工具 / L2 步骤 / L3 循环 / L4 工作流 /
+  L5 系统）、`ErrorAction`、`SideEffectState`、`ErrorEnvelope`、`failure_owner()` 与
+  `build_error_envelope()`；矩阵规定每个 `FailureClass` 的 owner 层与动作；
+  committed/unknown 副作用禁止 retry，unknown 强转 human；
+- `decision/agent/turn/tool/tool_execution_run.py`：L1 仅对显式纯只读/幂等、无 tool
+  side effect、无审批 grant 的工具做一次瞬时失败重试（timeout/connection/rate_limited）；
+  写操作、用户交互工具和确定性错误直接返回结构化 `ToolExecutionResult` 给 L2/L3；
+- 现有 L2/L3（step recovery/replan、loop progress/预算终止）与 L4（workflow node
+  retry/checkpoint/取消/补偿）继续按该 envelope 的 owner 语义升级，L5 走
+  DependencyFailurePolicy / 降级阶梯 / fail-closed。

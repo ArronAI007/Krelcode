@@ -125,6 +125,17 @@ python -m build
 - **测试覆盖**：修改副作用、重试或恢复逻辑时必须覆盖网络超时、重复幂等键去重、重试前
   状态核对和 `unknown` 对账路径。
 
+### 2.3 分层错误处理（L1-L5，强制）
+
+- 错误必须归入 `ErrorLayer`：L1 工具 / L2 步骤 / L3 循环 / L4 工作流 / L5 系统；
+  由 `contracts/recovery.py` 的 `failure_owner` / `ErrorEnvelope` 决定唯一 owner 层与动作；
+- **单一重试所有者**：下层只报告事实，不静默重试上层拥有的错误；跨层升级必须保留
+  `cause_chain`、清空 `retryable` 并携带 attempt/retry budget/deadline/correlation；
+- **副作用优先于重试**：`side_effect_state` 为 committed/unknown 时禁止自动重试
+  （unknown 转人工核对，committed 还需按领域规则升级/补偿）；
+- L1 自动重试仅允许显式纯只读/幂等且无 tool side effect、无审批 grant 的瞬时失败
+  （timeout/connection/rate_limited），写操作、用户交互和确定性错误一律交上层处理。
+
 ## 3. 编码约束
 
 - **不要用 `# type: ignore` / `cast` 掩盖类型错误**。先修类型本身
