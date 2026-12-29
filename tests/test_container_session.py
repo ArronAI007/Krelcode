@@ -17,6 +17,7 @@ from krelcode.contracts.environment import (
     NetworkMode,
     NetworkPolicy,
     container_session_policy_for,
+    stale_container_sessions,
 )
 from krelcode.contracts.environment_api import EnvironmentExecRequest
 from krelcode.contracts.governance import SandboxResourceLimits
@@ -329,3 +330,114 @@ def test_run_command_uses_container_session_when_attached(tmp_path) -> None:
     assert calls[0][1] == ["/bin/sh", "-lc", "echo hi"]
     assert calls[0][2] == "/workspace/sub"
     assert calls[0][3] == 10.0
+
+
+def test_container_session_ensure_resumes_or_recreates(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    calls: list[list[str]] = []
+    inspect_exit = {"code": 0}
+
+    def runner(argv, timeout):
+        calls.append(list(argv))
+        if argv[1:2] == ["inspect"]:
+            return ContainerRunResult(inspect_exit["code"])
+        if argv[1:2] == ["start"]:
+            return ContainerRunResult(0)
+        if argv[1:2] == ["run"]:
+            return ContainerRunResult(0, stdout="new-container-id\n")
+        return ContainerRunResult(0)
+
+    manager = ContainerSessionManager(
+        SandboxRuntimePolicy(SandboxResourceLimits()), runner=runner)
+    policy = ContainerSessionPolicy(
+        enabled=True,
+        container_name="krel-ensure",
+        workspace_volume="krel-ws-ensure",
+        workspace_mount="/workspace",
+    )
+    ref = ContainerSessionRef(
+        session_id="s1",
+        environment_id="env-1",
+        container_name="krel-ensure",
+        workspace_volume="krel-ws-ensure",
+        workspace_mount="/workspace",
+        state=ContainerSessionState.RETAINED,
+    )
+    resumed = manager.ensure(policy, ref)
+    assert resumed.state is ContainerSessionState.RUNNING
+    assert calls[0][:2] == ["/usr/bin/docker", "inspect"]
+    assert calls[1][:2] == ["/usr/bin/docker", "start"]
+    assert not any(argv[1:2] == ["run"] for argv in calls)
+
+    calls.clear()
+    inspect_exit["code"] = 1
+    recreated = manager.ensure(policy, ref)
+    assert recreated.state is ContainerSessionState.RUNNING
+    assert recreated.metadata["container_id"] == "new-container-id"
+    assert calls[0][:2] == ["/usr/bin/docker", "inspect"]
+    assert calls[1][:2] == ["/usr/bin/docker", "run"]
+
+
+def test_container_session_sweep_orphans_respects_active_and_retention(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    calls: list[list[str]] = []
+
+    def runner(argv, timeout):
+        calls.append(list(argv))
+        return ContainerRunResult(0)
+
+    manager = ContainerSessionManager(
+        SandboxRuntimePolicy(SandboxResourceLimits()), runner=runner)
+    old = 1_000.0
+    now = old + 8 * 86_400
+    stale = ContainerSessionRef(
+        session_id="old",
+        environment_id="env-old",
+        container_name="krel-old",
+        workspace_volume="krel-ws-old",
+        workspace_mount="/workspace",
+        state=ContainerSessionState.RETAINED,
+        created_at=old,
+        last_seen_at=old,
+    )
+    active = ContainerSessionRef(
+        session_id="active",
+        environment_id="env-active",
+        container_name="krel-active",
+        workspace_volume="krel-ws-active",
+        workspace_mount="/workspace",
+        state=ContainerSessionState.RETAINED,
+        created_at=old,
+        last_seen_at=old,
+    )
+    running = ContainerSessionRef(
+        session_id="running",
+        environment_id="env-running",
+        container_name="krel-running",
+        workspace_volume="krel-ws-running",
+        workspace_mount="/workspace",
+        state=ContainerSessionState.RUNNING,
+        created_at=old,
+        last_seen_at=old,
+    )
+    candidates = stale_container_sessions(
+        (stale, active, running),
+        active_session_ids=("active",),
+        now=now,
+    )
+    assert [item.session_id for item in candidates] == ["old"]
+    cleaned = manager.sweep_orphans(
+        (stale, active, running),
+        active_session_ids=("active",),
+        now=now,
+    )
+    assert cleaned == ("old",)
+    assert calls == [["/usr/bin/docker", "rm", "-f", "krel-old"]]

@@ -186,4 +186,11 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   根注入 `ContainerSessionManager`；`ToolContext` 增加
   `container_session/container_session_manager`，`run_command` 在 agent 工具
   路径优先通过任务容器会话执行（仍先经过审批/sandbox audit/凭据签发），
-  `tool_execution_setup` 从当前任务 environment lease 注入这两个字段。
+  `tool_execution_setup` 从当前任务 environment lease 注入这两个字段；
+- `ContainerSessionManager` 增加 `resume`/`ensure`/`sweep_orphans`：
+  * `ensure` 先 inspect 已有 ref，容器存在则 `docker start` 重新 attach，
+    容器已丢失则按 policy/命名卷或 bind source 重建；
+  * `stale_container_sessions` 仅选择 retained/stopped/failed 且超过
+    retention，并排除 active session；`sweep_orphans` 清理时默认保留卷；
+- `EnvironmentLifecycleDriver.start` 支持 metadata 传入既有
+  `container_session`，通过 `ensure` 复用/恢复旧容器会话。

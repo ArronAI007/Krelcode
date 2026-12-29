@@ -710,11 +710,54 @@ def _optional_int(value: object) -> Optional[int]:
         return None
 
 
+
+
+def container_session_expired(
+    ref: ContainerSessionRef,
+    *,
+    now: float,
+    default_retention_days: int = 7,
+) -> bool:
+    """Whether a stopped/retained/failed session has exceeded retention."""
+    if ContainerSessionState(ref.state) not in {
+        ContainerSessionState.RETAINED,
+        ContainerSessionState.STOPPED,
+        ContainerSessionState.FAILED,
+    }:
+        return False
+    retention_days = max(0, int(default_retention_days))
+    if retention_days <= 0:
+        return False
+    anchor = max(ref.last_seen_at, ref.created_at)
+    return float(now) - anchor >= retention_days * 86_400
+
+
+def stale_container_sessions(
+    refs: Sequence[ContainerSessionRef],
+    *,
+    active_session_ids: Sequence[str] = (),
+    now: float,
+    default_retention_days: int = 7,
+) -> tuple[ContainerSessionRef, ...]:
+    """Find retained/failed sessions safe to sweep (never active ones)."""
+    active = {str(item) for item in active_session_ids if str(item)}
+    stale = [
+        ref for ref in refs
+        if ref.session_id not in active
+        and container_session_expired(
+            ref, now=now, default_retention_days=default_retention_days)
+    ]
+    stale.sort(key=lambda item: (item.last_seen_at, item.created_at, item.session_id))
+    return tuple(stale)
+
+
 __all__ = [
     "ContainerSessionPolicy",
     "ContainerSessionRef",
     "ContainerSessionState",
+    "container_session_expired",
     "container_session_policy_for",
+    "stale_container_sessions",
     "CleanupMode",
     "CleanupPolicy",
     "EnvironmentAuditPolicy",

@@ -92,7 +92,6 @@ class EnvironmentLifecycleDriver:
         self.workspace_root = workspace_root
         self.resources = resources
         self.conformance = EnvironmentContractConformance()
-
     def attach_state_object_catalog(self, catalog: object) -> None:
         if self.artifact_transfer.evidence_store is None:
             return
@@ -101,7 +100,6 @@ class EnvironmentLifecycleDriver:
             "state_object_catalog",
             catalog,
         )
-
     async def start(
         self,
         contract: EnvironmentContract,
@@ -277,7 +275,6 @@ class EnvironmentLifecycleDriver:
             else contract.metadata.get("persistent_container_session")
         )
         return bool(flag)
-
     async def _start_container_session(
         self,
         contract: EnvironmentContract,
@@ -304,9 +301,17 @@ class EnvironmentLifecycleDriver:
             workspace_host_path=instance.workspace_root,
         )
         started = time.perf_counter()
+        existing_ref = None
+        raw_existing = (metadata or {}).get("container_session")
+        if isinstance(raw_existing, Mapping):
+            try:
+                existing_ref = ContainerSessionRef.from_mapping(raw_existing)
+            except (TypeError, ValueError):
+                existing_ref = None
         try:
-            ref = self.container_sessions.start(
+            ref = self.container_sessions.ensure(
                 policy,
+                existing_ref,
                 network_allowed=contract.network.permits_network,
                 environment_id=instance.instance_id,
                 session_id=session_key or policy.container_name,
@@ -343,7 +348,6 @@ class EnvironmentLifecycleDriver:
             },
         )
         return instance, session_metadata
-
     async def _finish_container_session(
         self,
         lease: EnvironmentLease,
@@ -452,7 +456,6 @@ class EnvironmentLifecycleDriver:
             },
         )
         return updated, warnings
-
     async def bind_environment(self, instance: EnvironmentInstance) -> None:
         if self.resources is None:
             return
@@ -471,7 +474,6 @@ class EnvironmentLifecycleDriver:
             detail={"resources": list(self.resources.active_ids(
                 instance.instance_id))},
         )
-
     async def close_environment_resources(
         self,
         instance_id: str,
@@ -504,7 +506,6 @@ class EnvironmentLifecycleDriver:
                 },
             )
         return closed
-
     async def finish(
         self,
         lease: EnvironmentLease,
@@ -774,7 +775,6 @@ class EnvironmentLifecycleDriver:
                 "cleanup_errors": cleanup_errors,
             },
         )
-
     def _revoke_credentials(self, environment_id: str) -> bool:
         success = True
         revoke_environment = getattr(

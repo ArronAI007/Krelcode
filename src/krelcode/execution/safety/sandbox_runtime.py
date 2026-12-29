@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import (
     Callable, Iterable, List, Mapping, Optional, Sequence, Tuple, cast,
@@ -18,6 +18,7 @@ from krelcode.contracts.environment import (
     ContainerSessionPolicy,
     ContainerSessionRef,
     ContainerSessionState,
+    stale_container_sessions,
 )
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.process import (
@@ -213,6 +214,13 @@ class SandboxRuntimePolicy:
             out += ["--env", f"{key}={value}"]
         out += [name, *argv]
         return out
+
+    def container_session_resume_argv(self, container_name: str) -> List[str]:
+        executable = self._container_executable()
+        name = str(container_name or "").strip()
+        if not name:
+            raise ValueError("container session container_name 不能为空")
+        return [executable, "start", name]
 
     def container_session_stop_argv(self, container_name: str) -> List[str]:
         executable = self._container_executable()
@@ -521,6 +529,74 @@ class ContainerSessionManager:
                 "labels": dict(labels or {}),
             },
         )
+
+    def resume(self, ref: ContainerSessionRef) -> ContainerSessionRef:
+        result = self._runner(
+            self.runtime_policy.container_session_resume_argv(
+                ref.container_name),
+            self.timeout,
+        )
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                "container session resume failed: "
+                f"exit={result.exit_code} {result.stderr.strip()[:500]}")
+        return replace(
+            ref,
+            state=ContainerSessionState.RUNNING,
+            last_seen_at=time.time(),
+            metadata={
+                **dict(ref.metadata),
+                "last_transition": "resumed",
+            },
+        )
+
+    def ensure(
+        self,
+        policy: ContainerSessionPolicy,
+        existing: ContainerSessionRef | None = None,
+        *,
+        network_allowed: bool = False,
+        labels: Mapping[str, str] | None = None,
+        environment_id: str = "",
+        session_id: str = "",
+    ) -> ContainerSessionRef:
+        """Reattach/resume an existing session, or recreate from policy."""
+        if existing is not None:
+            inspected = self.inspect(existing)
+            if inspected.exit_code == 0:
+                return self.resume(existing)
+        return self.start(
+            policy,
+            network_allowed=network_allowed,
+            labels=labels,
+            environment_id=environment_id,
+            session_id=session_id,
+        )
+
+    def sweep_orphans(
+        self,
+        refs: Sequence[ContainerSessionRef],
+        *,
+        active_session_ids: Sequence[str] = (),
+        now: float | None = None,
+        default_retention_days: int = 7,
+        remove_volumes: bool = False,
+    ) -> tuple[str, ...]:
+        """Clean up expired retained/failed sessions and return session ids."""
+        stale = stale_container_sessions(
+            refs,
+            active_session_ids=active_session_ids,
+            now=time.time() if now is None else float(now),
+            default_retention_days=default_retention_days,
+        )
+        cleaned: list[str] = []
+        for ref in stale:
+            self.cleanup(
+                ref,
+                remove_volume=remove_volumes and not ref.workspace_bind_source,
+            )
+            cleaned.append(ref.session_id)
+        return tuple(cleaned)
 
     def exec(
         self,
