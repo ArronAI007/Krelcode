@@ -124,6 +124,12 @@ python -m build
   或人工处理流程，禁止静默重试，也不得把未知当成成功或失败。
 - **测试覆盖**：修改副作用、重试或恢复逻辑时必须覆盖网络超时、重复幂等键去重、重试前
   状态核对和 `unknown` 对账路径。
+- **三层幂等贯通**：业务 `RuntimeTask.idempotency_key` 必须向下传递到
+  `TurnRuntimeState.current_idempotency_key`、`GatewayContext.idempotency_key`、
+  `ToolContext.idempotency_key`、`ActionRequest.idempotency_key` 和
+  `SideEffectIdentity`；同一逻辑操作重试复用同一 key，物理 attempt 另用 attempt_id，
+  相同 key 不同 payload 必须冲突拒绝；LLM 请求 key 组合业务 key 与 request_id，工具/副作用
+  身份组合业务 key 与逻辑 operation/args digest，不得跨 step 或跨业务操作复用同一幂等语义。
 
 ### 2.3 分层错误处理（L1-L5，强制）
 

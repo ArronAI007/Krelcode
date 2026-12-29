@@ -259,6 +259,8 @@ async def build_tool_run_context(
             container_session
             if isinstance(container_session, Mapping) else None),
         container_session_manager=container_manager,
+        idempotency_key=str(
+            getattr(host, "current_idempotency_key", "") or ""),
         tool_catalog=resolved.pool,
         progress_emitter=emit_progress,
         output_emitter=emit_output,

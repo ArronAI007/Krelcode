@@ -214,3 +214,18 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `run_compensation_transaction` 对显式 opt-in 的 COMMITTED 副作用执行补偿并更新
   COMPENSATED/COMPENSATION_FAILED；UNKNOWN/PENDING/未开 auto 的副作用转人工/等待；
   `RuntimeWaitControlMixin.compensate_failed_task` 提供终态任务补偿入口。
+
+## 三层幂等贯通
+
+- 业务层：`RuntimeTask.idempotency_key` 继续由 `LocalTaskRuntime.submit()` 做同 key
+  同 payload 去重、不同 payload 冲突拒绝；`LoopTurnExecutor.bind_recovery_context()`
+  将 `task.idempotency_key` 绑定到 `TurnRuntimeState.current_idempotency_key` /
+  `HarnessTurnControlPort.bind_call_context()`；
+- LLM API 层：`GatewayContext` 新增显式 `idempotency_key`（同时写入 metadata）；
+  `gateway_route_turn` 从 turn state 注入；`llm_support.idempotency_key_for_context()`
+  组合业务 key + `request_id`（turn:step），`prepare_provider()` 将其写入
+  `PreparedLLMRequest.headers["Idempotency-Key"]`，同一步重试复用、不同 step 不同；
+- 工具/副作用层：`ToolContext.idempotency_key` 与 `ActionRequest.metadata` 携带业务 key；
+  `ActionRequest.idempotency_key` 的 digest 纳入业务 key；`SideEffectIdentity.derive`
+  的 seed 纳入 `business_operation_id`，副作用记录 metadata 保存
+  `business_idempotency_key`；相同逻辑重试稳定、不同业务操作隔离。

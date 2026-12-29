@@ -71,6 +71,7 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
             parent_task_id=task.parent_task_id,
             priority=priority.value,
             scheduling_class=scheduling_class.value,
+            idempotency_key=task.idempotency_key,
         )
         self.turn.bind_runtime_identity(task.identity)
         self.turn.bind_environment(task.environment)

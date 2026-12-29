@@ -55,7 +55,8 @@ def _begin_side_effect_attempt(
     if descriptor is None:
         return
     contract = descriptor.side_effect
-    identity = _side_effect_identity(runtime, tool_call, contract)
+    identity = _side_effect_identity(
+        runtime, tool_call, contract, loop=loop)
     state = runtime.task_runtime.inspect(runtime._query.task_id)
     existing = next(
         (item for item in state.side_effects
@@ -118,6 +119,8 @@ def _begin_side_effect_attempt(
                 "compensation_arguments": dict(
                     contract.compensation_arguments),
                 "auto_compensate": contract.auto_compensate,
+                "business_idempotency_key": str(
+                    getattr(loop, "current_idempotency_key", "") or ""),
             },
         ),
     )
@@ -181,7 +184,8 @@ async def _complete_side_effect_attempt(
     if descriptor is None:
         return
     contract = descriptor.side_effect
-    identity = _side_effect_identity(runtime, tool_call, contract)
+    identity = _side_effect_identity(
+        runtime, tool_call, contract, loop=loop)
     error_kind = str(event.diagnostics.get("error_kind") or "")
     not_applied = {
         "tool_unavailable",
@@ -311,6 +315,8 @@ async def _complete_side_effect_attempt(
                     "compensation_arguments": dict(
                         contract.compensation_arguments),
                     "auto_compensate": contract.auto_compensate,
+                    "business_idempotency_key": str(
+                        getattr(loop, "current_idempotency_key", "") or ""),
                 },
             ),
         )
@@ -443,6 +449,8 @@ def _side_effect_identity(
     runtime: Any,
     tool_call: object,
     contract: object | None = None,
+    *,
+    loop: Any = None,
 ) -> SideEffectIdentity:
     arguments = getattr(tool_call, "arguments", {})
     values = arguments if isinstance(arguments, Mapping) else {}
@@ -460,6 +468,8 @@ def _side_effect_identity(
         tool_call_id=str(getattr(tool_call, "id", "") or ""),
         arguments=values,
         logical_operation_id=logical_operation_id,
+        business_operation_id=str(
+            getattr(loop, "current_idempotency_key", "") or ""),
     )
 
 

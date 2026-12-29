@@ -241,6 +241,10 @@ class RuntimeStateView:
     def current_scheduling_class(self) -> str:
         return self.runtime_state.turn.current_scheduling_class
 
+    @property
+    def current_idempotency_key(self) -> str:
+        return self.runtime_state.turn.current_idempotency_key
+
     def bind_call_context(
         self,
         call_id: str,
@@ -251,10 +255,12 @@ class RuntimeStateView:
         parent_task_id: str = "",
         priority: str = "",
         scheduling_class: str = "",
+        idempotency_key: str = "",
     ) -> None:
         turn = self.runtime_state.turn
         turn.current_call_id = str(call_id or "").strip()
         turn.current_task_id = str(task_id or "").strip()
+        turn.current_idempotency_key = str(idempotency_key or "").strip()
         turn.current_business_task_id = str(
             business_task_id or "").strip()
         turn.current_runtime_execution_id = str(

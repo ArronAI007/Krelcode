@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import replace
 from typing import Callable, Optional, Protocol, cast
 
 from krelcode.contracts.gateway_routing import ModelRouteCandidate
@@ -101,11 +102,28 @@ def fallback_names(
     ))
 
 
+def idempotency_key_for_context(context: GatewayContext) -> str:
+    """Return the stable provider request key for one logical model call."""
+    business_key = str(
+        getattr(context, "idempotency_key", "")
+        or context.metadata.get("idempotency_key")
+        or ""
+    ).strip()
+    if not business_key:
+        return ""
+    request_id = str(context.request_id or context.turn_id or "").strip()
+    if request_id:
+        return f"{business_key}:{request_id}"
+    return business_key
+
+
 def prepare_provider(
     provider: LLMProvider,
     messages: Sequence[Message],
     tools: Optional[Sequence[ToolSpec]],
     evidence: Optional[EvidenceChannel],
+    *,
+    idempotency_key: str = "",
 ) -> PreparedLLMRequest:
     prepare = getattr(provider, "prepare_request", None)
     if not callable(prepare):
@@ -116,12 +134,23 @@ def prepare_provider(
     if supports_keyword_argument(
         prepared_provider.prepare_request, "evidence"
     ):
-        return prepared_provider.prepare_request(
+        prepared = prepared_provider.prepare_request(
             messages,
             tools,
             evidence=evidence,
         )
-    return prepared_provider.prepare_request(messages, tools)
+    else:
+        prepared = prepared_provider.prepare_request(messages, tools)
+    key = str(idempotency_key or "").strip()
+    if not key:
+        return prepared
+    return replace(
+        prepared,
+        headers={
+            **dict(prepared.headers),
+            "Idempotency-Key": key,
+        },
+    )
 
 
 def eligible_candidates(

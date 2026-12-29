@@ -125,6 +125,7 @@ class GatewayContext:
     agent_id: str = ""
     tool_call_id: str = ""
     project_id: str = ""
+    idempotency_key: str = ""
     attribution: UsageAttribution = field(
         default_factory=UsageAttribution)
     trace_id: str = ""
@@ -149,6 +150,7 @@ class GatewayContext:
             "agent_id",
             "tool_call_id",
             "project_id",
+            "idempotency_key",
             "trace_id",
         ):
             object.__setattr__(
@@ -195,6 +197,7 @@ class GatewayContext:
             "agent_id": self.agent_id,
             "tool_call_id": self.tool_call_id,
             "project_id": self.project_id,
+            "idempotency_key": self.idempotency_key,
             "usage_attribution": self.usage_attribution().to_dict(),
             "trace_id": self.trace_id,
             "traceparent": self.traceparent,

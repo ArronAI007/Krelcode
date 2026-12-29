@@ -292,6 +292,7 @@ class SideEffectIdentity:
         tool_call_id: str,
         arguments: Mapping[str, object],
         logical_operation_id: str = "",
+        business_operation_id: str = "",
     ) -> "SideEffectIdentity":
         request_digest = hashlib.sha256(json.dumps(
             dict(arguments),
@@ -310,6 +311,7 @@ class SideEffectIdentity:
             operation_id,
             str(tool_name or ""),
             request_digest,
+            str(business_operation_id or ""),
         ))
         idempotency_key = "action-" + hashlib.sha256(
             seed.encode("utf-8")).hexdigest()

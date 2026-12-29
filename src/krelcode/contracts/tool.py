@@ -365,6 +365,7 @@ class ToolContext:
         default=None, repr=False)
     environment: Optional[EnvironmentContract] = None
     environment_id: str = ""
+    idempotency_key: str = ""
     container_session: Optional[Mapping[str, object]] = field(
         default=None, repr=False)
     container_session_manager: Optional[object] = field(
@@ -374,6 +375,7 @@ class ToolContext:
         if not self.sandbox_enabled:
             self.sandbox = None
         self.environment_id = str(self.environment_id or "").strip()
+        self.idempotency_key = str(self.idempotency_key or "").strip()
 
     async def emit_progress(
         self,

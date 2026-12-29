@@ -169,6 +169,7 @@ class TurnRuntimeState:
     current_turn_id: str = ""
     current_call_id: str = ""
     current_task_id: str = ""
+    current_idempotency_key: str = ""
     current_business_task_id: str = ""
     current_runtime_execution_id: str = ""
     current_parent_task_id: str = ""

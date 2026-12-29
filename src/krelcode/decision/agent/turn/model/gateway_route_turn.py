@@ -111,10 +111,13 @@ class GatewayRouteTurnMixin:
             })
         step_id = signals.step_id
         call_id = self.current_call_id or f"{self._current_turn_id}:{step_id}"
+        business_idempotency_key = str(
+            getattr(turn_state, "current_idempotency_key", "") or "")
         metadata.update({
             "step_routing_signals": signals.to_dict(),
             "step_id": step_id,
             "call_id": call_id,
+            "idempotency_key": business_idempotency_key,
             "context_cache_epoch": self.routing_tracker.cache_epoch,
             "routing_task_family": self.routing_tracker.task_family,
             "priority": priority,
@@ -145,6 +148,7 @@ class GatewayRouteTurnMixin:
             workspace_id=attribution.workspace_id,
             agent_id=attribution.agent_id,
             project_id=attribution.project_id,
+            idempotency_key=business_idempotency_key,
             trace_id=str(getattr(trace, "trace_id", "") or ""),
             traceparent=str(getattr(trace, "traceparent", "") or ""),
             trace_state=dict(

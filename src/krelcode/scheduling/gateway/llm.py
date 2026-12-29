@@ -29,12 +29,11 @@ from .audit import NullGatewayAudit, StrictGatewayAudit
 from .attempt_diagnostics import record_gateway_decision
 from .dependency import blocking_dependency_reason
 from .principal import PrincipalVerificationError, resolve_gateway_principal
-from .llm_support import eligible_candidates, estimate_input_tokens as _estimate_input_tokens, estimated_output_tokens as _estimated_output_tokens, fallback_names, prepare_provider, RequestPolicy, request_capabilities, requested_quality_floor
+from .llm_support import eligible_candidates, estimate_input_tokens as _estimate_input_tokens, estimated_output_tokens as _estimated_output_tokens, fallback_names, idempotency_key_for_context, prepare_provider, RequestPolicy, request_capabilities, requested_quality_floor
 from .llm_errors import LLMGatewayDenied, LLMGatewayError
 from .metrics import NullGatewayMetrics
 from .model_routing import assess_route_switch_cost, decide_step_route
 from .quota import InMemoryGatewayQuota, normalize_quota_decision
-
 
 from .llm_budget import LLMGatewayBudgetMixin
 from .llm_recovery import LLMGatewayRecoveryMixin
@@ -1450,7 +1449,8 @@ class LLMGateway(
                 continue
             try:
                 prepared = prepare_provider(
-                    provider, messages, tools, evidence)
+                    provider, messages, tools, evidence,
+                    idempotency_key=idempotency_key_for_context(resolved_context))
             except (LLMGatewayError, ValueError):
                 continue
             prepared_by_provider[provider_name] = prepared

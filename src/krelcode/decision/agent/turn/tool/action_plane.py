@@ -30,6 +30,9 @@ class ActionHostPort(Protocol):
     def current_call_id(self) -> str: ...
 
     @property
+    def current_idempotency_key(self) -> str: ...
+
+    @property
     def _current_turn_id(self) -> str: ...
 
     @property
@@ -129,7 +132,10 @@ def build_action_request(
         side_effect=side_effect,
         reversibility=reversibility,
         risk=risk,
-        idempotency_key=_idempotency_key(tool_call),
+        idempotency_key=_idempotency_key(
+            tool_call,
+            str(getattr(host, "current_idempotency_key", "") or ""),
+        ),
         timeout_seconds=descriptor.timeout_seconds,
         requires_approval=(
             side_effect is not SideEffectKind.NONE
@@ -148,6 +154,8 @@ def build_action_request(
         ),
         metadata={
             "tool_call_id": tool_call.id,
+            "business_idempotency_key": str(
+                getattr(host, "current_idempotency_key", "") or ""),
             "delegation_id": context.delegation_id,
             "delegation_digest": context.delegation_digest,
             "principal_digest": context.principal_digest,
@@ -391,11 +399,14 @@ def _action_id(turn_id: str, call_id: str, capability_id: str) -> str:
     return action_id_for(turn_id, call_id, capability_id)
 
 
-def _idempotency_key(tool_call: ToolCall) -> str:
-    return "action-" + _digest({
+def _idempotency_key(tool_call: ToolCall, business_operation_id: str = "") -> str:
+    payload: dict[str, object] = {
         "name": tool_call.name,
         "arguments": tool_call.arguments,
-    })[:16]
+    }
+    if business_operation_id:
+        payload["business_operation_id"] = business_operation_id
+    return "action-" + _digest(payload)[:16]
 
 
 def _action_risk(

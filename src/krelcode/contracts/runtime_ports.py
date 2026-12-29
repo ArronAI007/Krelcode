@@ -365,6 +365,7 @@ class HarnessTurnControlPort(Protocol):
         parent_task_id: str = "",
         priority: str = "",
         scheduling_class: str = "",
+        idempotency_key: str = "",
     ) -> None: ...
 
     def bind_runtime_identity(self, identity: RuntimeIdentity) -> None: ...
