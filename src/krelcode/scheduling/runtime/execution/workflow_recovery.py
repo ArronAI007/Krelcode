@@ -11,7 +11,7 @@ from krelcode.contracts.plan import PlanNode, PlanNodeStatus
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from krelcode.contracts.runtime_task import TaskSubmission
-from krelcode.contracts.workflow_execution import WorkflowBranchCancellation, WorkflowBranchCancellationStatus, WorkflowLateResult, WorkflowNodeExecution, WorkflowNodeExecutionStatus
+from krelcode.contracts.workflow_execution import WorkflowBranchCancellation, WorkflowBranchCancellationStatus, WorkflowCascadePolicy, WorkflowLateResult, WorkflowNodeExecution, WorkflowNodeExecutionStatus, plan_workflow_cascade
 
 
 from .workflow_status import _compensation_required, _workflow_status
@@ -152,15 +152,19 @@ class WorkflowBranchRecoveryMixin:
             branch_node_id: str,
             execution: WorkflowNodeExecution | None,
             nodes: dict[str, PlanNode],
+            *,
+            reason: str = "",
+            policy: str = "any_success",
         ) -> WorkflowBranchCancellation:
             now = time.time()
+            cancel_reason = reason or "not selected by any-success join"
             if execution is None or not execution.runtime_task_id:
                 branch = nodes[branch_node_id]
                 nodes[branch_node_id] = replace(
                     branch,
                     status=PlanNodeStatus.CANCELLED,
                     completed_at=now,
-                    cancel_reason="not selected by any-success join",
+                    cancel_reason=cancel_reason,
                 )
                 return WorkflowBranchCancellation(
                     run_id=self.run_id,
@@ -211,7 +215,7 @@ class WorkflowBranchRecoveryMixin:
                     branch,
                     status=PlanNodeStatus.CANCELLED,
                     completed_at=state.updated_at or now,
-                    cancel_reason="not selected by any-success join",
+                    cancel_reason=cancel_reason,
                 )
                 result = WorkflowBranchCancellation(
                     run_id=self.run_id,
@@ -263,6 +267,120 @@ class WorkflowBranchRecoveryMixin:
                 },
             ))
             return result
+
+
+        async def _apply_failure_cascade(
+            self,
+            control: PlanControl,
+            nodes: dict[str, PlanNode],
+            executions: dict[str, WorkflowNodeExecution],
+        ) -> tuple[WorkflowBranchCancellation, ...]:
+            """Apply L4 failure cascade policy to failed nodes and siblings."""
+            raw_policy = (
+                control.metadata.get("workflow_failure_policy")
+                or control.metadata.get("failure_policy")
+            )
+            try:
+                policy = (
+                    WorkflowCascadePolicy(str(raw_policy).strip().lower())
+                    if raw_policy is not None else WorkflowCascadePolicy.CONTINUE
+                )
+            except ValueError:
+                policy = WorkflowCascadePolicy.CONTINUE
+            failed = tuple(
+                node.id for node in nodes.values()
+                if PlanNodeStatus(node.status) is PlanNodeStatus.FAILED
+            )
+            if not failed:
+                return ()
+            in_flight = tuple(
+                node_id for node_id, execution in executions.items()
+                if WorkflowNodeExecutionStatus(execution.status) in {
+                    WorkflowNodeExecutionStatus.SUBMITTED,
+                    WorkflowNodeExecutionStatus.RUNNING,
+                    WorkflowNodeExecutionStatus.WAITING,
+                }
+            )
+            compensation = False
+            for node_id in failed:
+                execution = executions.get(node_id)
+                if execution is None or not execution.runtime_task_id:
+                    continue
+                try:
+                    state = self.runtime.inspect(execution.runtime_task_id)
+                except KeyError:
+                    continue
+                if _compensation_required(state):
+                    compensation = True
+                    break
+            decision = plan_workflow_cascade(
+                failed_node_ids=failed,
+                nodes=tuple(nodes.values()),
+                in_flight_node_ids=in_flight,
+                policy=policy,
+                compensation_required=compensation,
+            )
+            self._counter(
+                "krelcode.workflow.cascade_decisions",
+                policy=decision.policy.value,
+                outcome=(
+                    "blocked" if decision.block_node_ids else "continue"),
+            )
+            cancellations: list[WorkflowBranchCancellation] = []
+            for node_id in decision.cancel_node_ids:
+                cancellation = await self._cancel_branch(
+                    control,
+                    decision.failed_node_ids[0],
+                    node_id,
+                    executions.get(node_id),
+                    nodes,
+                    reason=(
+                        f"workflow {decision.policy.value}: "
+                        f"failed node {decision.failed_node_ids[0]}"),
+                    policy=decision.policy.value,
+                )
+                cancellations.append(cancellation)
+                stored = self.execution_store.for_node(
+                    self.run_id,
+                    control.revision.revision_id,
+                    node_id,
+                )
+                if stored is not None:
+                    executions[node_id] = stored
+                self._audit_cancellation(cancellation)
+                self._counter(
+                    "krelcode.workflow.branch_cancellations",
+                    policy=decision.policy.value,
+                    outcome=WorkflowBranchCancellationStatus(
+                        cancellation.status).value,
+                )
+            for node_id in decision.block_node_ids:
+                node = nodes.get(node_id)
+                if node is None:
+                    continue
+                status = PlanNodeStatus(node.status)
+                if status in {
+                    PlanNodeStatus.COMPLETED,
+                    PlanNodeStatus.FAILED,
+                    PlanNodeStatus.CANCELLED,
+                    PlanNodeStatus.SKIPPED,
+                    PlanNodeStatus.BLOCKED,
+                }:
+                    continue
+                nodes[node_id] = replace(
+                    node,
+                    status=PlanNodeStatus.BLOCKED,
+                    cancel_reason=(
+                        "downstream of failed node: "
+                        + ",".join(decision.failed_node_ids)),
+                    metadata={
+                        **dict(node.metadata),
+                        "cascade_policy": decision.policy.value,
+                        "cascade_failed_nodes": list(
+                            decision.failed_node_ids),
+                    },
+                )
+            return tuple(cancellations)
 
 
         def _reconcile_execution(

@@ -370,6 +370,12 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         unit="1",
         allowed_labels=_WORKFLOW_LABELS,
     ),
+    "krelcode.workflow.cascade_decisions": MetricDefinition(
+        "krelcode.workflow.cascade_decisions",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_WORKFLOW_LABELS,
+    ),
     "krelcode.workflow.late_results": MetricDefinition(
         "krelcode.workflow.late_results",
         MetricKind.COUNTER,

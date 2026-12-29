@@ -411,6 +411,11 @@ WorkflowBranchRecoveryMixin):
                 node, updated_execution)
 
         working = self._with_nodes(control, nodes)
+        cascaded = await self._apply_failure_cascade(
+            control, nodes, executions)
+        if cascaded:
+            cancellations.extend(cascaded)
+        working = self._with_nodes(control, nodes)
         for node in self.scheduler.runnable_nodes(working):
             if self._write_conflict(node, nodes, executions):
                 continue

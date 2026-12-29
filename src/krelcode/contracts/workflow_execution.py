@@ -9,7 +9,11 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
-from krelcode.contracts.plan import PlanNode
+from krelcode.contracts.plan import (
+    PlanDependencyPolicy,
+    PlanNode,
+    PlanNodeStatus,
+)
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.runtime_task import TaskSubmission
@@ -326,9 +330,171 @@ class PlanWorkflowDispatchPort(Protocol):
     ) -> PlanControl: ...
 
 
+
+
+class WorkflowCascadePolicy(str, Enum):
+    """How one failed node affects sibling/downstream workflow work."""
+
+    CONTINUE = "continue"
+    CANCEL_SIBLINGS = "cancel_siblings"
+    FAIL_FAST = "fail_fast"
+
+
+@dataclass(frozen=True)
+class WorkflowCascadeDecision:
+    failed_node_ids: tuple[str, ...]
+    policy: WorkflowCascadePolicy | str = WorkflowCascadePolicy.CONTINUE
+    cancel_node_ids: tuple[str, ...] = ()
+    block_node_ids: tuple[str, ...] = ()
+    preserve_partial_result: bool = True
+    compensation_required: bool = False
+    reason: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "failed_node_ids",
+            tuple(dict.fromkeys(
+                str(item) for item in self.failed_node_ids if str(item))),
+        )
+        object.__setattr__(self, "policy", WorkflowCascadePolicy(self.policy))
+        for name in ("cancel_node_ids", "block_node_ids"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item) for item in getattr(self, name)
+                    if str(item)
+                )),
+            )
+        object.__setattr__(
+            self, "preserve_partial_result",
+            bool(self.preserve_partial_result))
+        object.__setattr__(
+            self, "compensation_required", bool(self.compensation_required))
+        object.__setattr__(self, "reason", str(self.reason or "").strip())
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "failed_node_ids": list(self.failed_node_ids),
+            "policy": WorkflowCascadePolicy(self.policy).value,
+            "cancel_node_ids": list(self.cancel_node_ids),
+            "block_node_ids": list(self.block_node_ids),
+            "preserve_partial_result": self.preserve_partial_result,
+            "compensation_required": self.compensation_required,
+            "reason": self.reason,
+        }
+
+
+def plan_workflow_cascade(
+    *,
+    failed_node_ids: Sequence[str],
+    nodes: Sequence[PlanNode],
+    in_flight_node_ids: Sequence[str] = (),
+    policy: WorkflowCascadePolicy | str = WorkflowCascadePolicy.CONTINUE,
+    compensation_required: bool = False,
+) -> WorkflowCascadeDecision:
+    """Pure L4 cascade decision for failed workflow nodes.
+
+    Descendants whose ALL_SUCCESS dependency can no longer be met are blocked
+    (never left silently pending).  CANCEL_SIBLINGS cancels in-flight nodes in
+    the failed node's parallel group; FAIL_FAST cancels all other in-flight
+    nodes while preserving completed/partial results and checkpoint evidence.
+    """
+    resolved_policy = WorkflowCascadePolicy(policy)
+    by_id = {node.id: node for node in nodes}
+    failed = tuple(dict.fromkeys(
+        str(item) for item in failed_node_ids if str(item) in by_id))
+    if not failed:
+        return WorkflowCascadeDecision(
+            failed_node_ids=(),
+            policy=resolved_policy,
+            compensation_required=compensation_required,
+            reason="no failed nodes",
+        )
+    failed_set = set(failed)
+    blocked: set[str] = set()
+    terminal_statuses = {
+        PlanNodeStatus.COMPLETED,
+        PlanNodeStatus.FAILED,
+        PlanNodeStatus.CANCELLED,
+        PlanNodeStatus.SKIPPED,
+    }
+    changed = True
+    while changed:
+        changed = False
+        for node in nodes:
+            if node.id in failed_set or node.id in blocked:
+                continue
+            if PlanNodeStatus(node.status) in terminal_statuses:
+                continue
+            unavailable = {
+                dep for dep in node.depends_on
+                if dep in failed_set or dep in blocked
+            }
+            if not unavailable:
+                continue
+            node_policy = PlanDependencyPolicy(node.dependency_policy)
+            should_block = False
+            if node_policy is PlanDependencyPolicy.ALL_SUCCESS:
+                should_block = True
+            elif node_policy is PlanDependencyPolicy.ALL_TERMINAL:
+                completed = sum(
+                    1 for dep in node.depends_on
+                    if dep in by_id
+                    and PlanNodeStatus(by_id[dep].status)
+                    is PlanNodeStatus.COMPLETED)
+                possible = sum(
+                    1 for dep in node.depends_on
+                    if dep in by_id
+                    and dep not in failed_set
+                    and dep not in blocked
+                    and PlanNodeStatus(by_id[dep].status)
+                    not in terminal_statuses)
+                required = max(0, node.min_successful_dependencies)
+                should_block = completed + possible < required
+            if should_block:
+                blocked.add(node.id)
+                changed = True
+    in_flight = [
+        str(item) for item in in_flight_node_ids
+        if str(item) in by_id
+        and str(item) not in failed_set
+        and str(item) not in blocked
+    ]
+    cancel: list[str] = []
+    if resolved_policy is WorkflowCascadePolicy.FAIL_FAST:
+        cancel = sorted(set(in_flight))
+    elif resolved_policy is WorkflowCascadePolicy.CANCEL_SIBLINGS:
+        groups = {
+            by_id[node_id].parallel_group
+            for node_id in failed
+            if by_id[node_id].parallel_group
+        }
+        cancel = sorted(
+            node_id for node_id in set(in_flight)
+            if by_id[node_id].parallel_group in groups)
+    block_ids = tuple(sorted(blocked))
+    reason_parts = [f"failed={','.join(failed)}"]
+    if cancel:
+        reason_parts.append(f"cancel={','.join(cancel)}")
+    if block_ids:
+        reason_parts.append(f"block={','.join(block_ids)}")
+    return WorkflowCascadeDecision(
+        failed_node_ids=failed,
+        policy=resolved_policy,
+        cancel_node_ids=tuple(cancel),
+        block_node_ids=block_ids,
+        compensation_required=compensation_required,
+        reason="; ".join(reason_parts),
+    )
+
+
 __all__ = [
     "PlanWorkflowDispatchPort",
     "WorkflowBranchCancellation",
+    "WorkflowCascadeDecision",
+    "WorkflowCascadePolicy",
     "WorkflowBranchCancellationStatus",
     "WorkflowExecutionCycle",
     "WorkflowLateResult",
@@ -338,4 +504,5 @@ __all__ = [
     "WorkflowNodeOutputProjectorPort",
     "WorkflowNodeSubmissionFactoryPort",
     "WorkflowWaitResolverPort",
+    "plan_workflow_cascade",
 ]

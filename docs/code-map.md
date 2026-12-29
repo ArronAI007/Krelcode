@@ -139,4 +139,9 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   写操作、用户交互工具和确定性错误直接返回结构化 `ToolExecutionResult` 给 L2/L3；
 - 现有 L2/L3（step recovery/replan、loop progress/预算终止）与 L4（workflow node
   retry/checkpoint/取消/补偿）继续按该 envelope 的 owner 语义升级，L5 走
-  DependencyFailurePolicy / 降级阶梯 / fail-closed。
+  DependencyFailurePolicy / 降级阶梯 / fail-closed；
+- `contracts/workflow_execution.py` + `scheduling/runtime/execution/workflow_*`：
+  `plan_workflow_cascade()` 实现 L4 级联策略——ALL_SUCCESS/ALL_TERMINAL 下游无法
+  满足时标记 BLOCKED（不再悬挂 pending），`workflow_failure_policy=fail_fast`
+  取消全部其它在飞节点，`cancel_siblings` 仅取消失败节点同 parallel_group 兄弟，
+  始终保留 partial result/checkpoint 证据并记录 cascade_decisions 指标。
