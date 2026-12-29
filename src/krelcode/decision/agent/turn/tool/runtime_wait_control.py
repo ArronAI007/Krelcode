@@ -28,6 +28,12 @@ from krelcode.decision.agent.turn.tool.wait_resume import ResumeProbe, WaitResum
 from ..model.capacity_values import _active_count, _float_value, _int_value, _ratio
 
 
+from krelcode.decision.agent.turn.tool.side_effect_runtime import (
+    CompensationTransactionResult,
+    run_compensation_transaction,
+)
+
+
 class RuntimeWaitControlMixin:
     wait_store: WaitRecordStorePort | None
     wake_inbox: WakeInboxPort | None
@@ -241,6 +247,28 @@ class RuntimeWaitControlMixin:
         except KeyError:
             return False
         return True
+
+
+    async def compensate_failed_task(
+        self,
+        task_id: str,
+        *,
+        execute: object | None = None,
+    ) -> CompensationTransactionResult:
+        """Run reverse-order opt-in compensation for one terminal task."""
+        if self.task_runtime is None:
+            return CompensationTransactionResult(
+                errors=("task runtime unavailable",))
+        state = self.task_runtime.inspect(task_id)
+        status = str(getattr(getattr(state, "status", ""), "value", ""))
+        if status not in {"failed", "cancelled", "timed_out"}:
+            return CompensationTransactionResult(
+                errors=(f"task status is {status or 'unknown'}",))
+        return await run_compensation_transaction(
+            self.task_runtime,
+            task_id,
+            execute=cast(object, execute) if callable(execute) else None,
+        )
 
 
     def compensate_side_effect(

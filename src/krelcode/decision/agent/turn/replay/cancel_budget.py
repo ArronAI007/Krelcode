@@ -8,14 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Awaitable
+from typing import Any, Awaitable, Callable
 
-from krelcode.core.events import ErrorClassified
+from krelcode.core.events import (
+    ErrorClassified,
+    RunCancelled,
+    TaskStateChanged,
+)
 
 __all__ = [
     "DEFAULT_CANCEL_FINISH_BUDGET_SECONDS",
     "cancel_finish_budget_seconds",
     "emit_cancel_timeout",
+    "finish_cancel_turn",
     "run_bounded",
 ]
 
@@ -69,3 +74,55 @@ async def emit_cancel_timeout(
             "turn_id": turn_id,
         },
     ))
+
+async def finish_cancel_turn(runner: Any) -> str:
+    """Gracefully close a cancelled turn within the cancel finish budget."""
+    from krelcode.contracts.loop import LoopTerminationReason
+    from .progress import save_progress_checkpoint
+
+    host = runner.host
+    host._turn_abort_signal.cancel()
+    host._repair_after_cancel()
+    budget = cancel_finish_budget_seconds(host)
+    deadline = time.monotonic() + budget if budget > 0 else 0.0
+    residual = ""
+    steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
+        (
+            "progress_checkpoint",
+            lambda: save_progress_checkpoint(
+                host, runner.turn_id, "cancelled",
+                include_workspace=True),
+        ),
+        (
+            "state_write",
+            lambda: runner.state.fail(
+                LoopTerminationReason.CANCELLED,
+                "turn cancelled",
+            ),
+        ),
+        (
+            "event_emit",
+            lambda: host._emit(TaskStateChanged(
+                task_id=runner.task_id,
+                state="cancelled",
+                previous_state="running",
+                reason="turn cancelled",
+                turn_id=runner.turn_id,
+            )),
+        ),
+        (
+            "event_emit",
+            lambda: host._emit(RunCancelled(turn_id=runner.turn_id)),
+        ),
+    )
+    for label, step in steps:
+        if deadline and time.monotonic() >= deadline:
+            residual = residual or label
+            continue
+        try:
+            await run_bounded(step(), deadline)
+        except asyncio.TimeoutError:
+            residual = residual or label
+    if residual:
+        await emit_cancel_timeout(host, runner.turn_id, residual)
+    return residual

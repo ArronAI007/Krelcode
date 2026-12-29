@@ -48,14 +48,17 @@ from ...context.recovery import recover_context
 from ..assemble.acceptance import AcceptanceGateError, AcceptanceReviewRequired
 from krelcode.contracts.acceptance import HumanReviewSignature
 from ..assemble.contract_gate import contract_verification_gaps
-from .cancel_budget import (
-    cancel_finish_budget_seconds,
-    emit_cancel_timeout,
-    run_bounded,
-)
+from .cancel_budget import finish_cancel_turn
 from .loop_state import AgentLoopStateMachine
 from ..model.model_turn import finish_reason_failure
-from .progress import ProgressMonitor, progress_monitor_from_config, record_recovery_decision
+from .progress import (
+    ProgressMonitor,
+    StepBoundaryAction,
+    progress_monitor_from_config,
+    record_recovery_decision,
+    save_progress_checkpoint,
+    step_boundary_for_host,
+)
 from ..assemble.runtime_ports import LLMTurnResultPort, LoopRunnerHostPort
 from ..assemble.budget_control import (
     BudgetControlHost,
@@ -156,9 +159,28 @@ class TurnLoopRunner:
         await self._extension(ExtensionLifecyclePoint.TASK_START)
         await self._extension(ExtensionLifecyclePoint.PREPARE_BEFORE)
         for step in range(1, self.max_steps + 1):
+            boundary = step_boundary_for_host(
+                self.host, step=step, max_steps=self.max_steps)
+            if boundary.action is StepBoundaryAction.CANCELLED:
+                raise asyncio.CancelledError(boundary.reason)
+            if boundary.action is StepBoundaryAction.TIMED_OUT:
+                await self._fail(
+                    LoopTerminationReason.TIMED_OUT,
+                    boundary.reason,
+                    source="loop_boundary",
+                )
+            if boundary.action is StepBoundaryAction.MAX_STEPS:
+                await self._fail(
+                    LoopTerminationReason.MAX_STEPS,
+                    boundary.reason,
+                    source="max_steps",
+                )
             terminal = await self._step(step, budget_host)
             if terminal is not None:
                 return terminal
+            await save_progress_checkpoint(
+                self.host, self.turn_id, "step_success",
+                include_workspace=False)
         return await self._exhausted(budget_host)
 
     async def _step(
@@ -394,42 +416,7 @@ class TurnLoopRunner:
         raise AssertionError("_fail must not return")
 
     async def _cancel_turn(self) -> None:
-        host = self.host
-        host._turn_abort_signal.cancel()
-        # 修复是同步且无 IO 的，必须最先执行：即便后续收尾超预算，
-        # 历史也已经是协议合法的。
-        host._repair_after_cancel()
-        budget = cancel_finish_budget_seconds(host)
-        deadline = time.monotonic() + budget if budget > 0 else 0.0
-        residual = ""
-        steps: tuple[tuple[str, "Callable[[], Awaitable[object]]"], ...] = (
-            ("state_write", lambda: self.state.fail(
-                LoopTerminationReason.CANCELLED,
-                "turn cancelled",
-            )),
-            ("event_emit", lambda: host._emit(TaskStateChanged(
-                task_id=self.task_id,
-                state="cancelled",
-                previous_state="running",
-                reason="turn cancelled",
-                turn_id=self.turn_id,
-            ))),
-            ("event_emit", lambda: host._emit(
-                RunCancelled(turn_id=self.turn_id))),
-        )
-        for label, step in steps:
-            if deadline and time.monotonic() >= deadline:
-                residual = residual or label
-                continue
-            try:
-                await run_bounded(step(), deadline)
-            except asyncio.TimeoutError:
-                # 收尾超预算不是"静默忽略"：留下 residual 证据，由 reconciler
-                # 与 doctor 收口（见 contracts/cancel-budget.md）。
-                residual = residual or label
-        if residual:
-            self.last_cancel_residual = residual
-            await emit_cancel_timeout(host, self.turn_id, residual)
+        self.last_cancel_residual = await finish_cancel_turn(self)
 
     async def _handle_recovery(self, decision: RecoveryDecision) -> None:
         await record_recovery_decision(self.host, decision)
@@ -549,6 +536,8 @@ class TurnLoopRunner:
     async def _finish_completed(self, text: str, *, reason: str) -> str:
         """Emit the one canonical success terminal sequence."""
         host = self.host
+        await save_progress_checkpoint(
+            host, self.turn_id, "end", include_workspace=True)
         await self.state.complete(text)
         await host._emit(TaskStateChanged(
             task_id=self.task_id,
@@ -714,6 +703,9 @@ class TurnLoopRunner:
         exception: BaseException | None = None,
         unfinished: UnfinishedManifest | None = None,
     ) -> None:
+        await save_progress_checkpoint(
+            self.host, self.turn_id, "failed",
+            include_workspace=True)
         await self._extension(
             ExtensionLifecyclePoint.TASK_FAIL,
             metadata={"source": source, "error": error[:2_000]},
@@ -729,6 +721,8 @@ class TurnLoopRunner:
         category = (
             "policy"
             if reason is LoopTerminationReason.POLICY_DENIED
+            else "timeout"
+            if reason is LoopTerminationReason.TIMED_OUT
             else "budget"
             if reason in {
                 LoopTerminationReason.BUDGET_EXHAUSTED,

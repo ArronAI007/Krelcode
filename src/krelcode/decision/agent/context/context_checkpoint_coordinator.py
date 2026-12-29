@@ -15,7 +15,14 @@ from krelcode.decision.agent.context.context_checkpoint_store import ContextChec
 from krelcode.decision.agent.context.context_checkpoint_workspace import workspace_fingerprint
 from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.decision.agent.context.working_context import WorkingContextStore
-from krelcode.core.events import EventBus, PlanUpdated, RunCancelled, RunFinished, RunStarted
+from krelcode.core.events import (
+    EventBus,
+    PlanUpdated,
+    RunCancelled,
+    RunFailed,
+    RunFinished,
+    RunStarted,
+)
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import ContextAssembled
 from krelcode.core.messages import Message
@@ -86,8 +93,15 @@ class ContextCheckpointCoordinator:
                     self._capture,
                     history, session_id=session_id,
                     turn_id=event.turn_id, phase="start")
-        elif isinstance(event, (RunFinished, RunCancelled)):
+        elif isinstance(event, (RunFinished, RunCancelled, RunFailed)):
             history = list(self.loop.history)
+            phase = (
+                "cancelled"
+                if isinstance(event, RunCancelled)
+                else "failed"
+                if isinstance(event, RunFailed)
+                else "end"
+            )
             checkpoint = await asyncio.to_thread(
                 self._capture,
                 history,
@@ -97,17 +111,42 @@ class ContextCheckpointCoordinator:
                     or self._session_id()
                 ),
                 turn_id=event.turn_id,
-                phase="cancelled" if isinstance(event, RunCancelled) else "end",
+                phase=phase,
             )
             if checkpoint is not None:
                 await self.loop.bus.emit(checkpoint_created_event(checkpoint))
             self._active_session_id = ""
+
+    async def capture_progress(
+        self,
+        *,
+        phase: str = "progress",
+        turn_id: str = "",
+        include_workspace: bool | None = None,
+    ) -> str:
+        """Capture an explicit progress checkpoint and emit its event."""
+        history = list(self.loop.history)
+        resolved_turn = turn_id or str(
+            getattr(self.loop, "_current_turn_id", "") or "")
+        checkpoint = await asyncio.to_thread(
+            self._capture,
+            history,
+            session_id=self._active_session_id or self._session_id(),
+            turn_id=resolved_turn,
+            phase=str(phase or "progress"),
+            capture_workspace=include_workspace,
+        )
+        if checkpoint is None:
+            return ""
+        await self.loop.bus.emit(checkpoint_created_event(checkpoint))
+        return checkpoint.id
 
     def _capture(self, history: Sequence[Message],
         *,
         session_id: str,
         turn_id: str,
         phase: str,
+        capture_workspace: Optional[bool] = None,
     ) -> Optional[ContextCheckpoint]:
         root = Path(self.loop.tool_context.workspace_root)
         plan = (
@@ -142,7 +181,11 @@ class ContextCheckpointCoordinator:
                         getattr(entry, "kind", ""), "value",
                         getattr(entry, "kind", "")) or ""),
                 ))
-        if self.capture_workspace:
+        should_capture_workspace = (
+            self.capture_workspace
+            if capture_workspace is None else bool(capture_workspace)
+        )
+        if should_capture_workspace:
             rule_loader = self.loop.services.context.rule_loader
             rules_content = ""
             rules_sources: list[str] = []

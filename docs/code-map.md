@@ -194,3 +194,23 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
     retention，并排除 active session；`sweep_orphans` 清理时默认保留卷；
 - `EnvironmentLifecycleDriver.start` 支持 metadata 传入既有
   `container_session`，通过 `ensure` 复用/恢复旧容器会话。
+
+## 超时/中断标准闭环（图 4-1 对齐）
+
+- `decision/agent/turn/replay/progress.py`：新增 `evaluate_step_boundary` /
+  `step_boundary_for_host` / `StepBoundaryDecision`（取消、max_steps、墙钟 timeout 的
+  step 前统一 guard）以及 `save_progress_checkpoint`（失败可见）；
+- `decision/agent/turn/replay/cancel_budget.py`：`finish_cancel_turn` 在预算内按
+  “取消信号 → 历史修复 → progress checkpoint → 终态写入 → TaskStateChanged →
+  RunCancelled”顺序收尾；超预算保留 residual 并 emit cancel_finish_timeout；
+- `context/context_checkpoint_coordinator.py`：`capture_progress` 支持显式
+  step_success/end/failed/cancelled 进度检查点；`RunFailed` 与 `RunFinished`/
+  `RunCancelled` 一样自动记录 context checkpoint；step 成功使用轻量 checkpoint
+  （不重复扫描 workspace），终止/取消使用完整 checkpoint；
+- `contracts/tool.py` + `contracts/recovery_actions.py` +
+  `decision/agent/turn/tool/side_effect_runtime.py`：副作用契约新增
+  `compensation_tool / compensation_arguments / auto_compensate`；
+  `plan_compensation_transaction` 逆序、fail-closed 规划补偿；
+  `run_compensation_transaction` 对显式 opt-in 的 COMMITTED 副作用执行补偿并更新
+  COMPENSATED/COMPENSATION_FAILED；UNKNOWN/PENDING/未开 auto 的副作用转人工/等待；
+  `RuntimeWaitControlMixin.compensate_failed_task` 提供终态任务补偿入口。

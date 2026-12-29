@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass, field
+from enum import Enum
+import time
 from typing import Mapping, Optional, Protocol, Sequence
 
 from krelcode.contracts.loop import Observation, ObservationSource, ObservationStatus
@@ -16,6 +19,138 @@ class RecoveryHostPort(Protocol):
     _current_turn_id: str
 
     async def _record_observation(self, observation: Observation) -> None: ...
+
+
+
+
+class StepBoundaryAction(str, Enum):
+    CONTINUE = "continue"
+    CANCELLED = "cancelled"
+    TIMED_OUT = "timed_out"
+    MAX_STEPS = "max_steps"
+
+
+@dataclass(frozen=True)
+class StepBoundaryDecision:
+    action: StepBoundaryAction
+    reason: str = ""
+    checkpoint_trigger: str = ""
+    detail: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "action", StepBoundaryAction(self.action))
+        object.__setattr__(self, "reason", str(self.reason or ""))
+        object.__setattr__(
+            self, "checkpoint_trigger", str(self.checkpoint_trigger or ""))
+        object.__setattr__(self, "detail", dict(self.detail or {}))
+
+
+def evaluate_step_boundary(
+    *,
+    step: int,
+    max_steps: int,
+    cancelled: bool = False,
+    action_only: bool = False,
+    elapsed_seconds: float = 0.0,
+    timeout_seconds: float | None = None,
+) -> StepBoundaryDecision:
+    """Single pre-step guard: cancellation, loop cap and wall-clock timeout."""
+    if cancelled and not action_only:
+        return StepBoundaryDecision(
+            StepBoundaryAction.CANCELLED,
+            reason="turn cancellation requested",
+            checkpoint_trigger="cancelled",
+        )
+    if max_steps > 0 and step > max_steps:
+        return StepBoundaryDecision(
+            StepBoundaryAction.MAX_STEPS,
+            reason=f"single turn reached {max_steps} model step limit",
+            checkpoint_trigger="max_steps",
+        )
+    if (
+        timeout_seconds is not None
+        and timeout_seconds > 0
+        and elapsed_seconds >= timeout_seconds
+    ):
+        return StepBoundaryDecision(
+            StepBoundaryAction.TIMED_OUT,
+            reason=(
+                f"turn wall-clock timeout: {elapsed_seconds:.1f}s "
+                f">= {timeout_seconds:.1f}s"),
+            checkpoint_trigger="timeout",
+            detail={
+                "elapsed_seconds": elapsed_seconds,
+                "timeout_seconds": timeout_seconds,
+            },
+        )
+    return StepBoundaryDecision(
+        StepBoundaryAction.CONTINUE,
+        checkpoint_trigger="step_success",
+    )
+
+
+def step_boundary_for_host(
+    host: object,
+    *,
+    step: int,
+    max_steps: int,
+) -> StepBoundaryDecision:
+    signal = getattr(host, "_turn_abort_signal", None)
+    cancelled = bool(
+        signal is not None and getattr(signal, "is_cancelled", False))
+    action_only = bool(
+        signal is not None and getattr(signal, "action_only", False))
+    ledger = getattr(host, "budget_ledger", None)
+    elapsed = 0.0
+    timeout: float | None = None
+    if ledger is not None:
+        started = float(getattr(ledger, "started_at", time.monotonic()))
+        elapsed = max(0.0, time.monotonic() - started)
+        budget = getattr(ledger, "budget", None)
+        raw_timeout = getattr(budget, "timeout_seconds", None)
+        if raw_timeout is not None:
+            timeout = float(raw_timeout)
+    return evaluate_step_boundary(
+        step=step,
+        max_steps=max_steps,
+        cancelled=cancelled,
+        action_only=action_only,
+        elapsed_seconds=elapsed,
+        timeout_seconds=timeout,
+    )
+
+
+async def save_progress_checkpoint(
+    host: object,
+    turn_id: str,
+    trigger: str,
+    *,
+    include_workspace: bool | None = None,
+) -> str:
+    """Persist a context/working/plan progress checkpoint (fail-visible)."""
+    coordinator = getattr(host, "context_checkpoint_coordinator", None)
+    capture = getattr(coordinator, "capture_progress", None)
+    if not callable(capture):
+        return ""
+    try:
+        return str(await capture(
+            phase=trigger,
+            turn_id=turn_id,
+            include_workspace=include_workspace,
+        ) or "")
+    except Exception as exc:
+        emitter = getattr(host, "_emit", None)
+        if callable(emitter):
+            from krelcode.core.events import ErrorOccurred
+            try:
+                await emitter(ErrorOccurred(
+                    f"progress checkpoint failed: {type(exc).__name__}: {exc}",
+                    "checkpoint",
+                ))
+            except Exception:
+                pass
+        return ""
 
 
 class ProgressMonitor:

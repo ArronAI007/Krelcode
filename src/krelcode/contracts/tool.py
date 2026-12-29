@@ -485,6 +485,9 @@ class ToolSideEffectContract:
     idempotent: bool = True
     preflight_check: str = ""
     compensation: str = ""
+    compensation_tool: str = ""
+    compensation_arguments: Mapping[str, object] = field(default_factory=dict)
+    auto_compensate: bool = False
     metadata: Mapping[str, object] = field(default_factory=dict)
     idempotency_capability: str = "none"
     idempotency_scope: str = ""
@@ -533,6 +536,18 @@ class ToolSideEffectContract:
             self, "preflight_check", str(self.preflight_check or ""))
         object.__setattr__(
             self, "compensation", str(self.compensation or ""))
+        object.__setattr__(
+            self,
+            "compensation_tool",
+            str(self.compensation_tool or "").strip(),
+        )
+        object.__setattr__(
+            self,
+            "compensation_arguments",
+            MappingProxyType(dict(self.compensation_arguments)),
+        )
+        object.__setattr__(
+            self, "auto_compensate", bool(self.auto_compensate))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 

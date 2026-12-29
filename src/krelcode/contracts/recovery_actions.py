@@ -393,10 +393,113 @@ def project_task_recovery(
     )
 
 
+
+
+@dataclass(frozen=True)
+class CompensationDecision:
+    """One side effect's compensation step in reverse commit order."""
+
+    effect_id: str
+    action: TaskRecoveryAction | str
+    tool_name: str = ""
+    arguments: Mapping[str, object] = field(default_factory=dict)
+    reason: str = ""
+    requires_user: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "effect_id", str(self.effect_id or ""))
+        object.__setattr__(self, "action", TaskRecoveryAction(self.action))
+        object.__setattr__(
+            self, "tool_name", str(self.tool_name or "").strip())
+        object.__setattr__(
+            self, "arguments", MappingProxyType(dict(self.arguments)))
+        object.__setattr__(self, "reason", str(self.reason or ""))
+        object.__setattr__(
+            self, "requires_user", bool(self.requires_user))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "effect_id": self.effect_id,
+            "action": TaskRecoveryAction(self.action).value,
+            "tool_name": self.tool_name,
+            "arguments": dict(self.arguments),
+            "reason": self.reason,
+            "requires_user": self.requires_user,
+        }
+
+
+def plan_compensation_transaction(
+    side_effects: Sequence[TaskSideEffectRecord],
+) -> tuple[CompensationDecision, ...]:
+    """Build a reverse-order, fail-closed compensation plan.
+
+    Only COMMITTED effects that explicitly opt into ``auto_compensate`` and
+    declare an executable ``compensation_tool`` are auto-run. UNKNOWN/PENDING
+    effects require verification/user resolution and are never replayed.
+    """
+    decisions: list[CompensationDecision] = []
+    for effect in reversed(tuple(side_effects)):
+        status = SideEffectStatus(effect.status)
+        metadata = effect.metadata
+        if status is SideEffectStatus.COMMITTED:
+            auto = bool(metadata.get("auto_compensate", False))
+            tool_name = str(metadata.get("compensation_tool") or "")
+            raw_arguments = metadata.get("compensation_arguments")
+            arguments = (
+                dict(raw_arguments)
+                if isinstance(raw_arguments, Mapping) else {}
+            )
+            if auto and tool_name:
+                decisions.append(CompensationDecision(
+                    effect_id=effect.effect_id,
+                    action=TaskRecoveryAction.COMPENSATE,
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    reason="committed effect has an executable compensation action",
+                ))
+            else:
+                decisions.append(CompensationDecision(
+                    effect_id=effect.effect_id,
+                    action=TaskRecoveryAction.REQUEST_USER,
+                    reason=(
+                        "committed effect compensation is not auto-enabled "
+                        "or lacks compensation_tool"),
+                    requires_user=True,
+                ))
+        elif status in {
+            SideEffectStatus.COMPENSATED,
+            SideEffectStatus.NOT_APPLIED,
+        }:
+            decisions.append(CompensationDecision(
+                effect_id=effect.effect_id,
+                action=TaskRecoveryAction.REUSE_COMPLETED,
+                reason=f"effect already {status.value}; skip compensation",
+            ))
+        elif status is SideEffectStatus.PENDING:
+            decisions.append(CompensationDecision(
+                effect_id=effect.effect_id,
+                action=TaskRecoveryAction.WAIT,
+                reason="effect is still pending; wait before compensation",
+                requires_user=True,
+            ))
+        else:
+            decisions.append(CompensationDecision(
+                effect_id=effect.effect_id,
+                action=TaskRecoveryAction.REQUEST_USER,
+                reason=(
+                    "effect outcome is unknown; verify before any "
+                    "compensation"),
+                requires_user=True,
+            ))
+    return tuple(decisions)
+
+
 __all__ = [
+    "CompensationDecision",
     "SideEffectRecoveryProjection",
     "TaskRecoveryAction",
     "TaskRecoveryProjection",
     "decide_side_effect_recovery",
+    "plan_compensation_transaction",
     "project_task_recovery",
 ]
