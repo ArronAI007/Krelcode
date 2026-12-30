@@ -324,3 +324,23 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - `compact_scheduler.py` 后台 compact 失败返回 `discarded_reason="compaction_failed"` 并发出
   `ContextWarning(source="background_compact")`；
 - 测试：`tests/test_resource_pressure.py`。
+
+## 韧性补齐：BFT Quorum / 自我改进闭环 / Replay Safety / Tool 熔断
+
+- `decision/governance/control_plane/core.py`：`ByzantineQuorumCoordinator` 实现
+  `N >= 3f + 1` 的签名投票 quorum（默认 `quorum = 2f + 1`）、HMAC-SHA256 投票签名校验、
+  同轮矛盾投票（equivocation）检测与故障副本标记、超过 `f` 个故障副本 fail-closed、
+  双法定人数冲突转人工；`ByzantineVote/ByzantineDecision/ByzantineQuorumStatus` 通过
+  `decision.governance` 导出；
+- `scheduling/benchmarks/improvement_loop.py`：`SelfImprovementLoop` 把失败样本 / Outcomes /
+  PromptTuningReport 自动聚类成 `EvaluationImprovementPlan`，生成候选 `ChangeCandidate`，
+  经 `BenchmarkPorts` 评测与 `DefaultAdmissionGate` 治理准入；无评测器时显式
+  `awaiting_evaluation`，不伪造学习结果；`SelfImprovementExperience` 可持久化到 JSONL，
+  并支持 reflection sink；
+- `scheduling/benchmarks/trace_replay.py`：`assess_replay_safety` + `ReplaySafetyAssessment`
+  对含未知/不可重放副作用的 trace 做 fail-closed 门禁（需显式 `allow_unsafe_replay`），
+  结果写入 `TraceReplayReport.replay_safety` 与 fixture metadata；
+- `execution/tools/runtime/router.py`：工具执行路由接入通用 `CircuitBreaker`（按
+  runtime+tool 隔离，瞬态错误计数，OPEN 返回 `error_kind=circuit_open` 和 retry_after，
+  HALF_OPEN 探测成功恢复），覆盖 Local/MCP/Sandbox/Remote 工具运行时；
+- 测试：`tests/test_resilience_completion.py`。

@@ -64,6 +64,8 @@ __all__ = [
     "EvaluationHarnessPort",
     "TraceReplayPort",
     "ProductionTraceReplayAdapter",
+    "ReplaySafetyAssessment",
+    "assess_replay_safety",
     "ReplayTrace",
     "TraceReplayReport",
     "ModelRoutingReplayReport",
@@ -74,6 +76,9 @@ __all__ = [
     "CanaryEvaluator",
     "EvaluationRunManifest",
     "EvaluationImprovementLoop",
+    "SelfImprovementCycleReport",
+    "SelfImprovementExperience",
+    "SelfImprovementLoop",
     "ExperimentArmMetrics",
     "ExperimentComparator",
     "ExperimentComparison",
@@ -186,7 +191,8 @@ def __getattr__(name: str) -> Any:
 
         return getattr(ports, name)
     if name in {
-        "ProductionTraceReplayAdapter", "ReplayTrace", "TraceReplayReport",
+        "ProductionTraceReplayAdapter", "ReplaySafetyAssessment",
+        "ReplayTrace", "TraceReplayReport", "assess_replay_safety",
     }:
         from . import trace_replay
 
@@ -271,7 +277,12 @@ def __getattr__(name: str) -> Any:
         from krelcode.contracts import rollout
 
         return getattr(rollout, name)
-    if name == "EvaluationImprovementLoop":
+    if name in {
+        "EvaluationImprovementLoop",
+        "SelfImprovementCycleReport",
+        "SelfImprovementExperience",
+        "SelfImprovementLoop",
+    }:
         from . import improvement_loop
 
         return getattr(improvement_loop, name)

@@ -6,6 +6,7 @@ from krelcode.core.layout import WorkspaceLayout
 import json
 from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
@@ -21,8 +22,86 @@ REPLAY_LIMITATIONS = (
     "captured content is not a complete task snapshot",
     "external services and production side effects are not replayed",
     "missing events, filesystem state and dependency versions can change results",
+    "unknown or irreversible side effects block replay unless explicitly overridden",
     "equivalence with the original execution is not claimed",
 )
+
+
+@dataclass(frozen=True)
+class ReplaySafetyAssessment:
+    replay_safe: bool = True
+    blocked_side_effects: tuple[str, ...] = ()
+    unknown_side_effects: tuple[str, ...] = ()
+    reasons: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "replay_safe": self.replay_safe,
+            "blocked_side_effects": list(self.blocked_side_effects),
+            "unknown_side_effects": list(self.unknown_side_effects),
+            "reasons": list(self.reasons),
+        }
+
+
+def assess_replay_safety(trace: "ReplayTrace") -> ReplaySafetyAssessment:
+    """Fail-closed replay safety check over captured side-effect facts."""
+    blocked: list[str] = []
+    unknown: list[str] = []
+    reasons: list[str] = []
+    for event in trace.events:
+        name = str(event.get("name") or "")
+        payload = event.get("payload")
+        payload_map = payload if isinstance(payload, Mapping) else {}
+        if name == "side_effect_confirmation_required":
+            effect_id = str(
+                payload_map.get("effect_id")
+                or payload_map.get("tool_call_id")
+                or "unknown")
+            status = str(payload_map.get("status") or "unknown")
+            blocked.append(effect_id)
+            if status in {"unknown", "pending", "compensation_failed"}:
+                unknown.append(effect_id)
+            reasons.append(
+                f"side effect confirmation required: {effect_id} ({status})")
+        side_effect_status = str(
+            payload_map.get("side_effect_status") or "").strip()
+        if side_effect_status in {
+            "committed", "unknown", "pending", "compensation_failed",
+        }:
+            effect_id = str(
+                payload_map.get("effect_id")
+                or payload_map.get("action_id")
+                or name or "unknown")
+            blocked.append(effect_id)
+            if side_effect_status != "committed":
+                unknown.append(effect_id)
+            reasons.append(
+                f"{name} side effect status={side_effect_status}")
+        if name == "tool_call_completed":
+            execution = payload_map.get("execution")
+            if isinstance(execution, Mapping):
+                status = str(
+                    execution.get("side_effect_status") or "").strip()
+                if status in {
+                    "committed", "unknown", "pending", "compensation_failed",
+                }:
+                    effect_id = str(
+                        execution.get("effect_id")
+                        or payload_map.get("action_id")
+                        or "unknown")
+                    blocked.append(effect_id)
+                    if status != "committed":
+                        unknown.append(effect_id)
+                    reasons.append(
+                        f"tool side effect status={status}")
+    blocked = sorted(set(blocked))
+    unknown = sorted(set(unknown))
+    return ReplaySafetyAssessment(
+        replay_safe=not blocked and not unknown,
+        blocked_side_effects=tuple(blocked),
+        unknown_side_effects=tuple(unknown),
+        reasons=tuple(reasons),
+    )
 @dataclass(frozen=True)
 class ReplayTrace:
     trace_id: str
@@ -75,7 +154,11 @@ class ReplayTrace:
             original=trace_metrics(values),
         )
 
+    def safety(self) -> ReplaySafetyAssessment:
+        return assess_replay_safety(self)
+
     def fixture(self, *, workspace: str = "") -> BehaviorFixture:
+        safety = self.safety()
         return BehaviorFixture(
             fixture_id=f"trace:{self.trace_id or self.run_id}",
             task=self.task,
@@ -90,6 +173,8 @@ class ReplayTrace:
                 "reconstruction_mode": (
                     ReplayMode.CONTROLLED_RECONSTRUCTION.value),
                 "equivalence_claimed": False,
+                "replay_safe": safety.replay_safe,
+                "replay_safety": safety.to_dict(),
             },
         )
 
@@ -108,12 +193,15 @@ class TraceReplayReport:
     mode: ReplayMode | str = ReplayMode.CONTROLLED_RECONSTRUCTION
     equivalence_claimed: bool = False
     limitations: tuple[str, ...] = REPLAY_LIMITATIONS
+    replay_safety: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mode", ReplayMode(self.mode))
         object.__setattr__(
             self, "equivalence_claimed", bool(self.equivalence_claimed))
         object.__setattr__(self, "limitations", tuple(self.limitations))
+        object.__setattr__(
+            self, "replay_safety", MappingProxyType(dict(self.replay_safety)))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -143,6 +231,7 @@ class TraceReplayReport:
             "mode": ReplayMode(self.mode).value,
             "equivalence_claimed": self.equivalence_claimed,
             "limitations": list(self.limitations),
+            "replay_safety": dict(self.replay_safety),
         }
 
 
@@ -154,9 +243,11 @@ class ProductionTraceReplayAdapter:
         *,
         harness: Optional[EvaluationHarnessPort] = None,
         candidate: Optional[ChangeCandidate] = None,
+        allow_unsafe_replay: bool = False,
     ) -> None:
         self.harness = harness
         self.candidate = candidate
+        self.allow_unsafe_replay = bool(allow_unsafe_replay)
 
     async def replay(
         self,
@@ -175,8 +266,27 @@ class ProductionTraceReplayAdapter:
         trace: ReplayTrace,
         *,
         fixture: Optional[BehaviorFixture] = None,
+        allow_unsafe_replay: Optional[bool] = None,
     ) -> TraceReplayReport:
         selected = fixture or trace.fixture()
+        safety = trace.safety()
+        allowed = (
+            self.allow_unsafe_replay
+            if allow_unsafe_replay is None else bool(allow_unsafe_replay)
+        )
+        if not safety.replay_safe and not allowed:
+            return TraceReplayReport(
+                trace_id=trace.trace_id,
+                fixture_id=selected.fixture_id,
+                evaluated=False,
+                passed=False,
+                original=trace.original,
+                error=(
+                    "replay blocked by side-effect safety gate: "
+                    + "; ".join(safety.reasons)
+                ),
+                replay_safety=safety.to_dict(),
+            )
         if self.harness is None or self.candidate is None:
             return TraceReplayReport(
                 trace_id=trace.trace_id,
@@ -185,6 +295,7 @@ class ProductionTraceReplayAdapter:
                 passed=False,
                 original=trace.original,
                 error="replay harness/candidate 未配置",
+                replay_safety=safety.to_dict(),
             )
         try:
             evaluation = await self.harness.evaluate(
@@ -197,6 +308,7 @@ class ProductionTraceReplayAdapter:
                 passed=False,
                 original=trace.original,
                 error=f"{type(exc).__name__}: {exc}",
+                replay_safety=safety.to_dict(),
             )
         replayed = _report_metrics(evaluation)
         delta = _metrics_delta(trace.original, replayed)
@@ -209,6 +321,7 @@ class ProductionTraceReplayAdapter:
             replayed=replayed,
             delta=delta,
             evaluation=evaluation,
+            replay_safety=safety.to_dict(),
         )
 
 
@@ -337,6 +450,8 @@ def _read_json(path: Path) -> Mapping[str, object]:
 __all__ = [
     "ProductionTraceReplayAdapter",
     "REPLAY_LIMITATIONS",
+    "ReplaySafetyAssessment",
+    "assess_replay_safety",
     "ReplayMode",
     "ReplayTrace",
     "TraceReplayReport",

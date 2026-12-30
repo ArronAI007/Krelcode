@@ -1,6 +1,13 @@
 """Governance and control-plane boundary."""
 
-from .control_plane import ControlPlane, DefaultControlPlane
+from .control_plane import (
+    ByzantineDecision,
+    ByzantineQuorumCoordinator,
+    ByzantineQuorumStatus,
+    ByzantineVote,
+    ControlPlane,
+    DefaultControlPlane,
+)
 from .change_pipeline import AdmissionGate, DefaultAdmissionGate
 from .asset_registry import AssetDependencyGraph, AssetGovernanceRegistry
 from .control_plane.helpers import governance_for_change
@@ -17,6 +24,10 @@ from .authority_lifecycle import (
 __all__ = [
     "AdmissionGate",
     "AssetDependencyGraph",
+    "ByzantineDecision",
+    "ByzantineQuorumCoordinator",
+    "ByzantineQuorumStatus",
+    "ByzantineVote",
     "AssetGovernanceRegistry",
     "ControlPlane",
     "DefaultAdmissionGate",

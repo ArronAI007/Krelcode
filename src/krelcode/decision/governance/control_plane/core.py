@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import hmac
 import json
 import time
-from dataclasses import replace
-from typing import Mapping, Optional
+from dataclasses import dataclass, field, replace
+from enum import Enum
+from types import MappingProxyType
+from typing import Callable, Mapping, Optional, Sequence
 
 from krelcode.core.messages import ToolCall
 from krelcode.contracts.governance import ArtifactIdentity, AuditCorrelation, GovernanceDecision, GovernanceRequest, PolicyVersion, SecurityDecision, SecurityDecisionValue
@@ -456,4 +459,341 @@ def _float(value: object) -> float:
         return 0.0
 
 
-__all__ = ["ControlPlane", "DefaultControlPlane"]
+
+
+class ByzantineQuorumStatus(str, Enum):
+    PENDING = "pending"
+    COMMITTED = "committed"
+    CONFLICT = "conflict"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class ByzantineVote:
+    replica_id: str
+    proposal_id: str
+    round_id: str
+    result_digest: str
+    signature: str = ""
+    issued_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "replica_id", "proposal_id", "round_id",
+            "result_digest", "signature",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.replica_id or not self.proposal_id:
+            raise ValueError("ByzantineVote 缺少 replica/proposal")
+        if not self.round_id or not self.result_digest:
+            raise ValueError("ByzantineVote 缺少 round/result_digest")
+        object.__setattr__(
+            self, "issued_at", max(0.0, float(self.issued_at or 0.0)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+    def signing_payload(self) -> dict[str, object]:
+        return {
+            "replica_id": self.replica_id,
+            "proposal_id": self.proposal_id,
+            "round_id": self.round_id,
+            "result_digest": self.result_digest,
+            "issued_at": self.issued_at,
+        }
+    def to_dict(self) -> dict[str, object]:
+        return {
+            **self.signing_payload(),
+            "signature": self.signature,
+            "metadata": dict(self.metadata),
+        }
+@dataclass(frozen=True)
+class ByzantineDecision:
+    proposal_id: str
+    round_id: str
+    status: ByzantineQuorumStatus | str
+    result_digest: str = ""
+    quorum_size: int = 0
+    votes: tuple[ByzantineVote, ...] = ()
+    faulty_replicas: tuple[str, ...] = ()
+    certificate_digest: str = ""
+    reason: str = ""
+    requires_human: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "status", ByzantineQuorumStatus(self.status))
+        object.__setattr__(
+            self, "result_digest", str(self.result_digest or "").strip())
+        object.__setattr__(
+            self, "quorum_size", max(0, int(self.quorum_size)))
+        object.__setattr__(self, "votes", tuple(self.votes))
+        object.__setattr__(
+            self, "faulty_replicas",
+            tuple(dict.fromkeys(str(item) for item in self.faulty_replicas)))
+        object.__setattr__(
+            self, "certificate_digest",
+            str(self.certificate_digest or "").strip())
+        object.__setattr__(self, "reason", str(self.reason or "").strip())
+        object.__setattr__(
+            self, "requires_human", bool(self.requires_human))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def committed(self) -> bool:
+        return self.status is ByzantineQuorumStatus.COMMITTED
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "proposal_id": self.proposal_id,
+            "round_id": self.round_id,
+            "status": ByzantineQuorumStatus(self.status).value,
+            "result_digest": self.result_digest,
+            "quorum_size": self.quorum_size,
+            "votes": [vote.to_dict() for vote in self.votes],
+            "faulty_replicas": list(self.faulty_replicas),
+            "certificate_digest": self.certificate_digest,
+            "reason": self.reason,
+            "requires_human": self.requires_human,
+            "metadata": dict(self.metadata),
+        }
+
+
+class ByzantineQuorumCoordinator:
+    """Signed-vote quorum coordinator with equivocation detection.
+
+    This is a single-process BFT decision primitive for replicated agents /
+    verifiers.  It requires ``N >= 3f + 1`` configured replicas and commits only
+    when ``2f + 1`` (or a stricter configured quorum) distinct authorized
+    replicas sign the same result.  A replica that signs conflicting results in
+    one round is marked faulty; more than ``f`` faulty replicas or two competing
+    certificates fail closed and require human resolution.
+    """
+
+    def __init__(
+        self,
+        replica_ids: Sequence[str],
+        *,
+        max_faults: int = 1,
+        quorum_size: Optional[int] = None,
+        signing_key: bytes | str = b"",
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        replicas = tuple(dict.fromkeys(
+            str(item).strip() for item in replica_ids
+            if str(item).strip()))
+        faults = max(0, int(max_faults))
+        if len(replicas) < 3 * faults + 1:
+            raise ValueError(
+                "Byzantine quorum 需要 N >= 3f + 1 个副本: "
+                f"N={len(replicas)} f={faults}")
+        quorum = 2 * faults + 1 if quorum_size is None else int(quorum_size)
+        if quorum < 2 * faults + 1 or quorum > len(replicas):
+            raise ValueError(
+                "Byzantine quorum_size 必须位于 2f+1 与 N 之间")
+        key = signing_key.encode("utf-8") if isinstance(signing_key, str) else bytes(signing_key)
+        if not key:
+            raise ValueError("ByzantineQuorumCoordinator 需要 signing_key")
+        self.replica_ids = frozenset(replicas)
+        self.max_faults = faults
+        self.quorum_size = quorum
+        self._key = key
+        self._clock = clock or time.time
+        self._votes: dict[
+            tuple[str, str], dict[str, ByzantineVote]] = {}
+        self._faulty: dict[tuple[str, str], set[str]] = {}
+        self._decisions: dict[
+            tuple[str, str], ByzantineDecision] = {}
+
+    def _signature(self, vote: ByzantineVote) -> str:
+        encoded = json.dumps(
+            vote.signing_payload(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hmac.new(self._key, encoded, hashlib.sha256).hexdigest()
+
+    def sign_vote(
+        self,
+        replica_id: str,
+        proposal_id: str,
+        round_id: str,
+        result_digest: str,
+        *,
+        issued_at: Optional[float] = None,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> ByzantineVote:
+        replica = str(replica_id or "").strip()
+        if replica not in self.replica_ids:
+            raise ValueError(f"未知 Byzantine 副本: {replica_id!r}")
+        unsigned = ByzantineVote(
+            replica_id=replica,
+            proposal_id=proposal_id,
+            round_id=round_id,
+            result_digest=result_digest,
+            issued_at=(
+                float(self._clock()) if issued_at is None
+                else float(issued_at)
+            ),
+            metadata=metadata or {},
+        )
+        return replace(unsigned, signature=self._signature(unsigned))
+
+    def submit(self, vote: ByzantineVote) -> ByzantineDecision:
+        key = (vote.proposal_id, vote.round_id)
+        votes = self._votes.setdefault(key, {})
+        faulty = self._faulty.setdefault(key, set())
+        if vote.replica_id not in self.replica_ids:
+            return self._decision(
+                key,
+                ByzantineQuorumStatus.FAILED,
+                reason=f"未授权副本: {vote.replica_id}",
+                requires_human=True,
+            )
+        expected = self._signature(vote)
+        if not vote.signature or not hmac.compare_digest(
+            vote.signature, expected
+        ):
+            faulty.add(vote.replica_id)
+            return self._decision(
+                key,
+                ByzantineQuorumStatus.FAILED,
+                reason=f"副本 {vote.replica_id} 签名无效",
+                requires_human=True,
+            )
+        existing = votes.get(vote.replica_id)
+        if existing is not None:
+            if existing.result_digest == vote.result_digest:
+                return self._decision(key, None)
+            # Equivocation: same replica signed two different results in one round.
+            faulty.add(vote.replica_id)
+            return self._decision(
+                key,
+                None,
+                reason=f"副本 {vote.replica_id} 存在相互矛盾投票",
+                requires_human=len(faulty) > self.max_faults,
+            )
+        votes[vote.replica_id] = vote
+        return self._decision(key, None)
+
+    def decision(self, proposal_id: str, round_id: str) -> ByzantineDecision:
+        return self._decision((proposal_id, round_id), None)
+
+    def _decision(
+        self,
+        key: tuple[str, str],
+        forced_status: Optional[ByzantineQuorumStatus],
+        *,
+        reason: str = "",
+        requires_human: bool = False,
+    ) -> ByzantineDecision:
+        proposal_id, round_id = key
+        votes = self._votes.get(key, {})
+        faulty = self._faulty.get(key, set())
+        if forced_status is not None:
+            decision = ByzantineDecision(
+                proposal_id=proposal_id,
+                round_id=round_id,
+                status=forced_status,
+                quorum_size=self.quorum_size,
+                votes=tuple(sorted(votes.values(), key=lambda item: item.replica_id)),
+                faulty_replicas=tuple(sorted(faulty)),
+                reason=reason,
+                requires_human=requires_human,
+            )
+            self._decisions[key] = decision
+            return decision
+        if len(faulty) > self.max_faults:
+            decision = self._build(
+                key, votes, faulty, ByzantineQuorumStatus.FAILED,
+                reason=(
+                    f"故障副本数 {len(faulty)} 超过容忍上限 "
+                    f"{self.max_faults}"),
+                requires_human=True)
+            self._decisions[key] = decision
+            return decision
+        usable = [
+            vote for vote in votes.values()
+            if vote.replica_id not in faulty
+        ]
+        grouped: dict[str, list[ByzantineVote]] = {}
+        for vote in usable:
+            grouped.setdefault(vote.result_digest, []).append(vote)
+        certified = [
+            (digest, group) for digest, group in grouped.items()
+            if len({item.replica_id for item in group}) >= self.quorum_size
+        ]
+        if len(certified) > 1:
+            decision = self._build(
+                key, votes, faulty, ByzantineQuorumStatus.CONFLICT,
+                reason="多个结果同时取得法定人数，交给人工裁决",
+                requires_human=True)
+        elif len(certified) == 1:
+            digest, group = certified[0]
+            decision = self._build(
+                key, votes, faulty, ByzantineQuorumStatus.COMMITTED,
+                result_digest=digest,
+                reason=f"{len(group)} 个副本签名达到 quorum",
+                certificate_votes=group,
+            )
+        elif reason:
+            decision = self._build(
+                key, votes, faulty, ByzantineQuorumStatus.PENDING,
+                reason=reason,
+                requires_human=requires_human)
+        else:
+            decision = self._build(
+                key, votes, faulty, ByzantineQuorumStatus.PENDING,
+                reason="等待法定人数签名",
+            )
+        self._decisions[key] = decision
+        return decision
+
+    def _build(
+        self,
+        key: tuple[str, str],
+        votes: Mapping[str, ByzantineVote],
+        faulty: set[str],
+        status: ByzantineQuorumStatus,
+        *,
+        result_digest: str = "",
+        reason: str = "",
+        requires_human: bool = False,
+        certificate_votes: Optional[Sequence[ByzantineVote]] = None,
+    ) -> ByzantineDecision:
+        proposal_id, round_id = key
+        certificate = sorted(
+            certificate_votes or (), key=lambda item: item.replica_id)
+        certificate_digest = ""
+        if certificate:
+            certificate_digest = hashlib.sha256(json.dumps(
+                [item.to_dict() for item in certificate],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")).hexdigest()
+        return ByzantineDecision(
+            proposal_id=proposal_id,
+            round_id=round_id,
+            status=status,
+            result_digest=result_digest,
+            quorum_size=self.quorum_size,
+            votes=tuple(sorted(
+                votes.values(), key=lambda item: item.replica_id)),
+            faulty_replicas=tuple(sorted(faulty)),
+            certificate_digest=certificate_digest,
+            reason=reason,
+            requires_human=requires_human,
+        )
+
+
+__all__ = [
+    "ByzantineDecision",
+    "ByzantineQuorumCoordinator",
+    "ByzantineQuorumStatus",
+    "ByzantineVote",
+    "ControlPlane",
+    "DefaultControlPlane",
+]
