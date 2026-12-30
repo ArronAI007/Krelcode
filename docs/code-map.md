@@ -402,3 +402,9 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   返回整体与 provider/model route 的 P50/P95/P99 latency 与 TTFT；SLO 面板新增
   “LLM Call Latency · P50 / P95 / P99” 卡片，Execution Health 的 Span Health 也展示
   P50/P95/P99。
+
+- Web UI SLO 面板新增 `Agent Reliability · Unified Scorecard` 与
+  `Success Rate by Dimension`：展示整体可靠性分数/等级/告警，以及按
+  `task_family / agent_id / agent_role / provider / model` 的样本数、
+  success_rate、error_rate、P95 延迟、平均成本与 sufficient 标记；
+  数据来自 `GET /api/v1/reliability`。

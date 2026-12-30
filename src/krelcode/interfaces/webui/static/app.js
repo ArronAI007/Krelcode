@@ -409,6 +409,84 @@ async function loadLLMLatency() {
   }
 }
 
+async function loadReliability() {
+  const summaryRoot = $("reliability-summary");
+  const alertsRoot = $("reliability-alerts");
+  const breakdownsRoot = $("reliability-breakdowns");
+  if (!summaryRoot || !alertsRoot || !breakdownsRoot) return;
+  const formatPct = (value) => `${(Number(value || 0) * 100).toFixed(1)}%`;
+  const formatMaybeDuration = (value) => value === null || value === undefined
+    ? "—" : formatDuration(value);
+  try {
+    const payload = await fetchJSON("/api/v1/reliability");
+    summaryRoot.replaceChildren();
+    summaryRoot.className = "kv";
+    const score = payload.overall_score === null
+      || payload.overall_score === undefined
+      ? "insufficient"
+      : Number(payload.overall_score).toFixed(1);
+    for (const [label, value] of [
+      ["Reliability score", score],
+      ["Grade", payload.grade || "insufficient"],
+      ["Healthy", payload.healthy ? "yes" : "no"],
+      ["Samples", formatNumber(payload.sample_size)],
+      ["Min samples", formatNumber(payload.min_samples)],
+      ["Sufficient", payload.sufficient ? "yes" : "no"],
+    ]) {
+      summaryRoot.append(
+        make("span", "key", label),
+        make("strong", "value", value),
+      );
+    }
+    alertsRoot.replaceChildren();
+    const alerts = payload.alerts || [];
+    alertsRoot.className = alerts.length ? "mini-events" : "mini-events empty";
+    for (const alert of alerts) {
+      alertsRoot.append(make("div", "mini-event", alert));
+    }
+    if (!alerts.length) alertsRoot.textContent = "暂无可靠性告警";
+
+    breakdownsRoot.replaceChildren();
+    const breakdowns = payload.breakdowns || {};
+    const dimensions = [
+      ["task_family", "任务类型 · task_family"],
+      ["agent_id", "Agent ID"],
+      ["agent_role", "Agent 角色 · agent_role"],
+      ["provider", "LLM 提供商 · provider"],
+      ["model", "LLM 模型 · model"],
+    ];
+    let rows = 0;
+    for (const [dimension, label] of dimensions) {
+      const entries = breakdowns[dimension] || [];
+      if (!entries.length) continue;
+      breakdownsRoot.append(make("div", "card-title", label));
+      for (const entry of entries) {
+        rows += 1;
+        breakdownsRoot.append(make(
+          "div",
+          "mini-event",
+          `${entry.value} · n=${formatNumber(entry.total)} · ` +
+          `success ${formatPct(entry.success_rate)} · ` +
+          `acceptance ${formatPct(entry.user_acceptance_rate)} · ` +
+          `error ${formatPct(entry.error_rate)} · ` +
+          `p95 ${formatMaybeDuration(entry.p95_latency_ms)} · ` +
+          `cost $${Number(entry.average_cost_usd || 0).toFixed(3)}` +
+          (entry.sufficient ? "" : " · insufficient"),
+        ));
+      }
+    }
+    breakdownsRoot.className = rows ? "mini-events" : "mini-events empty";
+    if (!rows) breakdownsRoot.textContent = "暂无维度统计";
+  } catch (error) {
+    summaryRoot.className = "kv empty";
+    summaryRoot.textContent = "可靠性评分加载失败";
+    alertsRoot.className = "mini-events empty";
+    alertsRoot.textContent = error.message;
+    breakdownsRoot.className = "mini-events empty";
+    breakdownsRoot.textContent = "—";
+  }
+}
+
 // provider 与 model 任一缺失都不应渲染成 "/model" 或空串。
 function providerModelLabel(provider, model) {
   const name = [provider, model].filter(Boolean).join("/");
@@ -1473,6 +1551,7 @@ function switchTab(name) {
   if (name === "slo") {
     loadSLO();
     loadLLMLatency();
+    loadReliability();
   }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
@@ -1541,7 +1620,10 @@ function bindUI() {
 async function init() {
   bindUI();
   await checkServer();
-  await Promise.all([loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency()]);
+  await Promise.all([
+    loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency(),
+    loadReliability(),
+  ]);
   applyLocationState(true);
   window.addEventListener("hashchange", () => { applyLocationState(); });
   window.setInterval(loadRuns, 5000);

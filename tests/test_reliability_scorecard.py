@@ -116,6 +116,11 @@ def test_dashboard_store_exposes_unified_reliability(tmp_path: Path) -> None:
         "task_id": "task-1",
         "status": "success",
         "source": "business_system",
+        "task_family": "coding",
+        "agent_id": "agent-1",
+        "agent_role": "reviewer",
+        "provider": "openai",
+        "model": "gpt-5",
     })
     payload = store.reliability()
     assert payload["sample_size"] == 1
@@ -125,6 +130,16 @@ def test_dashboard_store_exposes_unified_reliability(tmp_path: Path) -> None:
     assert set(payload["breakdowns"]) == {
         "task_family", "agent_id", "agent_role", "provider", "model",
     }
+    task_family = payload["breakdowns"]["task_family"]
+    assert isinstance(task_family, list)
+    assert task_family[0]["value"] == "coding"
+    assert task_family[0]["success_rate"] == 1.0
+    provider = payload["breakdowns"]["provider"]
+    assert isinstance(provider, list)
+    assert provider[0]["value"] == "openai"
+    agent_role = payload["breakdowns"]["agent_role"]
+    assert isinstance(agent_role, list)
+    assert agent_role[0]["value"] == "reviewer"
 
 
 def test_outcome_dimensions_and_breakdowns_cover_task_agent_provider_model() -> None:
