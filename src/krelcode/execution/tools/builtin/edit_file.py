@@ -40,7 +40,10 @@ class EditFileTool:
         replay_safe=False,
         idempotent=False,
         preflight_check="inspect current file content",
-        compensation="restore checkpoint or version-control content",
+        compensation="restore pre-image captured before the mutation",
+        compensation_tool="restore_file",
+        auto_compensate=True,
+        metadata={"capture_file_pre_image": True},
         operation_id_argument="path",
     )
     description = (

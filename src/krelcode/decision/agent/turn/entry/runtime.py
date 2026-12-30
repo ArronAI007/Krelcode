@@ -240,6 +240,7 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         acceptance_evidence_projection: object | None = None,
         release_control: Optional[object] = None,
         release_control_store: Optional[object] = None,
+        saga_store: Optional[object] = None,
     ) -> None:
         self._turn = as_turn_control(loop)
         self.subagents = subagents
@@ -256,6 +257,7 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self._closed = False
         self.last_close_errors: tuple[str, ...] = ()
         self.task_runtime = task_runtime
+        self.saga_store = saga_store
         self._directive_sequence = 0
         self._control_tasks: set[asyncio.Task[object]] = set()
         self._environment_leases: dict[str, EnvironmentLease] = {}
@@ -429,6 +431,14 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     def current_action_id(self) -> str:
         return self._turn.current_action_id
 
+
+    def compensation_saga(self, task_id: str) -> object | None:
+        """Return the persisted Saga compensation projection for a task."""
+        store = self.saga_store
+        loader = getattr(store, "load", None)
+        if not callable(loader):
+            return None
+        return cast(object | None, loader(f"task-compensation-{task_id}"))
     @property
     def active_task(self) -> Optional[asyncio.Task[str]]:
         return self._task

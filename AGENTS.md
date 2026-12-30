@@ -193,3 +193,6 @@ python -m build
 - 每步/每补偿具有稳定 `idempotency_key` / `compensation_idempotency_key`，补偿处理器
   必须可被安全重试，禁止用随机键掩盖失败；
 - 测试必须覆盖成功日志、失败逆序补偿与重试、补偿失败 fail-closed、崩溃 resume、取消。
+- 运行时会话在 `RunFailed` / `RunCancelled` 终态事件上自动对已 COMMITTED 且显式 opt-in
+  的副作用执行逆序补偿（文件写入/编辑通过操作前 pre-image 与内部 `restore_file` 恢复）；
+  UNKNOWN/PENDING 仍转人工核对；任务补偿结果投影到 `LocalSagaStore(layout.runtime_sagas)`。

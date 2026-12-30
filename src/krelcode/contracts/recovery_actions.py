@@ -456,6 +456,9 @@ def plan_compensation_transaction(
                 dict(raw_arguments)
                 if isinstance(raw_arguments, Mapping) else {}
             )
+            raw_payload = metadata.get("compensation_payload")
+            if isinstance(raw_payload, Mapping):
+                arguments["pre_image"] = dict(raw_payload)
             if auto and tool_name:
                 decisions.append(CompensationDecision(
                     effect_id=effect.effect_id,

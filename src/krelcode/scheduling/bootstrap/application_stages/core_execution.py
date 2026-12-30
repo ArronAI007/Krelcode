@@ -31,6 +31,7 @@ from krelcode.scheduling.runtime.environment import build_task_environment_contr
 from krelcode.scheduling.runtime.execution.external_state import LocalAuthoritativeQueryRegistry, WorkspaceAuthoritativeQuery
 from krelcode.scheduling.runtime.execution.resources import LocalRuntimeResourceRegistry
 from krelcode.scheduling.runtime.execution.task_runtime import LocalTaskRuntime
+from krelcode.state.storage.recovery_bundle_store import LocalSagaStore
 from krelcode.scheduling.runtime.execution.schedule_lease_store import LocalScheduleLeaseStore
 from krelcode.scheduling.runtime.execution.schedule_scheduler import LocalScheduleScheduler
 from krelcode.scheduling.runtime.execution.schedule_store import LocalScheduleStore
@@ -503,6 +504,7 @@ async def build_core_execution(
         ),
         release_control=release_control,
         release_control_store=release_control_store,
+        saga_store=LocalSagaStore(layout.runtime_sagas),
     )
     if runtime.task_runtime is None:
         raise BuildStageError("AgentRuntime 未配置 task runtime")

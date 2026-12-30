@@ -72,6 +72,11 @@ class WorkspaceLayout:
         return self.runtime / "batch-jobs.json"
 
     @property
+    def runtime_sagas(self) -> Path:
+        """Durable per-task Saga compensation logs."""
+        return self.runtime / "sagas"
+
+    @property
     def execution_fences(self) -> Path:
         return self.runtime / "execution-fences.json"
 

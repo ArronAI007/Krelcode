@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Mapping, cast
+from typing import Any, Mapping, cast
 
 from krelcode.contracts.side_effects import (
     SideEffectCommitPhase,
@@ -21,15 +20,23 @@ from krelcode.contracts.side_effects_derivation import (
     advance_side_effect_commit_phase,
     evaluate_side_effect_replay,
 )
-from krelcode.contracts.recovery_actions import (
-    TaskRecoveryAction,
-    plan_compensation_transaction,
-)
 from krelcode.contracts.checkpoint import CheckpointTrigger
 from krelcode.contracts.tool import SideEffectKind, ToolDescriptor
-from krelcode.core.events import SideEffectConfirmationRequired, ToolCallCompleted, ToolCallStarted
+from krelcode.core.events import (
+    RunCancelled,
+    RunFailed,
+    SideEffectConfirmationRequired,
+    ToolCallCompleted,
+    ToolCallStarted,
+)
 from krelcode.core.events import AgentEvent
 from krelcode.contracts.task_errors import RuntimeSideEffectRecoveryRequired
+from krelcode.decision.agent.turn.tool.tool_execution_run import (
+    CompensationTransactionResult,
+    capture_compensation_payload,
+    execute_compensation_tool,
+    run_compensation_transaction,
+)
 
 
 async def record_side_effect_event(
@@ -44,6 +51,56 @@ async def record_side_effect_event(
         return
     if isinstance(event, ToolCallCompleted):
         await _complete_side_effect_attempt(runtime, loop, event)
+        return
+    if isinstance(event, (RunFailed, RunCancelled)):
+        await _auto_compensate_terminal_task(runtime, loop)
+
+
+async def _auto_compensate_terminal_task(
+    runtime: Any,
+    loop: Any,
+) -> None:
+    task_runtime = runtime.task_runtime
+    task_id = str(
+        getattr(getattr(runtime, "_query", None), "task_id", "") or "")
+    if task_runtime is None or not task_id:
+        return
+    try:
+        state = task_runtime.inspect(task_id)
+    except Exception:
+        return
+    effects = tuple(getattr(state, "side_effects", ()))
+    if not any(
+        SideEffectStatus(item.status) is SideEffectStatus.COMMITTED
+        for item in effects
+    ):
+        return
+
+    async def execute(
+        tool_name: str,
+        arguments: Mapping[str, object],
+    ) -> object:
+        return await execute_compensation_tool(
+            loop, tool_name, arguments)
+
+    try:
+        await run_compensation_transaction(
+            task_runtime,
+            task_id,
+            execute=execute,
+            saga_store=getattr(runtime, "saga_store", None),
+        )
+    except Exception as exc:
+        record_event = getattr(task_runtime, "record_event", None)
+        if callable(record_event):
+            try:
+                record_event(
+                    task_id,
+                    {"error": f"{type(exc).__name__}: {exc}"},
+                    event_type="compensation_transaction_failed",
+                )
+            except Exception:
+                pass
 
 
 def _begin_side_effect_attempt(
@@ -118,6 +175,9 @@ def _begin_side_effect_attempt(
                 "compensation_tool": contract.compensation_tool,
                 "compensation_arguments": dict(
                     contract.compensation_arguments),
+                "compensation_payload": dict(
+                    capture_compensation_payload(
+                        loop, contract, tool_call)),
                 "auto_compensate": contract.auto_compensate,
                 "business_idempotency_key": str(
                     getattr(loop, "current_idempotency_key", "") or ""),
@@ -314,6 +374,9 @@ async def _complete_side_effect_attempt(
                     "compensation_tool": contract.compensation_tool,
                     "compensation_arguments": dict(
                         contract.compensation_arguments),
+                    "compensation_payload": dict(
+                        capture_compensation_payload(
+                            loop, contract, tool_call)),
                     "auto_compensate": contract.auto_compensate,
                     "business_idempotency_key": str(
                         getattr(loop, "current_idempotency_key", "") or ""),
@@ -638,120 +701,6 @@ def _configured_result_value(
     field_name = str(getattr(contract, attribute, "") or "").strip()
     return str(result.get(field_name) or "") if field_name else ""
 
-
-
-
-@dataclass(frozen=True)
-class CompensationTransactionResult:
-    attempted: tuple[str, ...] = ()
-    compensated: tuple[str, ...] = ()
-    failed: tuple[str, ...] = ()
-    skipped: tuple[str, ...] = ()
-    requires_user: tuple[str, ...] = ()
-    errors: tuple[str, ...] = ()
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "attempted": list(self.attempted),
-            "compensated": list(self.compensated),
-            "failed": list(self.failed),
-            "skipped": list(self.skipped),
-            "requires_user": list(self.requires_user),
-            "errors": list(self.errors),
-        }
-
-
-async def run_compensation_transaction(
-    task_runtime: object,
-    task_id: str,
-    *,
-    execute: Callable[
-        [str, Mapping[str, object]], Awaitable[object]
-    ] | None = None,
-) -> CompensationTransactionResult:
-    """Execute the opt-in reverse-order compensation plan for one task."""
-    inspect = getattr(task_runtime, "inspect", None)
-    if not callable(inspect):
-        raise TypeError("task_runtime.inspect unavailable")
-    state = inspect(task_id)
-    decisions = plan_compensation_transaction(
-        tuple(getattr(state, "side_effects", ())))
-    attempted: list[str] = []
-    compensated: list[str] = []
-    failed: list[str] = []
-    skipped: list[str] = []
-    requires_user: list[str] = []
-    errors: list[str] = []
-    for decision in decisions:
-        if decision.action is not TaskRecoveryAction.COMPENSATE:
-            if decision.requires_user:
-                requires_user.append(decision.effect_id)
-            else:
-                skipped.append(decision.effect_id)
-            continue
-        if execute is None:
-            requires_user.append(decision.effect_id)
-            errors.append(
-                f"no compensation executor for {decision.effect_id}")
-            continue
-        attempted.append(decision.effect_id)
-        error = ""
-        success = False
-        try:
-            result = await execute(
-                decision.tool_name, dict(decision.arguments))
-            if isinstance(result, bool):
-                success = result
-            else:
-                success = not bool(getattr(result, "is_error", False))
-        except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
-        update = getattr(task_runtime, "update_side_effect", None)
-        if callable(update):
-            try:
-                update(
-                    task_id,
-                    decision.effect_id,
-                    (
-                        SideEffectStatus.COMPENSATED
-                        if success else SideEffectStatus.COMPENSATION_FAILED
-                    ),
-                    compensation=decision.tool_name,
-                    evidence={
-                        "compensation_tool": decision.tool_name,
-                        "compensation_success": success,
-                        "compensation_error": error,
-                        "source": "compensation_transaction",
-                    },
-                )
-            except Exception as exc:
-                success = False
-                error = error or f"update failed: {type(exc).__name__}: {exc}"
-        if success:
-            compensated.append(decision.effect_id)
-        else:
-            failed.append(decision.effect_id)
-            if error:
-                errors.append(error)
-    outcome = CompensationTransactionResult(
-        attempted=tuple(attempted),
-        compensated=tuple(compensated),
-        failed=tuple(failed),
-        skipped=tuple(skipped),
-        requires_user=tuple(requires_user),
-        errors=tuple(errors),
-    )
-    record_event = getattr(task_runtime, "record_event", None)
-    if callable(record_event):
-        try:
-            record_event(
-                task_id,
-                outcome.to_dict(),
-                event_type="compensation_transaction",
-            )
-        except Exception:
-            pass
-    return outcome
 
 
 __all__ = [

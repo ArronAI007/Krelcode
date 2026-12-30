@@ -247,3 +247,16 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   崩溃后 `run`/`resume` 跳过已完成步骤并从持久化日志续跑；带持久化事件日志；
 - `scheduling/runtime/execution/__init__.py` 门面导出 `SagaCoordinator` /
   `SagaStepHandler`；测试见 `tests/test_saga_framework.py`。
+- 运行时自动补偿：`ToolSideEffectContract` 声明 `compensation_tool` /
+  `auto_compensate`；`write_file` / `edit_file` 声明 `restore_file` 与
+  `capture_file_pre_image`，在副作用开始前由
+  `decision/agent/turn/tool/tool_execution_run.py::capture_compensation_payload`
+  捕获有上限的 UTF-8 文件 pre-image（超限/非 UTF-8/路径越界记录 `capture_error`
+  并 fail-closed）；
+- `record_side_effect_event` 监听 `RunFailed` / `RunCancelled`，自动调用
+  `run_compensation_transaction`（内部 `restore_file` 或 registry 工具执行）并对
+  COMMITTED + opt-in 的副作用逆序补偿；UNKNOWN/PENDING 与不可自动补偿项保持人工。
+  任务级补偿结果投影为 `task-compensation-<task_id>` Saga 实例，写入
+  `HarnessRuntimeFacade.saga_store`（bootstrap 注入
+  `LocalSagaStore(layout.runtime_sagas)`，路径 `.krelcode/runtime/sagas`）；
+  `compensate_failed_task` 同样传入 `saga_store`。

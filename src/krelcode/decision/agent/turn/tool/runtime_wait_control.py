@@ -28,7 +28,7 @@ from krelcode.decision.agent.turn.tool.wait_resume import ResumeProbe, WaitResum
 from ..model.capacity_values import _active_count, _float_value, _int_value, _ratio
 
 
-from krelcode.decision.agent.turn.tool.side_effect_runtime import (
+from krelcode.decision.agent.turn.tool.tool_execution_run import (
     CompensationTransactionResult,
     run_compensation_transaction,
 )
@@ -268,6 +268,7 @@ class RuntimeWaitControlMixin:
             self.task_runtime,
             task_id,
             execute=cast(object, execute) if callable(execute) else None,
+            saga_store=getattr(self, "saga_store", None),
         )
 
 
