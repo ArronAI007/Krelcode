@@ -87,6 +87,9 @@ class SLOScope:
     cohort: str = ""
     release_id: str = ""
     model: str = ""
+    provider: str = ""
+    agent_id: str = ""
+    agent_role: str = ""
     task_family: str = ""
     release_stage: str = ""
     batch: str = ""
@@ -94,6 +97,7 @@ class SLOScope:
     def __post_init__(self) -> None:
         for name in (
             "service", "endpoint", "cohort", "release_id", "model",
+            "provider", "agent_id", "agent_role",
             "task_family", "release_stage", "batch",
         ):
             object.__setattr__(
@@ -103,7 +107,8 @@ class SLOScope:
     def is_empty(self) -> bool:
         return not any((
             self.service, self.endpoint, self.cohort, self.release_id,
-            self.model, self.task_family, self.release_stage, self.batch,
+            self.model, self.provider, self.agent_id, self.agent_role,
+            self.task_family, self.release_stage, self.batch,
         ))
 
     def to_dict(self) -> dict[str, object]:
@@ -113,6 +118,9 @@ class SLOScope:
             "cohort": self.cohort,
             "release_id": self.release_id,
             "model": self.model,
+            "provider": self.provider,
+            "agent_id": self.agent_id,
+            "agent_role": self.agent_role,
             "task_family": self.task_family,
             "release_stage": self.release_stage,
             "batch": self.batch,
@@ -127,6 +135,9 @@ class SLOScope:
             "cohort": outcome_cohort_key(outcome),
             "release_id": outcome.agent_release_id,
             "model": outcome.model,
+            "provider": outcome.provider,
+            "agent_id": outcome.agent_id,
+            "agent_role": outcome.agent_role,
             "task_family": outcome.task_family,
             "release_stage": outcome.release_stage,
             "batch": outcome.release_batch_id,
@@ -535,7 +546,6 @@ class SLOMonitor:
             error_budgets=tuple(error_budgets),
             burn_rates=tuple(burn_rates),
         )
-
     def evaluate_all(
         self,
         outcomes: Sequence[BusinessOutcome],
@@ -545,7 +555,6 @@ class SLOMonitor:
         admitted_only: bool = False,
     ) -> SLOSnapshot:
         from .outcomes import OutcomeEvaluator
-
         provided = tuple(outcomes)
         evaluator = OutcomeEvaluator()
         resolved_now = (
@@ -558,12 +567,12 @@ class SLOMonitor:
         )
         if resolved_now <= 0.0:
             resolved_now = time.time()
-
         def evaluate_rule(rule: SLORule) -> SLOSnapshot:
             matched = tuple(
                 item for item in provided if rule.scope.matches(item))
             report = evaluator.evaluate(
-                matched, events_by_trace, admitted_only=admitted_only)
+                matched, events_by_trace, admitted_only=admitted_only,
+                min_samples=rule.thresholds.min_samples)
             budget = error_budget_snapshot(
                 report, rule.thresholds,
                 metric=rule.error_budget_metric,
@@ -576,10 +585,12 @@ class SLOMonitor:
                     matched, resolved_now, window.long_window_seconds)
                 short_report = evaluator.evaluate(
                     short_items, events_by_trace,
-                    admitted_only=admitted_only)
+                    admitted_only=admitted_only,
+                    min_samples=rule.thresholds.min_samples)
                 long_report = evaluator.evaluate(
                     long_items, events_by_trace,
-                    admitted_only=admitted_only)
+                    admitted_only=admitted_only,
+                    min_samples=rule.thresholds.min_samples)
                 burns.append(burn_rate_snapshot(
                     short_report, long_report, rule.thresholds, window,
                     default_metric=rule.error_budget_metric))
@@ -591,12 +602,10 @@ class SLOMonitor:
                 error_budgets=(budget,),
                 burn_rates=tuple(burns),
             )
-
         default_snapshot = evaluate_rule(self.ruleset.default_rule)
         rule_snapshots = tuple(
             evaluate_rule(rule) for rule in self.ruleset.rules)
         return replace(default_snapshot, rules=rule_snapshots)
-
     @staticmethod
     def _minimum(
         alerts: list[SLOAlert],
@@ -615,7 +624,6 @@ class SLOMonitor:
             threshold,
             f"{metric} {current:g} 低于阈值 {threshold:g}",
         ))
-
     @staticmethod
     def _maximum(
         alerts: list[SLOAlert],
@@ -634,7 +642,6 @@ class SLOMonitor:
             threshold,
             f"{metric} {current:g} 超过阈值 {threshold:g}",
         ))
-
 def _window_outcomes(
     outcomes: Sequence[BusinessOutcome],
     now: float,
@@ -647,7 +654,6 @@ def _window_outcomes(
         if recorded <= 0.0 or recorded >= cutoff:
             selected.append(item)
     return tuple(selected)
-
 def thresholds_from_mapping(
     raw: Mapping[str, object],
     *,
@@ -671,7 +677,6 @@ def thresholds_from_mapping(
         max_average_cost_usd=_float(
             raw.get("max_average_cost_usd"), defaults.max_average_cost_usd),
     )
-
 def burn_rate_windows_from_mapping(
     raw: object,
     *,
@@ -696,7 +701,6 @@ def burn_rate_windows_from_mapping(
             metric=str(item.get("metric") or ""),
         ))
     return tuple(windows) or tuple(defaults)
-
 def ruleset_from_mapping(
     raw: Mapping[str, object],
     *,
@@ -741,6 +745,9 @@ def ruleset_from_mapping(
             cohort=str(item.get("cohort") or ""),
             release_id=str(item.get("release_id") or ""),
             model=str(item.get("model") or ""),
+            provider=str(item.get("provider") or ""),
+            agent_id=str(item.get("agent_id") or ""),
+            agent_role=str(item.get("agent_role") or ""),
             task_family=str(item.get("task_family") or ""),
             release_stage=str(item.get("release_stage") or ""),
             batch=str(item.get("batch") or ""),
@@ -759,19 +766,16 @@ def ruleset_from_mapping(
                 item.get("error_budget_window_seconds"), default_window),
         ))
     return SLORuleSet(default_rule=default_rule, rules=tuple(rules))
-
 def _int(value: object, default: int) -> int:
     try:
         return int(str(value)) if value not in (None, "") else default
     except (TypeError, ValueError):
         return default
-
 def _float(value: object, default: float) -> float:
     try:
         return float(str(value)) if value not in (None, "") else default
     except (TypeError, ValueError):
         return default
-
 __all__ = [
     "BurnRateSnapshot",
     "DEFAULT_BURN_RATE_WINDOWS",

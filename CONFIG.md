@@ -744,11 +744,16 @@ error_budget_window_seconds = 2592000
 # burn_rate_windows = [{name="fast", short_window_seconds=300,
 #   long_window_seconds=3600, burn_rate=14.4, severity="critical"}]
 #
-# 按 service / endpoint / cohort / release_stage / batch 等 scope 定义独立 SLO：
+# 按 service / endpoint / cohort / release_stage / batch / task_family / model /
+# provider / agent_id / agent_role 等 scope 定义独立 SLO：
 # [[observability.slo.rules]]
 # rule_id = "checkout"
 # service = "checkout"
 # endpoint = "POST /pay"
+# task_family = "coding"
+# provider = "openai"
+# agent_id = "agent-1"
+# agent_role = "reviewer"
 # min_success_rate = 0.99
 # error_budget_metric = "error_rate"
 # max_error_rate = 0.01

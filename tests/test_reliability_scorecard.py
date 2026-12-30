@@ -122,3 +122,100 @@ def test_dashboard_store_exposes_unified_reliability(tmp_path: Path) -> None:
     assert payload["dimensions"]
     assert "grade" in payload
     assert "evidence" in payload
+    assert set(payload["breakdowns"]) == {
+        "task_family", "agent_id", "agent_role", "provider", "model",
+    }
+
+
+def test_outcome_dimensions_and_breakdowns_cover_task_agent_provider_model() -> None:
+    from krelcode.contracts.outcome import (
+        BusinessOutcome,
+        OutcomeEvaluationReport as Report,
+        OutcomeSource,
+        OutcomeStatus,
+    )
+    from krelcode.observability.outcomes import OutcomeEvaluator
+
+    outcomes = (
+        BusinessOutcome(
+            outcome_id="o-1",
+            trace_id="t-1",
+            task_id="task-1",
+            status=OutcomeStatus.SUCCESS,
+            source=OutcomeSource.BUSINESS_SYSTEM,
+            task_family="coding",
+            agent_id="agent-1",
+            agent_role="reviewer",
+            provider="openai",
+            model="gpt-5",
+        ),
+        BusinessOutcome(
+            outcome_id="o-2",
+            trace_id="t-2",
+            task_id="task-2",
+            status=OutcomeStatus.FAILED,
+            source=OutcomeSource.BUSINESS_SYSTEM,
+            task_family="coding",
+            agent_id="agent-1",
+            agent_role="reviewer",
+            provider="openai",
+            model="gpt-5",
+        ),
+        BusinessOutcome(
+            outcome_id="o-3",
+            trace_id="t-3",
+            task_id="task-3",
+            status=OutcomeStatus.SUCCESS,
+            source=OutcomeSource.BUSINESS_SYSTEM,
+            task_family="debug",
+            metadata={
+                "agent_id": "agent-2",
+                "agent_role": "coder",
+                "provider": "anthropic",
+                "model": "claude",
+            },
+        ),
+    )
+    assert outcomes[2].provider == "anthropic"
+    assert outcomes[2].agent_id == "agent-2"
+    assert outcomes[2].agent_role == "coder"
+    restored = BusinessOutcome.from_mapping(outcomes[2].to_dict())
+    assert restored.provider == "anthropic"
+    assert restored.agent_role == "coder"
+
+    report = OutcomeEvaluator().evaluate(
+        outcomes, {}, min_samples=2)
+    assert isinstance(report, Report)
+    assert set(report.breakdowns) == {
+        "task_family", "agent_id", "agent_role", "provider", "model",
+    }
+    coding = next(
+        item for item in report.breakdowns["task_family"]
+        if item.value == "coding"
+    )
+    assert coding.total == 2
+    assert coding.success_rate == 0.5
+    assert coding.sufficient is True
+    debug = next(
+        item for item in report.breakdowns["task_family"]
+        if item.value == "debug"
+    )
+    assert debug.total == 1
+    assert debug.sufficient is False
+    by_provider = {
+        item.value: item for item in report.breakdowns["provider"]
+    }
+    assert set(by_provider) == {"openai", "anthropic"}
+    assert by_provider["openai"].success_rate == 0.5
+    roles = {item.value for item in report.breakdowns["agent_role"]}
+    assert roles == {"reviewer", "coder"}
+    payload = report.to_dict()
+    assert isinstance(payload["breakdowns"], dict)
+
+    reliability = build_agent_reliability_report(
+        report, thresholds=SLOThresholds(min_samples=2))
+    assert reliability.breakdowns["provider"]
+    serialized = reliability.to_dict()
+    providers = serialized["breakdowns"]["provider"]
+    assert isinstance(providers, list)
+    assert providers

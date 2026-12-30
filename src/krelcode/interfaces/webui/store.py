@@ -20,6 +20,7 @@ from krelcode.contracts.agent_semantics import AgentSemanticTrace
 from krelcode.contracts.execution_health import (
     UsageProjection,
     VisibleOutputObservation,
+    build_agent_reliability_report,
 )
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.observability.models import (
@@ -43,7 +44,6 @@ from krelcode.observability.settings import SLOConfig
 from krelcode.observability.outcomes import (
     OutcomeEvaluator,
     OutcomeStore,
-    build_agent_reliability_report,
 )
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.audit import AuditEntityQuery
@@ -298,7 +298,10 @@ class DashboardStore:
         """Unified reliability scorecard over production outcomes and traces."""
         outcomes = self.outcomes()
         report = self.outcome_evaluator.evaluate(
-            outcomes, self._events_by_trace())
+            outcomes,
+            self._events_by_trace(),
+            min_samples=self.slo_config.thresholds.min_samples,
+        )
         return build_agent_reliability_report(
             report,
             thresholds=self.slo_config.thresholds,

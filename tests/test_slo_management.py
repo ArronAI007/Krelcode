@@ -557,3 +557,58 @@ def test_alert_manager_handles_scoped_rule_alerts(tmp_path: Path) -> None:
     rule_ids = {item["rule_id"] for item in state["active"]}
     assert "checkout" in rule_ids
     assert layout.slo_alert_state.is_file()
+
+
+def test_slo_scope_supports_agent_role_agent_id_and_provider() -> None:
+    from krelcode.observability.metrics import ruleset_from_mapping
+
+    ruleset = ruleset_from_mapping({
+        "min_success_rate": 0.5,
+        "rules": [
+            {
+                "rule_id": "reviewer-openai",
+                "agent_id": "agent-1",
+                "agent_role": "reviewer",
+                "provider": "openai",
+                "task_family": "coding",
+                "model": "gpt-5",
+            },
+        ],
+    })
+    scope = ruleset.rules[0].scope
+    assert scope.agent_id == "agent-1"
+    assert scope.agent_role == "reviewer"
+    assert scope.provider == "openai"
+    assert scope.task_family == "coding"
+    outcomes = (
+        BusinessOutcome(
+            outcome_id="scope-1",
+            trace_id="t-1",
+            task_id="task-1",
+            status=OutcomeStatus.SUCCESS,
+            source=OutcomeSource.BUSINESS_SYSTEM,
+            task_family="coding",
+            agent_id="agent-1",
+            agent_role="reviewer",
+            provider="openai",
+            model="gpt-5",
+        ),
+        BusinessOutcome(
+            outcome_id="scope-2",
+            trace_id="t-2",
+            task_id="task-2",
+            status=OutcomeStatus.FAILED,
+            source=OutcomeSource.BUSINESS_SYSTEM,
+            task_family="coding",
+            agent_id="agent-1",
+            agent_role="reviewer",
+            provider="anthropic",
+            model="gpt-5",
+        ),
+    )
+    snapshot = SLOMonitor(ruleset=ruleset).evaluate_all(outcomes, {})
+    rule = snapshot.rules[0]
+    assert rule.total == 1
+    assert rule.outcome_evaluation.success_rate == 1.0
+    assert rule.scope["provider"] == "openai"
+    assert rule.scope["agent_role"] == "reviewer"

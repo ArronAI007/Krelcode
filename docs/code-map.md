@@ -378,4 +378,11 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - 常态故障注入测试：`tests/test_reliability_chaos.py` 覆盖工具熔断打开/恢复、
   LLM 瞬态重试与 jitter、审批授权跨 store 实例共享（unknown_hold 拒绝重放）、
   Saga checkpoint 后崩溃 resume 不重放已完成步骤；
+- Outcome 维度与分组：
+  - `BusinessOutcome` 新增 `provider`、`agent_id`、`agent_role` 字段（缺失时从 metadata 规范化）；
+  - `OutcomeEvaluator` 输出 `OutcomeBreakdown`：按 `task_family / agent_id / agent_role /
+    provider / model` 分别统计 `success_rate / user_acceptance_rate / rework_rate /
+    error_rate / p95_latency_ms / average_cost_usd / total / sufficient`；
+  - `AgentReliabilityReport.breakdowns` 透传上述分组；
+  - `SLOScope` 支持 `provider / agent_id / agent_role`（以及原有 `task_family / model` 等）；
 - 评分卡测试：`tests/test_reliability_scorecard.py`。

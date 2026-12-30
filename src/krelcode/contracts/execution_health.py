@@ -7,6 +7,9 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional
 
+from .outcome import OutcomeBreakdown, OutcomeEvaluationReport
+from .task_observability import TaskRuntimeMetrics
+
 
 def _text(value: object) -> str:
     return str(value or "").strip()
@@ -449,6 +452,8 @@ class AgentReliabilityReport:
     dimensions: tuple[ReliabilityDimension, ...] = ()
     alerts: tuple[str, ...] = ()
     evidence: Mapping[str, object] = field(default_factory=dict)
+    breakdowns: Mapping[
+        str, tuple[OutcomeBreakdown, ...]] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -472,6 +477,14 @@ class AgentReliabilityReport:
         object.__setattr__(
             self, "evidence", MappingProxyType(dict(self.evidence)))
         object.__setattr__(
+            self,
+            "breakdowns",
+            MappingProxyType({
+                str(dimension): tuple(items)
+                for dimension, items in self.breakdowns.items()
+            }),
+        )
+        object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
     @property
@@ -494,8 +507,256 @@ class AgentReliabilityReport:
             "dimensions": [item.to_dict() for item in self.dimensions],
             "alerts": list(self.alerts),
             "evidence": dict(self.evidence),
+            "breakdowns": {
+                dimension: [item.to_dict() for item in items]
+                for dimension, items in self.breakdowns.items()
+            },
             "metadata": dict(self.metadata),
         }
+
+
+def _threshold_value(
+    thresholds: object | None,
+    name: str,
+    default: float,
+) -> float:
+    if thresholds is None:
+        return default
+    if isinstance(thresholds, Mapping):
+        raw = thresholds.get(name, default)
+    else:
+        raw = getattr(thresholds, name, default)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return default
+    return float(raw)
+
+
+_RELIABILITY_WEIGHTS = {
+    "success": 0.30,
+    "acceptance": 0.15,
+    "rework": 0.10,
+    "error": 0.15,
+    "latency": 0.15,
+    "cost": 0.10,
+    "stability": 0.05,
+}
+
+
+def _reliability_min_dimension(
+    name: str,
+    observed: float,
+    target: float,
+    detail: str,
+) -> ReliabilityDimension:
+    if target <= 0:
+        score = 100.0
+    else:
+        score = min(100.0, 100.0 * observed / target)
+    passed = observed >= target
+    return ReliabilityDimension(
+        name=name,
+        score=score,
+        weight=_RELIABILITY_WEIGHTS[name],
+        status="pass" if passed else "fail",
+        observed=round(observed, 6),
+        target=target,
+        detail=detail,
+    )
+
+
+def _reliability_max_dimension(
+    name: str,
+    observed: float,
+    limit: float,
+    detail: str,
+) -> ReliabilityDimension:
+    if observed <= limit:
+        score = 100.0
+    elif limit <= 0 or observed <= 0:
+        score = 0.0
+    else:
+        score = max(0.0, 100.0 * limit / observed)
+    passed = observed <= limit
+    return ReliabilityDimension(
+        name=name,
+        score=score,
+        weight=_RELIABILITY_WEIGHTS[name],
+        status="pass" if passed else "fail",
+        observed=round(observed, 6),
+        target=limit,
+        detail=detail,
+    )
+
+
+def _reliability_grade(score: float | None, sufficient: bool) -> ReliabilityGrade:
+    if not sufficient or score is None:
+        return ReliabilityGrade.INSUFFICIENT
+    if score >= 90.0:
+        return ReliabilityGrade.EXCELLENT
+    if score >= 75.0:
+        return ReliabilityGrade.GOOD
+    if score >= 60.0:
+        return ReliabilityGrade.FAIR
+    return ReliabilityGrade.POOR
+
+
+def build_agent_reliability_report(
+    report: OutcomeEvaluationReport,
+    *,
+    thresholds: object | None = None,
+    execution_health: ExecutionHealthReport | None = None,
+    task_metrics: TaskRuntimeMetrics | None = None,
+) -> AgentReliabilityReport:
+    """Project outcome, execution and task evidence into one reliability scorecard."""
+    min_samples = max(1, int(_threshold_value(
+        thresholds, "min_samples", 1.0)))
+    min_success = _threshold_value(
+        thresholds, "min_success_rate", 0.8)
+    min_acceptance = _threshold_value(
+        thresholds, "min_user_acceptance_rate", 0.7)
+    max_rework = _threshold_value(
+        thresholds, "max_rework_rate", 0.2)
+    max_error = _threshold_value(
+        thresholds, "max_error_rate", 0.1)
+    max_latency = _threshold_value(
+        thresholds, "max_p95_latency_ms", 120_000.0)
+    max_cost = _threshold_value(
+        thresholds, "max_average_cost_usd", 5.0)
+    sufficient = report.total >= min_samples
+    dimensions = [
+        _reliability_min_dimension(
+            "success", report.success_rate, min_success,
+            "production outcome success rate vs SLO target"),
+        _reliability_min_dimension(
+            "acceptance", report.user_acceptance_rate, min_acceptance,
+            "user acceptance rate vs SLO target"),
+        _reliability_max_dimension(
+            "rework", report.rework_rate, max_rework,
+            "rework rate vs SLO ceiling"),
+        _reliability_max_dimension(
+            "error", report.error_rate, max_error,
+            "runtime error rate vs SLO ceiling"),
+        _reliability_max_dimension(
+            "latency", report.p95_latency_ms, max_latency,
+            "p95 latency ms vs SLO ceiling"),
+        _reliability_max_dimension(
+            "cost", report.average_cost_usd, max_cost,
+            "average cost usd vs SLO ceiling"),
+    ]
+    stability_score: float | None = None
+    stability_target = 0.95
+    stability_status = "insufficient"
+    stability_observed: object = None
+    if task_metrics is not None:
+        terminal = task_metrics.completed_tasks + task_metrics.failed_tasks
+        if terminal > 0:
+            ratio = task_metrics.completed_tasks / terminal
+            stability_observed = round(ratio, 6)
+            stability_status = "pass" if ratio >= stability_target else "fail"
+            stability_score = min(100.0, 100.0 * ratio / stability_target)
+    dimensions.append(ReliabilityDimension(
+        name="stability",
+        score=stability_score,
+        weight=_RELIABILITY_WEIGHTS["stability"],
+        status=stability_status,
+        observed=stability_observed,
+        target=stability_target,
+        detail="completed task ratio across terminal runtime tasks",
+    ))
+    alerts: list[str] = []
+    if not sufficient:
+        alerts.append(
+            "warning:insufficient_samples:"
+            f"{report.total} < {min_samples}")
+    for item in dimensions:
+        if item.status != "fail":
+            continue
+        severity = (
+            "critical" if item.name in {"success", "error"} else "warning")
+        alerts.append(
+            f"{severity}:reliability_{item.name}:"
+            f"{item.observed} vs {item.target}")
+    if execution_health is not None:
+        first_failure = execution_health.result.first_failure
+        if (
+            first_failure is not None
+            and execution_health.result.business_accepted is not True
+        ):
+            alerts.append(
+                "warning:first_failure:"
+                f"{first_failure.kind}:"
+                f"{first_failure.error_kind or first_failure.status}")
+        if execution_health.result.runtime_status in {
+            "failed", "cancelled", "timed_out", "timeout",
+        }:
+            alerts.append(
+                f"warning:runtime_status:"
+                f"{execution_health.result.runtime_status}")
+        repeated = execution_health.efficiency.repeated_failure_count
+        if repeated > 0:
+            alerts.append(f"warning:repeated_failures:{repeated}")
+    if task_metrics is not None:
+        if task_metrics.expired_leases > 0:
+            alerts.append(
+                f"critical:expired_leases:{task_metrics.expired_leases}")
+        if task_metrics.long_waiting_tasks > 0:
+            alerts.append(
+                f"warning:long_waiting_tasks:"
+                f"{task_metrics.long_waiting_tasks}")
+        if task_metrics.failed_tasks > 0 and task_metrics.completed_tasks == 0:
+            alerts.append(f"warning:task_failures:{task_metrics.failed_tasks}")
+    scored = [
+        item for item in dimensions
+        if item.score is not None and item.weight > 0.0
+    ]
+    overall_score: float | None = None
+    if sufficient and scored:
+        total_weight = sum(item.weight for item in scored)
+        overall_score = sum(
+            float(item.score or 0.0) * item.weight for item in scored
+        ) / total_weight
+        if any(alert.startswith("critical:") for alert in alerts):
+            overall_score = min(overall_score, 59.0)
+    grade = _reliability_grade(overall_score, sufficient)
+    evidence: dict[str, object] = {
+        "outcomes": report.to_dict(),
+        "execution_health": (
+            execution_health.to_dict()
+            if execution_health is not None else None),
+        "task_metrics": (
+            task_metrics.to_dict() if task_metrics is not None else None),
+    }
+    return AgentReliabilityReport(
+        overall_score=overall_score,
+        grade=grade,
+        sufficient=sufficient,
+        sample_size=report.total,
+        min_samples=min_samples,
+        dimensions=tuple(dimensions),
+        alerts=tuple(alerts),
+        evidence=evidence,
+        breakdowns=report.breakdowns,
+        metadata={
+            "formula": "weighted_thresholded_dimensions",
+            "weights": dict(_RELIABILITY_WEIGHTS),
+            "thresholds": {
+                "min_samples": min_samples,
+                "min_success_rate": min_success,
+                "min_user_acceptance_rate": min_acceptance,
+                "max_rework_rate": max_rework,
+                "max_error_rate": max_error,
+                "max_p95_latency_ms": max_latency,
+                "max_average_cost_usd": max_cost,
+            },
+            "grade_bands": {
+                "excellent": 90.0,
+                "good": 75.0,
+                "fair": 60.0,
+            },
+            "fail_closed_when_insufficient": True,
+            "critical_alert_score_cap": 59.0,
+        },
+    )
 
 
 __all__ = [

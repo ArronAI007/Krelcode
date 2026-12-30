@@ -122,6 +122,9 @@ class BusinessOutcome:
     release_assignment_digest: str = ""
     release_assignment_source: str = ""
     model: str = ""
+    provider: str = ""
+    agent_id: str = ""
+    agent_role: str = ""
     metrics: Mapping[str, float] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
     recorded_at: float = field(default_factory=time.time)
@@ -143,6 +146,9 @@ class BusinessOutcome:
             "release_assignment_digest",
             "release_assignment_source",
             "model",
+            "provider",
+            "agent_id",
+            "agent_role",
             "acceptance_result_digest",
             "verifier_id",
             "authority_ref",
@@ -190,8 +196,14 @@ class BusinessOutcome:
                 for key, value in self.metrics.items()
             }),
         )
-        object.__setattr__(
-            self, "metadata", MappingProxyType(dict(self.metadata)))
+        metadata = dict(self.metadata)
+        for name in ("provider", "agent_id", "agent_role"):
+            if getattr(self, name):
+                continue
+            fallback = metadata.get(name)
+            if isinstance(fallback, str) and fallback.strip():
+                object.__setattr__(self, name, fallback.strip())
+        object.__setattr__(self, "metadata", MappingProxyType(metadata))
         object.__setattr__(
             self, "recorded_at", max(0.0, float(self.recorded_at)))
 
@@ -248,6 +260,9 @@ class BusinessOutcome:
             "release_assignment_digest": self.release_assignment_digest,
             "release_assignment_source": self.release_assignment_source,
             "model": self.model,
+            "provider": self.provider,
+            "agent_id": self.agent_id,
+            "agent_role": self.agent_role,
             "metrics": dict(self.metrics),
             "metadata": dict(self.metadata),
             "recorded_at": self.recorded_at,
@@ -310,6 +325,9 @@ class BusinessOutcome:
             release_assignment_source=str(
                 raw.get("release_assignment_source") or ""),
             model=str(raw.get("model") or ""),
+            provider=str(raw.get("provider") or ""),
+            agent_id=str(raw.get("agent_id") or ""),
+            agent_role=str(raw.get("agent_role") or ""),
             metrics={
                 str(key): float(value)
                 for key, value in (
@@ -347,6 +365,53 @@ class OutcomeCohort:
 
 
 @dataclass(frozen=True)
+class OutcomeBreakdown:
+    dimension: str
+    value: str
+    total: int
+    success_rate: float
+    user_acceptance_rate: float
+    rework_rate: float
+    error_rate: float
+    p95_latency_ms: float
+    average_cost_usd: float
+    sufficient: bool = True
+    min_samples: int = 1
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "dimension", str(self.dimension or "").strip())
+        object.__setattr__(
+            self, "value", str(self.value or "unknown").strip() or "unknown")
+        object.__setattr__(
+            self, "total", max(0, int(self.total)))
+        for name in (
+            "success_rate", "user_acceptance_rate", "rework_rate",
+            "error_rate", "p95_latency_ms", "average_cost_usd",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(self, "sufficient", bool(self.sufficient))
+        object.__setattr__(
+            self, "min_samples", max(1, int(self.min_samples)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "dimension": self.dimension,
+            "value": self.value,
+            "total": self.total,
+            "success_rate": self.success_rate,
+            "user_acceptance_rate": self.user_acceptance_rate,
+            "rework_rate": self.rework_rate,
+            "error_rate": self.error_rate,
+            "p95_latency_ms": self.p95_latency_ms,
+            "average_cost_usd": self.average_cost_usd,
+            "sufficient": self.sufficient,
+            "min_samples": self.min_samples,
+        }
+
+
+@dataclass(frozen=True)
 class OutcomeEvaluationReport:
     total: int
     success_rate: float
@@ -359,6 +424,8 @@ class OutcomeEvaluationReport:
     candidate_total: int = 0
     provenance: EvaluationProvenance | None = None
     cohorts: tuple[OutcomeCohort, ...] = ()
+    breakdowns: Mapping[str, tuple[OutcomeBreakdown, ...]] = field(
+        default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -367,6 +434,14 @@ class OutcomeEvaluationReport:
         object.__setattr__(
             self, "candidate_total", max(0, int(self.candidate_total)))
         object.__setattr__(self, "cohorts", tuple(self.cohorts))
+        object.__setattr__(
+            self,
+            "breakdowns",
+            MappingProxyType({
+                str(dimension): tuple(items)
+                for dimension, items in self.breakdowns.items()
+            }),
+        )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -386,12 +461,17 @@ class OutcomeEvaluationReport:
                 if self.provenance is not None else None
             ),
             "cohorts": [item.to_dict() for item in self.cohorts],
+            "breakdowns": {
+                dimension: [item.to_dict() for item in items]
+                for dimension, items in self.breakdowns.items()
+            },
             "metadata": dict(self.metadata),
         }
 
 
 __all__ = [
     "BusinessOutcome",
+    "OutcomeBreakdown",
     "FeedbackSentiment",
     "OutcomeAdmissionStatus",
     "OutcomeCohort",
