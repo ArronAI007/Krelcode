@@ -443,6 +443,9 @@ __all__ = [
     "A2APushReplayStorePort",
     "A2APushVerifier",
     "A2ARemoteAgentTransport",
+    "A2ARemoteTransport",
     "A2ATrustError",
     "InMemoryA2APushReplayStore",
 ]
+
+A2ARemoteTransport = A2ARemoteAgentTransport

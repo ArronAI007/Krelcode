@@ -8,7 +8,7 @@ from typing import Optional, Protocol
 from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.storage_lifecycle import StorageLifecycleAction, StorageObjectKind
 from krelcode.contracts.storage_scope import StorageAccessScope
-from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpGateway
+from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpServer
 from krelcode.scheduling.runtime.environment import EnvironmentIdleReaper, EnvironmentPool
 from krelcode.scheduling.runtime.environment.local import LocalEnvironmentProvisioner
 from krelcode.scheduling.runtime.environment.mounts import LocalWorkspaceMountAdapter
@@ -41,7 +41,7 @@ async def start_core_lifecycle(
     storage_lifecycle_registry: LocalStorageLifecycleRegistry,
     storage_lifecycle_metrics_store: LocalStorageLifecycleMetricsStore,
     wait_executor: _WaitExecutor,
-    http_gateway: Optional[EnvironmentHttpGateway],
+    http_gateway: Optional[EnvironmentHttpServer],
     wait_store: LocalWaitRecordStore,
     wake_inbox: LocalWakeInbox,
     workspace_store: LocalPartitionedProjectWorkspaceStore,

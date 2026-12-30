@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional, Protocol
 
-from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpGateway
+from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpServer
 from krelcode.scheduling.runtime.environment import EnvironmentIdleReaper, EnvironmentPool
 from krelcode.state.storage.storage_lifecycle import LocalStorageLifecycleReaper
 from krelcode.state.storage.workspace_retention import WorkspaceRetentionReaper
@@ -16,7 +16,7 @@ class WaitExecutor(Protocol):
 
 async def close_environment_runtime(
     *,
-    http_gateway: Optional[EnvironmentHttpGateway],
+    http_gateway: Optional[EnvironmentHttpServer],
     wait_executor: WaitExecutor,
     storage_lifecycle_reaper: LocalStorageLifecycleReaper,
     workspace_retention_reaper: WorkspaceRetentionReaper,

@@ -89,7 +89,7 @@ class AGUITaskPage:
         return self.status in TERMINAL_TASK_STATUSES
 
 
-class AGUIGateway:
+class AGUIChannelServer:
     def __init__(
         self,
         *,
@@ -591,13 +591,13 @@ class AGUIGateway:
         }
 
 
-def build_agui_gateway(
+def build_agui_channel_server(
     config: AGUIGatewayConfig,
     tasks: ChannelTaskEventPort,
     *,
     redactor: Optional[SecretRedactor] = None,
     log: Optional[Callable[[str], None]] = None,
-) -> AGUIGateway:
+) -> AGUIChannelServer:
     bindings = LocalChannelBindingStore(
         config.bindings_path
         or _layout(config.workspace).channel_bindings)
@@ -622,7 +622,7 @@ def build_agui_gateway(
             max_output_chars=200_000,
         ),
     )
-    return AGUIGateway(
+    return AGUIChannelServer(
         config=config,
         service=service,
         bindings=bindings,
@@ -642,13 +642,20 @@ def _resume_cursor(
     return max(binding_cursor(binding), max(0, int(requested)))
 
 
+# Compatibility aliases (legacy naming): edge servers are not core gateways.
+AGUIGateway = AGUIChannelServer
+build_agui_gateway = build_agui_channel_server
+
+
 __all__ = [
     "AGUI_CAPABILITIES",
+    "AGUIChannelServer",
     "AGUIGateway",
     "AGUIGatewayConfig",
     "AGUIGatewayError",
     "AGUIRunHandle",
     "AGUITaskPage",
+    "build_agui_channel_server",
     "build_agui_gateway",
 ]
 

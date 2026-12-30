@@ -67,7 +67,7 @@ from krelcode.scheduling.runtime.environment.lifecycle import EnvironmentLifecyc
 from krelcode.scheduling.runtime.environment.mounts import LocalWorkspaceMountAdapter
 from krelcode.scheduling.runtime.environment.prewarm import configure_prewarm_pools
 from krelcode.scheduling.runtime.environment.api import LocalEnvironmentApi
-from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpGateway
+from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpServer
 from .daemon_support import build_storage_lifecycle_reaper as build_storage_lifecycle_reaper
 
 if TYPE_CHECKING:
@@ -609,7 +609,7 @@ async def start_daemon_environment(
     )
     http_gateway = None
     if bool(environment_config.get("http_gateway_enabled", False)):
-        http_gateway = EnvironmentHttpGateway(
+        http_gateway = EnvironmentHttpServer(
             environment_api,
             host=str(
                 environment_config.get("http_gateway_host", "127.0.0.1")),

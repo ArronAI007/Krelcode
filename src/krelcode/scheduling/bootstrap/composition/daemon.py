@@ -33,6 +33,7 @@ from .gateways import (
     configured_agent_gateway_quota,
     install_agent_gateway,
     install_mcp_gateway,
+    mcp_gateway_required,
 )
 from .gateways import install_strict_mcp_gateway
 from .runtime import build_loop
@@ -111,21 +112,26 @@ async def build_daemon_agent_runtime(
         plugins = loop.services.extensions.plugins
         if plugins is None:
             raise RuntimeError("插件服务未初始化")
-        await supervisor.sync(
-            compose_mcp_config(request.config, dict(plugins.mcp_servers))
-        )
+        mcp_config = compose_mcp_config(
+            request.config, dict(plugins.mcp_servers))
+        await supervisor.sync(mcp_config)
         loop.mcp_supervisor = cast(MCPServicePort, supervisor)
         loop.sync_context_attachments(include_mcp=True)
         shared_quota = loop.services.core.gateway_quota
-        if local_policy.enabled:
-            install_strict_mcp_gateway(
-                loop,
-                supervisor,
-                local_policy,
-                quota=shared_quota,
-            )
-        else:
-            install_mcp_gateway(loop, supervisor, quota=shared_quota)
+        if mcp_gateway_required(
+            policy_enforced=local_policy.enabled,
+            server_statuses=supervisor.status(),
+            mcp_config=mcp_config,
+        ):
+            if local_policy.enabled:
+                install_strict_mcp_gateway(
+                    loop,
+                    supervisor,
+                    local_policy,
+                    quota=shared_quota,
+                )
+            else:
+                install_mcp_gateway(loop, supervisor, quota=shared_quota)
     resources = LocalRuntimeResourceRegistry()
     resources.register(RuntimeResourceAdapter(
         "subagents",

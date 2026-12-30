@@ -313,7 +313,7 @@ class FeishuGatewayInputService:
             self.wake()
 
 
-class FeishuGateway:
+class FeishuChannelServer:
     def __init__(
         self,
         *,
@@ -527,13 +527,13 @@ class FeishuGateway:
             raise FeishuSignatureError("Feishu 签名不匹配")
 
 
-def build_feishu_gateway(
+def build_feishu_channel_server(
     config: FeishuGatewayConfig,
     tasks: FeishuTaskEventPort,
     *,
     connector: Optional[FeishuChannelConnector] = None,
     log: Optional[Callable[[str], None]] = None,
-) -> FeishuGateway:
+) -> FeishuChannelServer:
     layout = WorkspaceLayout.for_workspace(config.workspace)
     bindings = LocalChannelBindingStore(
         config.bindings_path or layout.channel_bindings)
@@ -560,7 +560,7 @@ def build_feishu_gateway(
             max_output_chars=8_000,
         ),
     )
-    return FeishuGateway(
+    return FeishuChannelServer(
         config=config,
         connector=connector or FeishuChannelConnector(config.connector),
         service=service,
@@ -572,7 +572,7 @@ def build_feishu_gateway(
 
 
 def _make_handler(
-    gateway: FeishuGateway,
+    gateway: FeishuChannelServer,
 ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "KrelcodeFeishuGateway/1"
@@ -729,14 +729,21 @@ def _delays(value: object) -> tuple[float, ...]:
         return (1.0, 2.0, 5.0, 10.0, 30.0)
 
 
+# Compatibility aliases (legacy naming).
+FeishuGateway = FeishuChannelServer
+build_feishu_gateway = build_feishu_channel_server
+
+
 __all__ = [
     "DEFAULT_EVENT_PATH",
     "FeishuAccessDenied",
+    "FeishuChannelServer",
     "FeishuGateway",
     "FeishuGatewayConfig",
     "FeishuGatewayError",
     "FeishuSignatureError",
     "GatewayInputOutcome",
     "WebhookResponse",
+    "build_feishu_channel_server",
     "build_feishu_gateway",
 ]

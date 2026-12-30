@@ -72,7 +72,7 @@ from .core_execution import build_core_execution
 from .core_lifecycle import start_core_lifecycle
 from .core_mcp import build_core_mcp_runtime
 from .core_surfaces import build_core_surfaces
-from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpGateway
+from krelcode.scheduling.daemon.environment_gateway import EnvironmentHttpServer
 from ..composition import RuntimeServiceBinder, event_delivery, build_loop
 from ..composition.model_switcher import SubagentManagerPort
 from krelcode.decision.agent.turn.entry.loop import AgentLoop
@@ -666,7 +666,7 @@ async def build_core_services(
     )
     http_gateway = None
     if environment_settings.http_gateway_enabled:
-        http_gateway = EnvironmentHttpGateway(
+        http_gateway = EnvironmentHttpServer(
             environment_api,
             host=environment_settings.http_gateway_host or "127.0.0.1",
             port=environment_settings.http_gateway_port,

@@ -6,7 +6,7 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from krelcode.interfaces.channel.feishu_gateway import FeishuGatewayConfig, build_feishu_gateway
+from krelcode.interfaces.channel.feishu_gateway import FeishuGatewayConfig, build_feishu_channel_server
 from krelcode.config import load_config_layers
 from krelcode.scheduling.daemon.channel_adapter import DaemonChannelTaskPort
 from krelcode.scheduling.daemon.client import DaemonClient, DaemonTaskClient
@@ -58,7 +58,7 @@ def run_feishu_channel(args: argparse.Namespace) -> int:
     )
     tasks = DaemonChannelTaskPort(
         DaemonTaskClient(workspace, client=daemon))
-    gateway = build_feishu_gateway(config, tasks)
+    gateway = build_feishu_channel_server(config, tasks)
     print(
         "Feishu Gateway 启动："
         f"http://{config.host}:{config.port}{config.path}\n"

@@ -6,7 +6,7 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from krelcode.interfaces.channel.agui_gateway import AGUIGatewayConfig, build_agui_gateway
+from krelcode.interfaces.channel.agui_gateway import AGUIGatewayConfig, build_agui_channel_server
 from krelcode.config import load_config_layers
 from krelcode.scheduling.daemon.channel_adapter import DaemonChannelTaskPort
 from krelcode.scheduling.daemon.client import DaemonClient, DaemonTaskClient
@@ -47,7 +47,7 @@ def run_agui_channel(args: argparse.Namespace) -> int:
     )
     tasks = DaemonChannelTaskPort(
         DaemonTaskClient(workspace, client=daemon))
-    gateway = build_agui_gateway(config, tasks)
+    gateway = build_agui_channel_server(config, tasks)
     token = (
         f"?token={config.access_token}" if config.access_token else "")
     print(

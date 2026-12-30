@@ -14,7 +14,7 @@ from krelcode.contracts.environment_api import EnvironmentApiCreateRequest, Envi
 from krelcode.contracts.isolation import TaskCapabilityGrant
 
 
-class EnvironmentHttpGateway:
+class EnvironmentHttpServer:
     def __init__(
         self,
         api: EnvironmentApiPort,
@@ -45,7 +45,7 @@ class EnvironmentHttpGateway:
     def base_url(self) -> str:
         return f"http://{self.host}:{self.port}"
 
-    def start(self) -> "EnvironmentHttpGateway":
+    def start(self) -> "EnvironmentHttpServer":
         if self._thread is not None:
             return self
         self._thread = threading.Thread(
@@ -65,7 +65,7 @@ class EnvironmentHttpGateway:
 
 
 class _EnvironmentApiHandler(BaseHTTPRequestHandler):
-    service: EnvironmentHttpGateway
+    service: EnvironmentHttpServer
 
     def do_GET(self) -> None:
         self._dispatch("GET")
@@ -332,4 +332,10 @@ def _mapping(value: object) -> dict[str, object]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
-__all__ = ["EnvironmentHttpGateway"]
+# Compatibility alias (legacy naming).
+EnvironmentHttpGateway = EnvironmentHttpServer
+
+__all__ = [
+    "EnvironmentHttpGateway",
+    "EnvironmentHttpServer",
+]

@@ -344,3 +344,18 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   runtime+tool 隔离，瞬态错误计数，OPEN 返回 `error_kind=circuit_open` 和 retry_after，
   HALF_OPEN 探测成功恢复），覆盖 Local/MCP/Sandbox/Remote 工具运行时；
 - 测试：`tests/test_resilience_completion.py`。
+
+## Gateway 分层与按需构造
+
+- 核心请求边界仅 `GatewayLayer` 三种：`LLMGateway`（模型）、`MCPGateway`（MCP/外部工具）、
+  `AgentGateway`（任务准入）；其余均为边缘适配器：
+  - `AGUIChannelServer`（兼容别名 `AGUIGateway`）
+  - `FeishuChannelServer`（兼容别名 `FeishuGateway`）
+  - `EnvironmentHttpServer`（兼容别名 `EnvironmentHttpGateway`）
+  - `A2ARemoteTransport`（兼容别名 `A2ARemoteAgentTransport`）
+- MCP 边界按需构造：`bootstrap/composition/gateways.py::mcp_gateway_required()` 在
+  strict/本地策略启用、存在已配置 MCP server 或 MCP config 时才安装 `MCPGateway`；
+  未配置 MCP 的个人本地模式不包装 `MCPRuntime`，`/mcp reload` 新增配置后再补装；
+- 共享控制面统一复用：LLM/MCP/Agent 共享同一 `GatewayQuota`、metrics、audit、provider
+  health、correlation；边缘 Channel/Environment Server 不进入核心 `GatewayLayer`；
+- 测试：`tests/test_gateway_organization.py`。

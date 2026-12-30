@@ -28,6 +28,16 @@ from krelcode.execution.tools.runtime.execution import LocalToolRuntime, MCPRunt
 from krelcode.execution.tools.runtime.router import ExecutionRuntimeRouter
 
 
+def mcp_gateway_required(
+    *,
+    policy_enforced: bool,
+    server_statuses: Sequence[object] = (),
+    mcp_config: Optional[Mapping[str, object]] = None,
+) -> bool:
+    """Only build the MCP gateway boundary when MCP is configured/enforced."""
+    return bool(policy_enforced or server_statuses or mcp_config)
+
+
 def install_mcp_gateway(
     loop: AgentLoop,
     supervisor: MCPSupervisor,
@@ -219,5 +229,6 @@ def configured_agent_gateway_quota(
 __all__ = [
     "configured_agent_gateway_quota",
     "install_agent_gateway",
+    "mcp_gateway_required",
     "install_mcp_gateway",
 ]

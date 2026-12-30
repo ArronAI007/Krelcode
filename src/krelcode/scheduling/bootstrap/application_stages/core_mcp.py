@@ -26,6 +26,7 @@ from ..composition import (
     build_mcp_sampler,
     install_strict_mcp_gateway,
     install_mcp_gateway,
+    mcp_gateway_required,
 )
 from .context import ApplicationBuildContext, RuntimeConfigComposer
 
@@ -79,19 +80,34 @@ async def build_core_mcp_runtime(
         await supervisor.sync(composer.merged_mcp_config())
         loop.sync_context_attachments(include_mcp=True)
     shared_quota = loop.services.core.gateway_quota
-    if context.local_policy.enabled:
-        install_strict_mcp_gateway(
-            loop,
-            supervisor,
-            context.local_policy,
-            quota=shared_quota,
-            audit=(
-                ComplianceAuditGatewayAdapter(auditor)
-                if auditor is not None else None
-            ),
+    mcp_gateway_installed = False
+
+    def _mcp_gateway_needed() -> bool:
+        return mcp_gateway_required(
+            policy_enforced=context.local_policy.enabled,
+            server_statuses=supervisor.status(),
+            mcp_config=composer.merged_mcp_config(),
         )
-    else:
-        install_mcp_gateway(loop, supervisor, quota=shared_quota)
+
+    def _install_mcp_boundary() -> None:
+        nonlocal mcp_gateway_installed
+        if context.local_policy.enabled:
+            install_strict_mcp_gateway(
+                loop,
+                supervisor,
+                context.local_policy,
+                quota=shared_quota,
+                audit=(
+                    ComplianceAuditGatewayAdapter(auditor)
+                    if auditor is not None else None
+                ),
+            )
+        else:
+            install_mcp_gateway(loop, supervisor, quota=shared_quota)
+        mcp_gateway_installed = True
+
+    if _mcp_gateway_needed():
+        _install_mcp_boundary()
 
     async def reload_mcp() -> Sequence[str]:
         """Reload layered MCP config, synchronize servers, then refresh prompts."""
@@ -143,6 +159,8 @@ async def build_core_mcp_runtime(
         await supervisor.sync(composer.merged_mcp_config(new_bundle.data))
         restarted = await supervisor.check_and_restart()
         await supervisor.refresh_prompts()
+        if not mcp_gateway_installed and _mcp_gateway_needed():
+            _install_mcp_boundary()
         loop.sync_context_attachments(include_mcp=True)
         refresh = loop.extension_refresh
         if refresh is not None:
