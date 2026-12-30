@@ -83,7 +83,6 @@ async function startRun() {
     context: [],
     forwardedProps: {
       userId: localStorage.getItem("krelcode.agui.user") || "web-user",
-      tenantId: "local",
       afterSequence: state.cursor,
       ...(state.activeTaskId ? { taskId: state.activeTaskId } : {}),
       resumeMode: state.recoveryMode,
@@ -108,7 +107,6 @@ async function resumeRun() {
     context: [],
     forwardedProps: {
       userId: localStorage.getItem("krelcode.agui.user") || "web-user",
-      tenantId: "local",
       afterSequence: state.cursor,
       taskId: state.activeTaskId,
       resumeMode: state.recoveryMode,
@@ -464,7 +462,6 @@ async function submitA2UIAction(surface, sourceComponentId, action) {
         version: "v0.9",
         threadId: state.threadId,
         userId: localStorage.getItem("krelcode.agui.user") || "web-user",
-        tenantId: "local",
         action: {
           name: action.name || "submit",
           surfaceId: surface.surfaceId,

@@ -477,7 +477,7 @@ class RuntimeSnapshot:
     mcp_health_known: bool = False
     tool_allowlist: Optional[FrozenSet[str]] = None
     mcp_allowlist: Optional[FrozenSet[str]] = None
-    # Organization-level allow/deny patterns are separate from a Skill's
+    # Workspace-level allow/deny patterns are separate from a Skill's
     # temporary allowlist. The tool pool applies them before advertising a
     # schema, so hiding a tool and denying its execution cannot drift apart.
     managed_tool_allowlist: Optional[FrozenSet[str]] = None

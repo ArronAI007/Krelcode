@@ -59,12 +59,14 @@ _SEMANTIC_FIELDS = (
 
 _IDENTITY_ERRORS = ("contract_hash 不匹配", "contract_id 不匹配")
 
-# Multi-tenant identity fields were removed in the personal edition.  Legacy
-# local records may still carry the local defaults; drop only those aliases so
-# the recomputed personal-edition identity can be verified.  Any real tenant or
-# organization value is refused: silently collapsing it to local would change
-# authority semantics.
-_LEGACY_PRINCIPAL_FIELDS = ("tenant_id", "organization_id")
+# Legacy identity aliases from the former shared/workspace edition were removed
+# from the personal model.  Legacy local records may still carry local default
+# aliases; drop only those unknown local aliases so the recomputed identity can
+# be verified.  Any non-local legacy value is refused: silently collapsing it to
+# local would change authority semantics.
+_PRINCIPAL_FIELDS = frozenset({
+    "principal_id", "auth_method", "scopes", "metadata",
+})
 _LEGACY_LOCAL_IDENTITY_VALUES = frozenset({
     "", "local", "default", "personal", "none",
 })
@@ -178,7 +180,7 @@ def migrate_agent_contract(
     # The raw record must already be a faithful projection of a contract. If a
     # field had to be coerced (e.g. ``sandbox: "nope"`` becoming the default) the
     # migration would be inventing semantics, so refuse it.  Legacy local
-    # multi-tenant identity aliases are normalized away above and are not
+    # legacy identity aliases are normalized away above and are not
     # treated as semantic payload.
     for field in _SEMANTIC_FIELDS:
         if not _preserved(
@@ -208,16 +210,16 @@ def _without_legacy_principal_fields(
         return dict(raw), ()
     normalized = dict(principal)
     removed: list[str] = []
-    for field in _LEGACY_PRINCIPAL_FIELDS:
-        if field not in normalized:
+    for field, value in principal.items():
+        if field in _PRINCIPAL_FIELDS:
             continue
-        value = normalized.pop(field)
         text = str(value if value is not None else "").strip().lower()
         if text not in _LEGACY_LOCAL_IDENTITY_VALUES:
             raise ValueError(
                 "AgentContract.迁移无法保真字段: "
                 f"principal.{field}={value!r}")
-        removed.append(field)
+        normalized.pop(field, None)
+        removed.append(str(field))
     if not removed:
         return dict(raw), ()
     updated = dict(raw)
