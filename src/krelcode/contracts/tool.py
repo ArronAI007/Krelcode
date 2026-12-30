@@ -489,6 +489,7 @@ class ToolSideEffectContract:
     compensation: str = ""
     compensation_tool: str = ""
     compensation_arguments: Mapping[str, object] = field(default_factory=dict)
+    compensation_idempotent: bool = False
     auto_compensate: bool = False
     metadata: Mapping[str, object] = field(default_factory=dict)
     idempotency_capability: str = "none"
@@ -548,6 +549,8 @@ class ToolSideEffectContract:
             "compensation_arguments",
             MappingProxyType(dict(self.compensation_arguments)),
         )
+        object.__setattr__(
+            self, "compensation_idempotent", bool(self.compensation_idempotent))
         object.__setattr__(
             self, "auto_compensate", bool(self.auto_compensate))
         object.__setattr__(
@@ -718,6 +721,8 @@ def _default_side_effect_contract(
             idempotent=False,
             preflight_check="inspect current file content",
             compensation="restore checkpoint or version-control content",
+            compensation_tool="request_human_compensation",
+            compensation_idempotent=True,
         )
     if tool_name in {
         "run_command", "run_skill_script", "job_start", "job_kill",
@@ -728,6 +733,8 @@ def _default_side_effect_contract(
             idempotent=False,
             preflight_check="inspect prior process/job result",
             compensation="stop or reverse the process-side effect if possible",
+            compensation_tool="request_human_compensation",
+            compensation_idempotent=True,
         )
     return ToolSideEffectContract(
         kind=SideEffectKind.EXTERNAL_STATE,
@@ -735,6 +742,8 @@ def _default_side_effect_contract(
         idempotent=False,
         preflight_check="query authoritative external state before replay",
         compensation="apply domain-specific compensating action",
+        compensation_tool="request_human_compensation",
+        compensation_idempotent=True,
     )
 
 def local_read_only_tool(source: object, read_only: bool) -> bool:

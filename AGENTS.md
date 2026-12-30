@@ -196,3 +196,9 @@ python -m build
 - 运行时会话在 `RunFailed` / `RunCancelled` 终态事件上自动对已 COMMITTED 且显式 opt-in
   的副作用执行逆序补偿（文件写入/编辑通过操作前 pre-image 与内部 `restore_file` 恢复）；
   UNKNOWN/PENDING 仍转人工核对；任务补偿结果投影到 `LocalSagaStore(layout.runtime_sagas)`。
+- 工具注册强制补偿契约：`ToolRegistry.register` 要求所有 `side_effect.kind != NONE` 的工具
+  在注册时声明 `compensation_tool` 与 `compensation_idempotent=True`；无安全自动补偿的
+  工具默认使用幂等的 fail-closed `request_human_compensation`；补偿顺序必须逆序
+  （后执行先补偿），补偿失败标记 `COMPENSATION_FAILED` 并发出
+  `compensation_human_intervention_required` / `SideEffectConfirmationRequired` 要求人工介入，
+  禁止自动重试已失败补偿。

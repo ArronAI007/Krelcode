@@ -10,16 +10,13 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Mapping
+from typing import Callable, Mapping
 
 from ..contracts.content_capture import (
     ContentCapturePolicy,
     capture_policy_from_section,
 )
 from ..core.layout import WorkspaceLayout
-if TYPE_CHECKING:
-    from .retention import TraceRetentionPolicy
-
 from .metrics import (
     SEVERITY_RANK,
     SLOAlert,
@@ -87,17 +84,6 @@ class ObservabilityOptions:
                 1_000_000,
             ),
             keep_high_risk=bool(raw.get("keep_high_risk", True)),
-        )
-
-    def retention_policy(self) -> "TraceRetentionPolicy":
-        from .retention import TraceRetentionPolicy
-
-        return TraceRetentionPolicy(
-            sample_rate=self.sample_rate,
-            debug_sample_rate=self.debug_sample_rate,
-            tail_buffer_events=self.tail_buffer_events,
-            long_tail_sequence_threshold=self.long_tail_sequence_threshold,
-            keep_high_risk=self.keep_high_risk,
         )
 
 

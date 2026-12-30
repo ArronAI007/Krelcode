@@ -284,3 +284,20 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - `scheduling/benchmarks/release_policy.py`：`ReleasePolicy` 接受并复用 `SLOThresholds`
   （含平均成本），`_default_plan` 复用 SLO 阈值生成 Canary 回滚边界；
 - 测试：`tests/test_slo_management.py`。
+
+
+## 补偿契约强制与人工介入
+
+- `ToolSideEffectContract` 新增 `compensation_idempotent`；`ToolRegistry.register` 在注册时
+  校验非 `NONE` 副作用工具必须同时声明 `compensation_tool` 与
+  `compensation_idempotent=True`，并校验已有补偿工具本身幂等；`fingerprints()` 纳入
+  `compensation_tool/compensation_idempotent/auto_compensate`；
+- 默认副作用契约与无自动可逆工具使用幂等 fail-closed 的
+  `request_human_compensation`（内部补偿器，恒返回需要人工）；
+- `run_compensation_transaction` 按逆序执行，补偿成功后状态为 `COMPENSATED` 且重放跳过；
+  失败时写入 `COMPENSATION_FAILED` + evidence `requires_human/human_intervention_required`
+  + 稳定 `compensation_idempotency_key`，记录 `compensation_human_intervention_required`
+  任务事件，`CompensationTransactionResult.human_intervention_required=True`；
+- `record_side_effect_event` 在自动补偿需要人工时发出 `SideEffectConfirmationRequired`
+  （`status=compensation_failed`），任务错误详情同步 `compensation_failed/requires_human`；
+- 测试：`tests/test_compensation_contract.py`。

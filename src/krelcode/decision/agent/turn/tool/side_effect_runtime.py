@@ -84,12 +84,37 @@ async def _auto_compensate_terminal_task(
             loop, tool_name, arguments)
 
     try:
-        await run_compensation_transaction(
+        outcome = await run_compensation_transaction(
             task_runtime,
             task_id,
             execute=execute,
             saga_store=getattr(runtime, "saga_store", None),
         )
+        if getattr(outcome, "human_intervention_required", False):
+            effect_ids = sorted(set((
+                *getattr(outcome, "failed", ()),
+                *getattr(outcome, "requires_user", ()),
+            )))
+            emit = getattr(loop, "_emit", None)
+            for effect_id in effect_ids:
+                event = SideEffectConfirmationRequired(
+                    effect_id=str(effect_id),
+                    task_id=task_id,
+                    status="compensation_failed",
+                    reason="补偿失败或不可自动补偿，需要人工介入",
+                    evidence={
+                        "requires_human": True,
+                        "failed": list(getattr(outcome, "failed", ())),
+                        "errors": list(getattr(outcome, "errors", ())),
+                    },
+                )
+                if callable(emit):
+                    try:
+                        pending = emit(event)
+                        if hasattr(pending, "__await__"):
+                            await pending
+                    except Exception:
+                        pass
     except Exception as exc:
         record_event = getattr(task_runtime, "record_event", None)
         if callable(record_event):

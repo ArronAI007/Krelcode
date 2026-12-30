@@ -26,6 +26,7 @@ from krelcode.observability.metric_export import CompositeMetricExporter, InMemo
 from krelcode.observability.otel_export import OTelExportConfig, OTelExportConfigError, OTelExportError, OTelExporter, OTelMetricExporter
 from krelcode.observability import ObservabilitySink, RunManifest
 from krelcode.contracts.trace import TraceContext
+from krelcode.observability.retention import TraceRetentionPolicy
 from krelcode.observability.settings import ObservabilityOptions
 from krelcode.decision.local_policy import LocalPolicy
 from krelcode.execution.safety.credentials import LocalCredentialBroker
@@ -223,7 +224,14 @@ async def build_observability_sink(
             max_collection_items=options.max_collection_items,
             include_text_previews=options.include_text_previews,
             capture_policy=options.capture_policy,
-            retention_policy=options.retention_policy(),
+            retention_policy=TraceRetentionPolicy(
+                sample_rate=options.sample_rate,
+                debug_sample_rate=options.debug_sample_rate,
+                tail_buffer_events=options.tail_buffer_events,
+                long_tail_sequence_threshold=(
+                    options.long_tail_sequence_threshold),
+                keep_high_risk=options.keep_high_risk,
+            ),
             on_drop=lambda reason: context.note(
                 f"[observability] 事件未写入 journal（{reason}）；"
                 "详情见 .krelcode/observability/runs/<run>/manifest.json"),

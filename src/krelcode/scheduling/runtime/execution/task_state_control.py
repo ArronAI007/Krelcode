@@ -617,6 +617,11 @@ class TaskStateControlMixin:
         if not matched:
             raise KeyError(f"未知 side effect: {effect_id}")
         error_info = state.error_info
+        compensation_failed = any(
+            SideEffectStatus(item.status)
+            is SideEffectStatus.COMPENSATION_FAILED
+            for item in effects
+        )
         if (
             error_info is not None
             and TaskErrorClass(error_info.category)
@@ -631,6 +636,20 @@ class TaskStateControlMixin:
                         is SideEffectStatus.COMMITTED
                         for item in effects
                     ),
+                    "compensation_failed": compensation_failed,
+                    "requires_human": (
+                        bool(error_info.details.get("requires_human"))
+                        or compensation_failed
+                    ),
+                },
+            )
+        elif error_info is not None and compensation_failed:
+            error_info = replace(
+                error_info,
+                details={
+                    **dict(error_info.details),
+                    "compensation_failed": True,
+                    "requires_human": True,
                 },
             )
         updated = replace(

@@ -40,9 +40,36 @@ class ToolRegistry:
         if resolved_prompt.name != tool.name:
             raise ValueError(
                 f"ToolPromptSpec {resolved_prompt.name!r} 与 Tool.name {tool.name!r} 不一致")
+        self._validate_compensation(tool.name, resolved_descriptor)
         self._tools[tool.name] = tool
         self._descriptors[tool.name] = resolved_descriptor
         self._prompt_specs[tool.name] = resolved_prompt
+
+    def _validate_compensation(
+        self,
+        tool_name: str,
+        descriptor: ToolDescriptor,
+    ) -> None:
+        contract = descriptor.side_effect
+        if SideEffectKind(contract.kind) is SideEffectKind.NONE:
+            return
+        if not contract.compensation_tool:
+            raise ValueError(
+                f"工具 {tool_name} 有副作用 ({SideEffectKind(contract.kind).value})，"
+                "注册时必须定义 compensation_tool")
+        if not contract.compensation_idempotent:
+            raise ValueError(
+                f"工具 {tool_name} 的补偿函数 {contract.compensation_tool!r} "
+                "必须在注册时声明为幂等（compensation_idempotent=True）")
+        if contract.compensation_tool in {
+            "restore_file", "request_human_compensation",
+        }:
+            return
+        existing = self._descriptors.get(contract.compensation_tool)
+        if existing is not None and not existing.side_effect.idempotent:
+            raise ValueError(
+                f"工具 {tool_name} 的补偿工具 "
+                f"{contract.compensation_tool!r} 不是幂等工具")
 
     def entries(self) -> List[Tuple[Tool, ToolDescriptor]]:
         """返回按名称稳定排序的工具/描述符快照，供单轮工具池构建。"""
@@ -123,6 +150,9 @@ class ToolRegistry:
                 "idempotent": side_effect.idempotent,
                 "preflight_check": side_effect.preflight_check,
                 "compensation": side_effect.compensation,
+                "compensation_tool": side_effect.compensation_tool,
+                "compensation_idempotent": side_effect.compensation_idempotent,
+                "auto_compensate": side_effect.auto_compensate,
                 "idempotency_capability": (
                     side_effect.idempotency_capability),
                 "idempotency_scope": side_effect.idempotency_scope,

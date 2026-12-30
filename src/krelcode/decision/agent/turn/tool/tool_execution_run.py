@@ -39,11 +39,9 @@ from krelcode.contracts.tool_execution import (
     ToolExecutionResult,
     ToolIntent,
 )
-from krelcode.execution.tools.paths import (
-    PathOutsideWorkspaceError,
-    atomic_write_text,
-    resolve_in_workspace,
-)
+from pathlib import Path
+
+from krelcode.core.durable_files import atomic_write_text
 from krelcode.core.events import ErrorOccurred
 from krelcode.core.hooks import HookResult
 from krelcode.core.messages import ToolCall
@@ -232,6 +230,19 @@ __all__ = [
 MAX_COMPENSATION_FILE_BYTES = 256 * 1024
 
 
+def _resolve_workspace_path(ctx: ToolContext, raw: str) -> Path:
+    if not raw or not str(raw).strip():
+        raise ValueError("路径不能为空")
+    root = Path(ctx.workspace_root).resolve()
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(f"路径越出工作区: {resolved}")
+    return resolved
+
+
 def capture_compensation_payload(
     loop: object,
     contract: object,
@@ -255,8 +266,8 @@ def capture_compensation_payload(
     if not raw_path:
         return {}
     try:
-        path = resolve_in_workspace(ctx, raw_path)
-    except (PathOutsideWorkspaceError, ValueError):
+        path = _resolve_workspace_path(ctx, raw_path)
+    except ValueError:
         return {"path": raw_path, "capture_error": "path outside workspace"}
     if not path.exists():
         return {"path": raw_path, "existed": False}
@@ -308,8 +319,8 @@ def _restore_file_compensation(
             is_error=True,
         )
     try:
-        path = resolve_in_workspace(ctx, raw_path)
-    except (PathOutsideWorkspaceError, ValueError) as exc:
+        path = _resolve_workspace_path(ctx, raw_path)
+    except ValueError as exc:
         return ToolResult(
             content=f"恢复路径非法: {exc}",
             is_error=True,
@@ -360,6 +371,14 @@ async def execute_compensation_tool(
                 is_error=True,
             )
         return _restore_file_compensation(ctx, arguments)
+    if tool_name == "request_human_compensation":
+        return ToolResult(
+            content=(
+                "该副作用没有安全的自动补偿动作，已 fail-closed 并转人工介入: "
+                + str(arguments.get("reason") or "manual compensation required")
+            ),
+            is_error=True,
+        )
     services = getattr(loop, "services", None)
     prompt = getattr(services, "prompt", None)
     registry = getattr(prompt, "registry", None)
@@ -396,6 +415,7 @@ class CompensationTransactionResult:
     skipped: tuple[str, ...] = ()
     requires_user: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    human_intervention_required: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -405,6 +425,8 @@ class CompensationTransactionResult:
             "skipped": list(self.skipped),
             "requires_user": list(self.requires_user),
             "errors": list(self.errors),
+            "human_intervention_required": (
+                self.human_intervention_required),
         }
 
 
@@ -575,6 +597,25 @@ async def run_compensation_transaction(
             requires_user.append(decision.effect_id)
             errors.append(
                 f"no compensation executor for {decision.effect_id}")
+            update = getattr(task_runtime, "update_side_effect", None)
+            if callable(update):
+                try:
+                    update(
+                        task_id,
+                        decision.effect_id,
+                        SideEffectStatus.COMPENSATION_FAILED,
+                        compensation=decision.tool_name,
+                        evidence={
+                            "compensation_tool": decision.tool_name,
+                            "compensation_success": False,
+                            "compensation_error": errors[-1],
+                            "requires_human": True,
+                            "human_intervention_required": True,
+                            "source": "compensation_transaction",
+                        },
+                    )
+                except Exception:
+                    pass
             continue
         attempted.append(decision.effect_id)
         error = ""
@@ -603,6 +644,11 @@ async def run_compensation_transaction(
                         "compensation_tool": decision.tool_name,
                         "compensation_success": success,
                         "compensation_error": error,
+                        "requires_human": not success,
+                        "human_intervention_required": not success,
+                        "compensation_idempotency_key": (
+                            f"{task_id}:compensation:"
+                            f"{decision.effect_id}"),
                         "source": "compensation_transaction",
                     },
                 )
@@ -615,6 +661,7 @@ async def run_compensation_transaction(
             failed.append(decision.effect_id)
             if error:
                 errors.append(error)
+    human_required = bool(failed or errors or requires_user)
     outcome = CompensationTransactionResult(
         attempted=tuple(attempted),
         compensated=tuple(compensated),
@@ -622,6 +669,7 @@ async def run_compensation_transaction(
         skipped=tuple(skipped),
         requires_user=tuple(requires_user),
         errors=tuple(errors),
+        human_intervention_required=human_required,
     )
     final_state = inspect(task_id)
     final_effects = tuple(getattr(final_state, "side_effects", side_effects))
@@ -637,6 +685,22 @@ async def run_compensation_transaction(
         )
     record_event = getattr(task_runtime, "record_event", None)
     if callable(record_event):
+        if human_required:
+            try:
+                record_event(
+                    task_id,
+                    {
+                        "requires_human": True,
+                        "failed": list(outcome.failed),
+                        "requires_user": list(outcome.requires_user),
+                        "errors": list(outcome.errors),
+                        "effect_ids": sorted(set(
+                            (*outcome.failed, *outcome.requires_user))),
+                    },
+                    event_type="compensation_human_intervention_required",
+                )
+            except Exception:
+                pass
         try:
             record_event(
                 task_id,

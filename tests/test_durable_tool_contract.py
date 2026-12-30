@@ -49,6 +49,8 @@ class LongRunningTool:
         authoritative_object_type="build",
         authoritative_query={"operation": "get_build"},
         operation_id_argument="operation_id",
+        compensation_tool="request_human_compensation",
+        compensation_idempotent=True,
     )
 
     def __init__(self) -> None:
@@ -223,6 +225,8 @@ def test_tool_catalog_fingerprint_tracks_semantics_not_only_name() -> None:
             authoritative_object_type="build",
             authoritative_query={"operation": "get_build_v2"},
             operation_id_argument="operation_id",
+            compensation_tool="request_human_compensation",
+            compensation_idempotent=True,
         ),
     ))
 

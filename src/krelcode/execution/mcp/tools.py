@@ -170,6 +170,8 @@ class MCPTool:
                 idempotent=idempotent_hint,
                 preflight_check="query authoritative external state before replay",
                 compensation="apply domain-specific compensating action",
+                compensation_tool="request_human_compensation",
+                compensation_idempotent=True,
                 idempotency_capability=(
                     "request_key" if idempotent_hint else "none"),
                 metadata={

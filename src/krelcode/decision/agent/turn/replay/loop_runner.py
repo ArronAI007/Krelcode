@@ -703,9 +703,7 @@ class TurnLoopRunner:
         exception: BaseException | None = None,
         unfinished: UnfinishedManifest | None = None,
     ) -> None:
-        await save_progress_checkpoint(
-            self.host, self.turn_id, "failed",
-            include_workspace=True)
+        await save_progress_checkpoint(self.host, self.turn_id, "failed", include_workspace=True)
         await self._extension(
             ExtensionLifecyclePoint.TASK_FAIL,
             metadata={"source": source, "error": error[:2_000]},
@@ -726,8 +724,7 @@ class TurnLoopRunner:
             else "budget"
             if reason in {
                 LoopTerminationReason.BUDGET_EXHAUSTED,
-                LoopTerminationReason.PARTIAL_DELIVERY,
-                LoopTerminationReason.MAX_STEPS,
+                LoopTerminationReason.PARTIAL_DELIVERY, LoopTerminationReason.MAX_STEPS,
             }
             else "provider"
             if reason is LoopTerminationReason.PROTOCOL_ERROR

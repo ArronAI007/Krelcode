@@ -42,6 +42,7 @@ class EditFileTool:
         preflight_check="inspect current file content",
         compensation="restore pre-image captured before the mutation",
         compensation_tool="restore_file",
+        compensation_idempotent=True,
         auto_compensate=True,
         metadata={"capture_file_pre_image": True},
         operation_id_argument="path",
