@@ -59,6 +59,16 @@ _SEMANTIC_FIELDS = (
 
 _IDENTITY_ERRORS = ("contract_hash 不匹配", "contract_id 不匹配")
 
+# Multi-tenant identity fields were removed in the personal edition.  Legacy
+# local records may still carry the local defaults; drop only those aliases so
+# the recomputed personal-edition identity can be verified.  Any real tenant or
+# organization value is refused: silently collapsing it to local would change
+# authority semantics.
+_LEGACY_PRINCIPAL_FIELDS = ("tenant_id", "organization_id")
+_LEGACY_LOCAL_IDENTITY_VALUES = frozenset({
+    "", "local", "default", "personal", "none",
+})
+
 
 class AgentContractMigration:
     """Outcome of :func:`migrate_agent_contract`."""
@@ -153,8 +163,12 @@ def migrate_agent_contract(
         raise ValueError(
             f"AgentContract 身份无法重算: {exc}") from exc
 
-    reasons = _reasons_for(raw, rebuilt)
-    if not reasons:  # pragma: no cover - defensive
+    preserved_raw, legacy_fields = _without_legacy_principal_fields(raw)
+    reasons = list(_reasons_for(raw, rebuilt))
+    reasons.extend(
+        f"removed_legacy_principal_field:{field}" for field in legacy_fields)
+    reasons_tuple = tuple(reasons)
+    if not reasons_tuple:  # pragma: no cover - defensive
         raise ValueError("AgentContract 身份不一致但无可迁移字段")
 
     # The contract payload itself is untouched: only the derived identity is
@@ -163,9 +177,12 @@ def migrate_agent_contract(
 
     # The raw record must already be a faithful projection of a contract. If a
     # field had to be coerced (e.g. ``sandbox: "nope"`` becoming the default) the
-    # migration would be inventing semantics, so refuse it.
+    # migration would be inventing semantics, so refuse it.  Legacy local
+    # multi-tenant identity aliases are normalized away above and are not
+    # treated as semantic payload.
     for field in _SEMANTIC_FIELDS:
-        if not _preserved(raw.get(field), migrated.get(field)):
+        if not _preserved(
+            preserved_raw.get(field), migrated.get(field)):
             raise ValueError(
                 f"AgentContract.迁移无法保真字段: {field}")
 
@@ -180,4 +197,29 @@ def migrate_agent_contract(
             raise ValueError(
                 f"AgentContract 迁移会改变语义字段: {field}")
 
-    return AgentContractMigration(migrated, reasons)
+    return AgentContractMigration(migrated, reasons_tuple)
+
+
+def _without_legacy_principal_fields(
+    raw: Mapping[str, object],
+) -> tuple[dict[str, object], tuple[str, ...]]:
+    principal = raw.get("principal")
+    if not isinstance(principal, Mapping):
+        return dict(raw), ()
+    normalized = dict(principal)
+    removed: list[str] = []
+    for field in _LEGACY_PRINCIPAL_FIELDS:
+        if field not in normalized:
+            continue
+        value = normalized.pop(field)
+        text = str(value if value is not None else "").strip().lower()
+        if text not in _LEGACY_LOCAL_IDENTITY_VALUES:
+            raise ValueError(
+                "AgentContract.迁移无法保真字段: "
+                f"principal.{field}={value!r}")
+        removed.append(field)
+    if not removed:
+        return dict(raw), ()
+    updated = dict(raw)
+    updated["principal"] = normalized
+    return updated, tuple(removed)

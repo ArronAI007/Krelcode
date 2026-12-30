@@ -150,6 +150,124 @@ def test_migration_adopts_only_what_the_record_states():
     assert migrated.authority.allowed_tools == stale["authority"]["allowed_tools"]
 
 
+def test_legacy_local_principal_fields_are_dropped_during_migration():
+    contract = _contract().to_dict()
+    principal = dict(contract["principal"])
+    principal["tenant_id"] = "local"
+    principal["organization_id"] = ""
+    legacy = {
+        **contract,
+        "principal": principal,
+        "contract_hash": "0" * 64,
+    }
+
+    migration = migrate_agent_contract(legacy)
+    migrated = AgentContract.from_dict(dict(migration.mapping))
+
+    assert "removed_legacy_principal_field:tenant_id" in migration.reasons
+    assert "removed_legacy_principal_field:organization_id" in migration.reasons
+    assert "tenant_id" not in migration.mapping["principal"]  # type: ignore[operator]
+    assert "organization_id" not in migration.mapping["principal"]  # type: ignore[operator]
+    assert migrated.principal.principal_id == contract["principal"]["principal_id"]
+    assert migrate_agent_contract(migration.mapping).reasons == ()
+
+
+def test_non_local_legacy_tenant_identity_fails_closed():
+    contract = _contract().to_dict()
+    principal = dict(contract["principal"])
+    principal["tenant_id"] = "tenant-acme"
+    legacy = {
+        **contract,
+        "principal": principal,
+        "contract_hash": "0" * 64,
+    }
+
+    with pytest.raises(ValueError, match="principal.tenant_id"):
+        migrate_agent_contract(legacy)
+
+
+def test_legacy_environment_digest_and_principal_are_migrated(tmp_path):
+    import hashlib
+
+    mapping = _stale_mapping("legacy environment")
+    task = dict(mapping)
+    contract = dict(task["agent_contract"])  # type: ignore[arg-type]
+    principal = dict(contract["principal"])  # type: ignore[arg-type]
+    principal["tenant_id"] = "local"
+    principal["organization_id"] = ""
+    contract["principal"] = principal
+    from krelcode.contracts.environment import (
+        EnvironmentCapabilities,
+        EnvironmentContract,
+        EnvironmentInstance,
+    )
+
+    current_contract = EnvironmentContract(
+        environment_id="sandbox:static", kind="local_workspace")
+    old_environment = current_contract.to_dict()
+    old_persistence = dict(old_environment["persistence"])  # type: ignore[arg-type]
+    old_persistence.pop("snapshot_on_failure", None)
+    old_environment["persistence"] = old_persistence
+    task_sandbox = dict(task["sandbox"])  # type: ignore[arg-type]
+    task_sandbox["environment"] = old_environment
+    contract_sandbox = dict(contract["sandbox"])  # type: ignore[arg-type]
+    contract_sandbox["environment"] = old_environment
+    contract["sandbox"] = contract_sandbox
+    contract["contract_hash"] = "0" * 64
+    task["agent_contract"] = contract
+    task["sandbox"] = task_sandbox
+    task_identity = dict(task["identity"])  # type: ignore[arg-type]
+    task_identity["tenant_id"] = "local"
+    task_identity["organization_id"] = ""
+    task["identity"] = task_identity
+
+    from krelcode.scheduling.runtime.execution.task_state_codec import (
+        task_from_mapping,
+    )
+
+    current_contract = EnvironmentContract.from_mapping(old_environment)
+    legacy_payload = current_contract.to_dict()
+    legacy_payload["persistence"].pop("snapshot_on_failure", None)
+    legacy_digest = hashlib.sha256(json.dumps(
+        legacy_payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")).hexdigest()
+    task["environment"] = EnvironmentInstance(
+        instance_id="env-legacy",
+        contract_digest=legacy_digest,
+        kind="local_workspace",
+        state="ready",
+        workspace_root=str(tmp_path),
+        backend="static",
+        capabilities=EnvironmentCapabilities(
+            backend="static", kind="local_workspace", isolation="static"),
+    ).to_dict()
+
+    loaded = task_from_mapping(task)
+    assert loaded.environment is not None
+    assert loaded.environment.contract_digest == current_contract.digest
+    assert loaded.agent_contract is not None
+    assert "tenant_id" not in loaded.agent_contract.principal.metadata
+
+    _write_record(tmp_path, task)
+    from krelcode.scheduling.runtime.execution.task_state_maintenance import (
+        inspect_task_state,
+        migrate_task_state,
+    )
+
+    task_dir = tmp_path / ".krelcode" / "runtime" / "tasks"
+    assert inspect_task_state(task_dir).issues == ()
+    assert migrate_task_state(task_dir) == (LEGACY_TASK_ID,)
+    migrated = json.loads(
+        (task_dir / LEGACY_TASK_ID / "state.json").read_text(encoding="utf-8"))
+    assert migrated["task"]["environment"]["contract_digest"] == current_contract.digest
+    assert "recomputed_environment_contract_digest" in migrated["migrations"][0]["reasons"]
+    assert inspect_task_state(task_dir).readable == 1
+
+
 def test_future_schema_version_fails_closed():
     stale = dict(_contract().to_dict())
     stale["schema_version"] = AGENT_CONTRACT_SCHEMA_VERSION + 1

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional, cast
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.agent_contract_migration import (
@@ -116,9 +118,77 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
     }
 
 
+def _legacy_environment_digest_payload(
+    contract: EnvironmentContract,
+    source_environment: object,
+) -> dict[str, object]:
+    payload = contract.to_dict()
+    if not isinstance(source_environment, Mapping):
+        return payload
+    persistence = source_environment.get("persistence")
+    if (
+        not isinstance(persistence, Mapping)
+        or "snapshot_on_failure" not in persistence
+    ):
+        # 0.81 added snapshot_on_failure with a default value; the legacy
+        # digest was computed before that additive field existed.
+        persistence_payload = payload.get("persistence")
+        if isinstance(persistence_payload, dict):
+            persistence_payload.pop("snapshot_on_failure", None)
+    return payload
+
+
+def migrate_task_environment_contract_digest(
+    raw: Mapping[str, object],
+) -> tuple[dict[str, object], tuple[str, ...]]:
+    """Normalize a legacy EnvironmentInstance contract digest safely.
+
+    Only the known additive ``persistence.snapshot_on_failure`` field may be
+    absent from an old record.  The stored digest must match the legacy payload
+    byte-for-byte before it is upgraded; any other mismatch stays fail-closed.
+    """
+    normalized = dict(raw)
+    environment_raw = normalized.get("environment")
+    if not isinstance(environment_raw, Mapping):
+        return normalized, ()
+    stored_digest = str(environment_raw.get("contract_digest") or "")
+    if not stored_digest:
+        return normalized, ()
+    sandbox = sandbox_from_mapping(normalized.get("sandbox"))
+    contract = sandbox.environment
+    if contract is None:
+        return normalized, ()
+    if stored_digest == contract.digest:
+        return normalized, ()
+    sandbox_raw = normalized.get("sandbox")
+    source_environment = (
+        sandbox_raw.get("environment")
+        if isinstance(sandbox_raw, Mapping) else None
+    )
+    legacy_payload = _legacy_environment_digest_payload(
+        contract, source_environment)
+    legacy_digest = hashlib.sha256(json.dumps(
+        legacy_payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")).hexdigest()
+    if stored_digest != legacy_digest:
+        return normalized, ()
+    updated_environment = {
+        **dict(environment_raw),
+        "contract_digest": contract.digest,
+    }
+    normalized["environment"] = updated_environment
+    return normalized, ("recomputed_environment_contract_digest",)
+
+
 def task_from_mapping(raw: object) -> RuntimeTask:
     if not isinstance(raw, Mapping):
         raise TypeError("runtime task 记录缺失")
+    normalized, _ = migrate_task_environment_contract_digest(raw)
+    raw = cast(Mapping[str, Any], normalized)
     application = raw.get("application")
     if not isinstance(application, Mapping):
         raise TypeError("runtime task application 缺失")

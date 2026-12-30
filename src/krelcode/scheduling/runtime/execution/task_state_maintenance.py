@@ -35,6 +35,7 @@ from typing import Iterator, Mapping
 from krelcode.contracts.agent_contract_migration import migrate_agent_contract
 from krelcode.core.durable_files import atomic_write_text
 from .partitioned_task_store import PARTITIONED_TASK_STATE_VERSION
+from .task_state_codec import migrate_task_environment_contract_digest
 from .task_state_store import state_from_mapping, task_from_mapping
 
 __all__ = [
@@ -99,6 +100,9 @@ def _loadable(
         migration = migrate_agent_contract(contract)
         normalized["agent_contract"] = dict(migration.mapping)
         reasons = migration.reasons
+    normalized, environment_reasons = (
+        migrate_task_environment_contract_digest(normalized))
+    reasons = (*reasons, *environment_reasons)
     task_from_mapping(normalized)
     state_from_mapping(raw.get("state"))
     return normalized, reasons
