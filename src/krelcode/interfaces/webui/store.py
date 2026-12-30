@@ -4,6 +4,7 @@ from __future__ import annotations
 from krelcode.core.layout import WorkspaceLayout
 
 import json
+import math
 import os
 import threading
 import time
@@ -306,6 +307,68 @@ class DashboardStore:
             report,
             thresholds=self.slo_config.thresholds,
         ).to_dict()
+
+    def llm_latency(self, *, limit_runs: int = 1_000) -> dict[str, object]:
+        """Aggregate per-attempt LLM latency percentiles from persisted runs."""
+        latencies: list[float] = []
+        ttfts: list[float] = []
+        groups: dict[tuple[str, str], dict[str, list[float]]] = {}
+        for summary in self.list_runs(limit=limit_runs):
+            run_id = str(summary.get("run_id") or "")
+            if not run_id:
+                continue
+            for event in self.events_after(run_id, 0, limit=50_000):
+                if event.name != "llm_attempt_completed":
+                    continue
+                payload = event.payload
+                provider = str(payload.get("provider") or "unknown")
+                model = str(
+                    payload.get("model")
+                    or payload.get("requested_model")
+                    or "unknown")
+                value = _float(
+                    payload.get("total_duration_ms")
+                    or payload.get("duration_ms"))
+                if value <= 0.0:
+                    started = _float(payload.get("started_at"))
+                    finished = _float(payload.get("finished_at"))
+                    if finished > started:
+                        value = (finished - started) * 1000.0
+                bucket = groups.setdefault(
+                    (provider, model), {"latency": [], "ttft": []})
+                if value > 0.0:
+                    latencies.append(value)
+                    bucket["latency"].append(value)
+                ttft = _float(payload.get("ttft_ms"))
+                if ttft > 0.0:
+                    ttfts.append(ttft)
+                    bucket["ttft"].append(ttft)
+        latency_distribution = _latency_distribution(latencies)
+        ttft_distribution = _latency_distribution(ttfts)
+        routes = [
+            {
+                "provider": provider,
+                "model": model,
+                "total_attempts": len(samples["latency"]),
+                "latency": _latency_distribution(samples["latency"]),
+                "ttft": _latency_distribution(samples["ttft"]),
+            }
+            for (provider, model), samples in sorted(groups.items())
+        ]
+        return {
+            "total_attempts": len(latencies),
+            "latency": latency_distribution,
+            "ttft": ttft_distribution,
+            "attempt_latency_distribution": latency_distribution,
+            "attempt_ttft_distribution": ttft_distribution,
+            "latency_p50_ms": latency_distribution["p50_ms"],
+            "latency_p95_ms": latency_distribution["p95_ms"],
+            "latency_p99_ms": latency_distribution["p99_ms"],
+            "ttft_p50_ms": ttft_distribution["p50_ms"],
+            "ttft_p95_ms": ttft_distribution["p95_ms"],
+            "ttft_p99_ms": ttft_distribution["p99_ms"],
+            "routes": routes,
+        }
 
     def diff_runtime_releases(
         self,
@@ -663,6 +726,29 @@ def summarize_event_gaps(events: Iterable[EventEnvelope]) -> int:
             gaps += 1
         expected = event.sequence + 1
     return gaps
+
+
+def _percentile(values: Iterable[float], fraction: float) -> float | None:
+    ordered = sorted(float(item) for item in values)
+    if not ordered:
+        return None
+    index = min(
+        len(ordered) - 1,
+        max(0, math.ceil(fraction * len(ordered)) - 1),
+    )
+    return round(ordered[index], 3)
+
+
+def _latency_distribution(
+    values: Iterable[float],
+) -> dict[str, int | float | None]:
+    items = list(values)
+    return {
+        "count": len(items),
+        "p50_ms": _percentile(items, 0.50),
+        "p95_ms": _percentile(items, 0.95),
+        "p99_ms": _percentile(items, 0.99),
+    }
 
 
 __all__ = ["DashboardStore", "safe_run_id", "summarize_event_gaps"]

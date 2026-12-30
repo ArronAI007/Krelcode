@@ -219,3 +219,79 @@ def test_outcome_dimensions_and_breakdowns_cover_task_agent_provider_model() -> 
     providers = serialized["breakdowns"]["provider"]
     assert isinstance(providers, list)
     assert providers
+
+
+def test_dashboard_store_aggregates_llm_latency_distribution(
+    tmp_path: Path,
+) -> None:
+    import json
+    from krelcode.core.layout import WorkspaceLayout
+    from krelcode.observability.models import EventEnvelope, RunManifest
+
+    layout = WorkspaceLayout.for_workspace(tmp_path)
+    run_dir = layout.observability_runs / "run-latency"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(json.dumps(RunManifest(
+        run_id="run-latency",
+        started_at=1.0,
+        workspace_root=str(tmp_path),
+        code_version="1",
+        provider="openai",
+        model="gpt-5",
+        run_mode="test",
+        permission_mode="default",
+        config_hash="c",
+        tool_catalog_hash="t",
+    ).to_dict()), encoding="utf-8")
+    lines = []
+    samples = (
+        ("openai", "gpt-5", 100.0, 25.0),
+        ("openai", "gpt-5", 200.0, 50.0),
+        ("openai", "gpt-5", 300.0, 75.0),
+        ("anthropic", "claude", 400.0, 100.0),
+        ("anthropic", "claude", 500.0, 125.0),
+    )
+    for index, (provider, model, duration_ms, ttft_ms) in enumerate(samples):
+        payload: dict[str, object] = {
+            "provider": provider,
+            "model": model,
+            "ttft_ms": ttft_ms,
+        }
+        if index == 0:
+            payload["started_at"] = 1.0
+            payload["finished_at"] = 1.1
+        else:
+            payload["total_duration_ms"] = duration_ms
+        envelope = EventEnvelope(
+            run_id="run-latency",
+            sequence=index + 1,
+            timestamp=1.0 + index,
+            kind="model",
+            name="llm_attempt_completed",
+            payload=payload,
+        )
+        lines.append(json.dumps(envelope.to_dict()))
+    (run_dir / "events.jsonl").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8")
+
+    payload = DashboardStore(tmp_path).llm_latency()
+    assert payload["total_attempts"] == 5
+    assert payload["latency"] == {
+        "count": 5,
+        "p50_ms": 300.0,
+        "p95_ms": 500.0,
+        "p99_ms": 500.0,
+    }
+    assert payload["ttft"] == {
+        "count": 5,
+        "p50_ms": 75.0,
+        "p95_ms": 125.0,
+        "p99_ms": 125.0,
+    }
+    assert payload["latency_p50_ms"] == 300.0
+    routes = payload["routes"]
+    assert isinstance(routes, list)
+    assert len(routes) == 2
+    openai = next(item for item in routes if item["provider"] == "openai")
+    assert openai["total_attempts"] == 3
+    assert openai["latency"]["p50_ms"] == 200.0

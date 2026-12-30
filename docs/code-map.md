@@ -397,3 +397,8 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `latency_p50_ms/latency_p95_ms/latency_p99_ms` 与 `ttft_*`；
 - Execution health 的 `ExecutionKindHealth` 已按 span 类型输出
   `duration_p50_ms/p95_ms/p99_ms`；测试见 `tests/test_gateway_routing_analytics.py`。
+
+- Web UI：`GET /api/v1/llm-latency` 聚合持久化 `llm_attempt_completed` 事件，
+  返回整体与 provider/model route 的 P50/P95/P99 latency 与 TTFT；SLO 面板新增
+  “LLM Call Latency · P50 / P95 / P99” 卡片，Execution Health 的 Span Health 也展示
+  P50/P95/P99。

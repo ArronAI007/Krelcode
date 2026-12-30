@@ -357,6 +357,58 @@ async function loadSLO() {
   }
 }
 
+async function loadLLMLatency() {
+  const root = $("llm-latency-summary");
+  const routesRoot = $("llm-latency-routes");
+  if (!root || !routesRoot) return;
+  const fmt = (value) => value === null || value === undefined
+    ? "—" : formatDuration(value);
+  try {
+    const payload = await fetchJSON("/api/v1/llm-latency");
+    const latency = payload.latency || {};
+    const ttft = payload.ttft || {};
+    root.replaceChildren();
+    root.className = "kv";
+    for (const [label, value] of [
+      ["Attempts", formatNumber(payload.total_attempts)],
+      ["Latency P50", fmt(latency.p50_ms)],
+      ["Latency P95", fmt(latency.p95_ms)],
+      ["Latency P99", fmt(latency.p99_ms)],
+      ["TTFT P50", fmt(ttft.p50_ms)],
+      ["TTFT P95", fmt(ttft.p95_ms)],
+      ["TTFT P99", fmt(ttft.p99_ms)],
+    ]) {
+      root.append(
+        make("span", "key", label),
+        make("strong", "value", value),
+      );
+    }
+    routesRoot.replaceChildren();
+    routesRoot.className = "mini-events";
+    const routes = payload.routes || [];
+    for (const route of routes) {
+      const routeLatency = route.latency || {};
+      const routeTtft = route.ttft || {};
+      routesRoot.append(make(
+        "div",
+        "mini-event",
+        `${route.provider}/${route.model} · n=${formatNumber(route.total_attempts)} · ` +
+        `latency P50 ${fmt(routeLatency.p50_ms)} · P95 ${fmt(routeLatency.p95_ms)} · P99 ${fmt(routeLatency.p99_ms)} · ` +
+        `TTFT P50 ${fmt(routeTtft.p50_ms)} · P95 ${fmt(routeTtft.p95_ms)} · P99 ${fmt(routeTtft.p99_ms)}`,
+      ));
+    }
+    if (!routes.length) {
+      routesRoot.className = "mini-events empty";
+      routesRoot.textContent = "暂无 route 延迟数据";
+    }
+  } catch (error) {
+    root.className = "kv empty";
+    root.textContent = "LLM 延迟加载失败";
+    routesRoot.className = "mini-events empty";
+    routesRoot.textContent = error.message;
+  }
+}
+
 // provider 与 model 任一缺失都不应渲染成 "/model" 或空串。
 function providerModelLabel(provider, model) {
   const name = [provider, model].filter(Boolean).join("/");
@@ -710,7 +762,7 @@ function renderHealth(health) {
     kindsRoot.append(make(
       "div",
       "mini-event",
-      `${item.kind} · ${item.span_count} spans · failed ${item.failed_count} · denied ${item.denied_count} · timeout ${item.timeout_count} · p95 ${formatDuration(item.duration_p95_ms)}`,
+      `${item.kind} · ${item.span_count} spans · failed ${item.failed_count} · denied ${item.denied_count} · timeout ${item.timeout_count} · p50 ${formatDuration(item.duration_p50_ms)} · p95 ${formatDuration(item.duration_p95_ms)} · p99 ${formatDuration(item.duration_p99_ms)}`,
     ));
   }
 }
@@ -1418,6 +1470,10 @@ function switchTab(name) {
     }
     loadTraceTree();
   }
+  if (name === "slo") {
+    loadSLO();
+    loadLLMLatency();
+  }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
   }
@@ -1485,7 +1541,7 @@ function bindUI() {
 async function init() {
   bindUI();
   await checkServer();
-  await Promise.all([loadRuns(), loadExperiments(), loadSLO()]);
+  await Promise.all([loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency()]);
   applyLocationState(true);
   window.addEventListener("hashchange", () => { applyLocationState(); });
   window.setInterval(loadRuns, 5000);
