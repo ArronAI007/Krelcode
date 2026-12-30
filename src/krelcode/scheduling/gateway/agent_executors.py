@@ -9,6 +9,29 @@ from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 
 
+def build_quota_executor(
+    executor: RuntimeTaskExecutorPort,
+    quota: Optional[GatewayQuotaPort],
+    *,
+    reservation_id: str = "",
+    on_settled: Optional[
+        Callable[[RuntimeTask, Optional[str], Optional[BaseException]], None]
+    ] = None,
+    bypass_wrapper: bool = False,
+) -> RuntimeTaskExecutorPort:
+    """Wrap with quota settlement unless the local fast path owns no wrapper."""
+    if bypass_wrapper and quota is None:
+        return executor
+    return _QuotaReleasingExecutor(
+        executor, quota,
+        reservation_id=reservation_id, on_settled=on_settled)
+
+
+def release_quota_wrapper(executor: RuntimeTaskExecutorPort) -> None:
+    if isinstance(executor, _QuotaReleasingExecutor):
+        executor.release()
+
+
 class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
     def __init__(
         self,

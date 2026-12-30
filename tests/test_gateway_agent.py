@@ -549,3 +549,40 @@ def test_agent_gateway_release_rollback_reports_task_residuals() -> None:
     assert snapshot.side_effects.committed == 1
     assert snapshot.side_effects.unknown == 1
     assert snapshot.budget.status == "unknown"
+
+
+def test_agent_gateway_local_mode_uses_direct_executor_fast_path() -> None:
+    executor = FakeExecutor()
+    runtime = FakeRuntime()
+    gateway = AgentGateway(
+        runtime,
+        default_executor=executor,
+        allowed_agents=("default",),
+        mode="local",
+    )
+    request = AgentGatewayRequest(
+        context=GatewayContext(
+            request_id="req-local",
+            turn_id="turn-local",
+            workspace_id="workspace-local",
+            agent_id="default",
+        ),
+        message="hello",
+        session_id="session-local",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="hello"),
+    )
+    result = asyncio.run(gateway.submit(request))
+    assert result.accepted
+    assert runtime.executor is executor
+
+    service_runtime = FakeRuntime()
+    service_gateway = AgentGateway(
+        service_runtime,
+        default_executor=executor,
+        allowed_agents=("default",),
+        mode="service",
+    )
+    service_result = asyncio.run(service_gateway.submit(request))
+    assert service_result.accepted
+    assert service_runtime.executor is not executor

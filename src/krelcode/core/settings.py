@@ -339,6 +339,7 @@ class PermissionsSettings:
 
 @dataclass(frozen=True)
 class GatewaySettings:
+    mode: str = "auto"
     budget: Mapping[str, object] = field(default_factory=dict)
     mcp_servers: Mapping[str, object] = field(default_factory=dict)
     mcp_routing_mode: str = ""
@@ -359,7 +360,12 @@ class GatewaySettings:
     ) -> "GatewaySettings":
         root = _mapping(data)
         r = _Reader("gateway", root, issues)
+        mode = r.text("mode", "auto").strip().lower()
+        if mode not in {"auto", "local", "service", "distributed"}:
+            issues.append(SettingsIssue("gateway", "mode", "auto|local|service|distributed", type(root.get("mode")).__name__))
+            mode = "auto"
         return cls(
+            mode=mode,
             budget=_mapping(r.raw("budget")),
             mcp_servers=_mapping(r.raw("mcp_servers")),
             mcp_routing_mode=r.text("mcp_routing_mode"),
@@ -719,11 +725,9 @@ class EventDeliverySettings:
 @dataclass(frozen=True)
 class Settings:
     """Typed view over the merged configuration.
-
     ``raw`` keeps the untouched mapping so a consumer that has not migrated yet
     still works; new code must use the typed sections instead.
     """
-
     raw: Mapping[str, object] = field(default_factory=dict)
     context: ContextSettings = field(default_factory=ContextSettings)
     memory: MemorySettings = field(default_factory=MemorySettings)
@@ -749,7 +753,6 @@ class Settings:
     event_delivery: EventDeliverySettings = field(
         default_factory=EventDeliverySettings)
     issues: Tuple[SettingsIssue, ...] = ()
-
     # -- construction ------------------------------------------------------
     @classmethod
     def from_config(cls, config: Mapping[str, object] | None) -> "Settings":
@@ -786,15 +789,12 @@ class Settings:
             issues=tuple(issues),
         )
         return settings
-
     # -- helpers -----------------------------------------------------------
     @property
     def clean(self) -> bool:
         return not self.issues
-
     def issue_texts(self) -> Tuple[str, ...]:
         return tuple(issue.as_text() for issue in self.issues)
-
     def section(self, name: str) -> Mapping[str, object]:
         """Raw section lookup for a consumer that has not migrated yet."""
         return _mapping(self.raw.get(name))

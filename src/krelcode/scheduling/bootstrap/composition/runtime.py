@@ -63,6 +63,7 @@ from krelcode.scheduling.subagent.limits import AgentQuota
 from krelcode.scheduling.subagent.sidechain import SidechainStore
 from .foundation import build_runtime_foundation
 from .providers import gateway_quota_of, offline_batch_runner_of
+from .gateways import resolve_gateway_mode
 from krelcode.decision.llm.cache import JsonBatchJobStore
 
 from .mcp import compose_mcp_config
@@ -468,6 +469,10 @@ async def build_loop(
             layout.tool_definition_trust),
     )
     loop.services.core.gateway_quota = gateway_quota_of(llm)
+    loop.services.core.gateway_mode = resolve_gateway_mode(
+        Settings.from_config(config).gateway.mode,
+        daemon=bool(getattr(args, "daemon_worker", False)),
+    )
     try:
         loop.services.core.offline_batch_runner = offline_batch_runner_of(
             llm,

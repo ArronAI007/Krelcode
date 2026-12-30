@@ -441,6 +441,10 @@ stale_cache_fallback = false         # 允许 L4：资源压力升级时可动�
 # progress_stagnant_plan_threshold = 4    # 计划不变 N 步判定无进展
 # progress_max_replans = 1          # 允许的 REPLAN 次数（缺省用 agent contract）
 
+[gateway]
+mode = "auto"                        # auto（CLI=local，daemon=service）| local | service | distributed
+                                     # local 关闭无配置 MCP 边界并跳过无配额 Agent 包装
+
 [gateway.quota]                       # 单用户进程级配额：LLM/MCP/Agent Gateway 共享
 enabled = true                       # false 关闭限流/配额（保留其他预算与重试）
 max_concurrent = 2                   # 全局并发中的同层预留上限

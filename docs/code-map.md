@@ -358,4 +358,7 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   未配置 MCP 的个人本地模式不包装 `MCPRuntime`，`/mcp reload` 新增配置后再补装；
 - 共享控制面统一复用：LLM/MCP/Agent 共享同一 `GatewayQuota`、metrics、audit、provider
   health、correlation；边缘 Channel/Environment Server 不进入核心 `GatewayLayer`；
-- 测试：`tests/test_gateway_organization.py`。
+- `gateway.mode`：`auto`（CLI `local` / daemon `service`）、`local`、`service`、`distributed`；
+  解析结果写入 `CoreRuntimeServices.gateway_mode`。`local` 下无配额、无 strict 审计的
+  `AgentGateway` 直接使用 route executor，不再套 quota wrapper；
+- 测试：`tests/test_gateway_organization.py`、`tests/test_gateway_agent.py`。

@@ -526,6 +526,7 @@ async def build_core_execution(
             quota=loop.services.core.gateway_quota),
         release_control=release_control,
         strict_policy=context.local_policy.enabled,
+        mode=loop.services.core.gateway_mode,
     )
     runtime.release_rollback = ReleaseRollbackOrchestrator(
         release_control,

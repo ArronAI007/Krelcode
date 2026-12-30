@@ -64,3 +64,34 @@ def test_bft_coordinator_is_exported_from_governance_facade() -> None:
     )
 
     assert Exported is ByzantineQuorumCoordinator
+
+
+def test_gateway_mode_settings_and_resolution() -> None:
+    from krelcode.core.settings import Settings
+
+    default = Settings.from_config({})
+    assert default.gateway.mode == "auto"
+
+    configured = Settings.from_config({"gateway": {"mode": "distributed"}})
+    assert configured.gateway.mode == "distributed"
+
+    invalid = Settings.from_config({"gateway": {"mode": "unknown"}})
+    assert invalid.gateway.mode == "auto"
+    assert any(
+        issue.section == "gateway" and issue.key == "mode"
+        for issue in invalid.issues
+    )
+
+    from krelcode.scheduling.bootstrap.composition.gateways import (
+        resolve_gateway_mode,
+    )
+
+    assert resolve_gateway_mode("auto", daemon=False) == "local"
+    assert resolve_gateway_mode("auto", daemon=True) == "service"
+    assert resolve_gateway_mode("distributed") == "distributed"
+    try:
+        resolve_gateway_mode("invalid")
+    except ValueError as exc:
+        assert "gateway.mode" in str(exc)
+    else:
+        raise AssertionError("invalid gateway mode must fail closed")

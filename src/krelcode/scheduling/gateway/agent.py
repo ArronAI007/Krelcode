@@ -51,9 +51,7 @@ from .runtime_metrics import build_task_runtime_metrics
 class AgentGatewayError(RuntimeError):
     """Base error for agent-task gateway execution."""
 # re-exported from .agent_executors (public surface preserved)
-from .agent_executors import (
-    _QuotaReleasingExecutor as _QuotaReleasingExecutor,
-)
+from .agent_executors import _QuotaReleasingExecutor as _QuotaReleasingExecutor, build_quota_executor as _build_quota_executor, release_quota_wrapper as _release_quota_wrapper
 class AgentGateway(AgentGatewayPort):
     """Task-scoped gateway over a production ``RuntimeTaskRuntimePort``.
     It does not assemble prompts, execute tools or inspect Sandbox internals.
@@ -82,6 +80,7 @@ class AgentGateway(AgentGatewayPort):
             GatewayDependencyMode.BEST_EFFORT),
         strict_policy: bool = False,
         metrics: Optional[object] = None,
+        mode: str = "service",
     ) -> None:
         self.runtime = runtime
         self.default_executor = default_executor
@@ -103,6 +102,9 @@ class AgentGateway(AgentGatewayPort):
         self.quota = quota
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
         self.strict_policy = bool(strict_policy)
+        self.mode = (mode or "service").strip().lower()
+        if self.mode not in {"local", "service", "distributed"}:
+            raise ValueError(f"未知 AgentGateway mode: {mode!r}")
         self.metrics = metrics
         self.dependency_policy = (
             dependency_policy
@@ -438,27 +440,22 @@ class AgentGateway(AgentGatewayPort):
                 "agent_contract_id": contract.contract_id,
             },
         )
-        executor = _QuotaReleasingExecutor(
+        reservation_id = str(reserved.metadata.get("reservation_id") or "")
+        executor = _build_quota_executor(
             route.executor,
             self.quota,
-            reservation_id=str(
-                reserved.metadata.get("reservation_id") or ""),
-            on_settled=lambda task, result, error: (
-                self._audit_execution_settled_safe(
-                    request,
-                    route.name,
-                    task,
-                    result,
-                    error,
-                    reservation_id=str(
-                        reserved.metadata.get("reservation_id") or ""),
-                )
-            ),
+            reservation_id=reservation_id,
+            bypass_wrapper=(self.mode == "local" and self.quota is None
+                and isinstance(self.audit, NullGatewayAudit)
+                and not self.strict_policy),
+            on_settled=lambda task, result, error: self._audit_execution_settled_safe(
+                request, route.name, task, result, error,
+                reservation_id=reservation_id),
         )
         try:
             handle = self.runtime.submit(task, executor)
         except Exception as exc:
-            executor.release()
+            _release_quota_wrapper(executor)
             rejected = GatewayDecision(
                 layer=GatewayLayer.AGENT,
                 allowed=False,

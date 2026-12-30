@@ -28,6 +28,20 @@ from krelcode.execution.tools.runtime.execution import LocalToolRuntime, MCPRunt
 from krelcode.execution.tools.runtime.router import ExecutionRuntimeRouter
 
 
+GATEWAY_MODES = ("auto", "local", "service", "distributed")
+
+
+def resolve_gateway_mode(mode: str, *, daemon: bool = False) -> str:
+    """Resolve ``gateway.mode``; ``auto`` is local for CLI and service in daemon."""
+    normalized = (mode or "auto").strip().lower()
+    if normalized == "auto":
+        return "service" if daemon else "local"
+    if normalized not in GATEWAY_MODES:
+        raise ValueError(
+            f"未知 gateway.mode={mode!r}；可用: {', '.join(GATEWAY_MODES)}")
+    return normalized
+
+
 def mcp_gateway_required(
     *,
     policy_enforced: bool,
@@ -191,6 +205,7 @@ def install_agent_gateway(
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
     strict_policy: bool = False,
+    mode: str = "service",
 ) -> AgentGateway:
     """Expose the production task-admission gateway in the runtime graph."""
     return AgentGateway(
@@ -212,6 +227,7 @@ def install_agent_gateway(
         sandbox_binding=sandbox_binding,
         dependency_mode=dependency_mode,
         strict_policy=strict_policy,
+        mode=mode,
     )
 
 
@@ -231,4 +247,5 @@ __all__ = [
     "install_agent_gateway",
     "mcp_gateway_required",
     "install_mcp_gateway",
+    "resolve_gateway_mode",
 ]

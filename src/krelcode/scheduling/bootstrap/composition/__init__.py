@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         install_strict_mcp_gateway as install_strict_mcp_gateway,
         install_mcp_gateway as install_mcp_gateway,
         mcp_gateway_required as mcp_gateway_required,
+        resolve_gateway_mode as resolve_gateway_mode,
     )
     from .graph import (
         CoreRuntime as CoreRuntime,
@@ -80,6 +81,7 @@ _EXPORTS = {
     "install_strict_mcp_gateway": ".gateways",
     "install_mcp_gateway": ".gateways",
     "mcp_gateway_required": ".gateways",
+    "resolve_gateway_mode": ".gateways",
     "build_custom_command_manager": ".extensions",
     "build_plugin_manager": ".extensions",
     "build_skill_manager": ".extensions",
