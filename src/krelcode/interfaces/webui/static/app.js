@@ -487,6 +487,99 @@ async function loadReliability() {
   }
 }
 
+async function loadTokenBudget() {
+  const summaryRoot = $("token-budget-summary");
+  const alertsRoot = $("token-budget-alerts");
+  const windowsRoot = $("token-budget-windows");
+  const tasksRoot = $("token-budget-tasks");
+  const agentsRoot = $("token-budget-agents");
+  if (!summaryRoot || !alertsRoot || !windowsRoot || !tasksRoot || !agentsRoot) return;
+  const formatPct = (value) => value === null || value === undefined
+    ? "—" : `${(Number(value || 0) * 100).toFixed(1)}%`;
+  const renderBuckets = (root, items, label) => {
+    root.replaceChildren();
+    root.className = items.length ? "mini-events" : "mini-events empty";
+    if (!items.length) {
+      root.textContent = `暂无${label}消耗`;
+      return;
+    }
+    for (const item of items) {
+      const budget = item.budget_tokens > 0
+        ? ` · budget ${formatNumber(item.budget_tokens)} (${formatPct(item.utilization)})`
+        : "";
+      root.append(make(
+        "div",
+        "mini-event",
+        `${item.key} · ${formatNumber(item.total_tokens)} tok · ` +
+        `in ${formatNumber(item.input_tokens)} / out ${formatNumber(item.output_tokens)} · ` +
+        `$${Number(item.cost_usd || 0).toFixed(4)}${budget}`,
+      ));
+    }
+  };
+  try {
+    const payload = await fetchJSON("/api/v1/token-budget");
+    summaryRoot.replaceChildren();
+    summaryRoot.className = "kv";
+    for (const [label, value] of [
+      ["Total tokens", formatNumber(payload.total_tokens)],
+      ["Input tokens", formatNumber(payload.input_tokens)],
+      ["Output tokens", formatNumber(payload.output_tokens)],
+      ["Cache read / write", `${formatNumber(payload.cache_read_tokens)} / ${formatNumber(payload.cache_creation_tokens)}`],
+      ["Cost", `$${Number(payload.cost_usd || 0).toFixed(4)}`],
+      ["Attempts", formatNumber(payload.attempts)],
+      ["Healthy", payload.healthy ? "yes" : "no"],
+    ]) {
+      summaryRoot.append(
+        make("span", "key", label),
+        make("strong", "value", value),
+      );
+    }
+    const alerts = payload.alerts || [];
+    alertsRoot.replaceChildren();
+    alertsRoot.className = alerts.length ? "mini-events" : "mini-events empty";
+    for (const alert of alerts) {
+      alertsRoot.append(make(
+        "div",
+        "mini-event",
+        `${alert.severity}: [${alert.scope}/${alert.key}] ${alert.message}`,
+      ));
+    }
+    if (!alerts.length) alertsRoot.textContent = "暂无预算告警";
+
+    const windows = payload.windows || [];
+    windowsRoot.replaceChildren();
+    windowsRoot.className = windows.length ? "mini-events" : "mini-events empty";
+    for (const window of windows) {
+      const budget = window.budget_tokens > 0
+        ? ` / ${formatNumber(window.budget_tokens)} (${formatPct(window.utilization)})`
+        : " / untracked";
+      windowsRoot.append(make(
+        "div",
+        "mini-event",
+        `${window.name} (${formatNumber(window.seconds)}s) · ` +
+        `${formatNumber(window.total_tokens)} tok${budget} · ` +
+        `in ${formatNumber(window.input_tokens)} / out ${formatNumber(window.output_tokens)} · ` +
+        `${window.status}`,
+      ));
+    }
+    if (!windows.length) windowsRoot.textContent = "暂无窗口统计";
+
+    renderBuckets(tasksRoot, payload.tasks || [], "任务");
+    renderBuckets(agentsRoot, payload.agents || [], " Agent ");
+  } catch (error) {
+    summaryRoot.className = "kv empty";
+    summaryRoot.textContent = "Token 预算加载失败";
+    alertsRoot.className = "mini-events empty";
+    alertsRoot.textContent = error.message;
+    windowsRoot.className = "mini-events empty";
+    windowsRoot.textContent = "—";
+    tasksRoot.className = "mini-events empty";
+    tasksRoot.textContent = "—";
+    agentsRoot.className = "mini-events empty";
+    agentsRoot.textContent = "—";
+  }
+}
+
 // provider 与 model 任一缺失都不应渲染成 "/model" 或空串。
 function providerModelLabel(provider, model) {
   const name = [provider, model].filter(Boolean).join("/");
@@ -1552,6 +1645,7 @@ function switchTab(name) {
     loadSLO();
     loadLLMLatency();
     loadReliability();
+    loadTokenBudget();
   }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
@@ -1622,11 +1716,12 @@ async function init() {
   await checkServer();
   await Promise.all([
     loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency(),
-    loadReliability(),
+    loadReliability(), loadTokenBudget(),
   ]);
   applyLocationState(true);
   window.addEventListener("hashchange", () => { applyLocationState(); });
   window.setInterval(loadRuns, 5000);
+  window.setInterval(loadTokenBudget, 15000);
   window.setInterval(checkServer, 15000);
 }
 

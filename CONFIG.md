@@ -761,6 +761,27 @@ error_budget_window_seconds = 2592000
 # name = "fast"; short_window_seconds = 300; long_window_seconds = 3600
 # burn_rate = 14.4; severity = "critical"
 #
+# Token 消耗追踪与预算告警（按 task / agent / 时间窗口）：
+[observability.token_budget]
+enabled = true                       # false 仅统计、不产生预算/速率告警
+warning_ratio = 0.80                 # 达到预算该比例触发 warning
+critical_ratio = 0.95                # 达到预算该比例触发 critical
+task_budget_tokens = 0               # 单任务累计 token 预算；0 不限
+agent_budget_tokens = 0              # 单 agent 累计 token 预算；0 不限
+window_budget_tokens = 0             # 未单独配置 budget_tokens 的窗口使用该默认值；0 不限
+rate_spike_multiplier = 3.0          # 近 rate_window 速率超过基线速率该倍数触发告警
+rate_spike_min_tokens = 1000         # 速率告警最小 token 样本
+rate_window_seconds = 60             # 当前速率窗口
+baseline_window_seconds = 3600       # 基线速率窗口（紧邻当前窗口之前）
+# 自定义窗口（也可使用 [[observability.token_budget.windows]] 表）：
+# windows = [
+#   { name = "1m", seconds = 60, budget_tokens = 0 },
+#   { name = "5m", seconds = 300, budget_tokens = 0 },
+#   { name = "1h", seconds = 3600, budget_tokens = 0 },
+#   { name = "24h", seconds = 86400, budget_tokens = 0 },
+# ]
+# Web UI 通过 GET /api/v1/token-budget 展示总量、窗口、task/agent 排行与告警。
+
 # 告警通知/升级路由（默认 local 写入 slo-notifications.jsonl；webhook 用标准库 POST）：
 # [[observability.slo.routes]]
 # route_id = "pager"

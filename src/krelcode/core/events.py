@@ -163,6 +163,9 @@ class LLMAttemptCompleted(AgentEvent):
     provider_request_id: str = ""
     upstream_http_status: int = 0
     failure_origin: str = ""
+    agent_id: str = ""
+    task_id: str = ""
+    task_type: str = ""
 
 @dataclass(frozen=True)
 class ModelRouteSelected(AgentEvent):

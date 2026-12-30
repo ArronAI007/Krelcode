@@ -41,11 +41,16 @@ from krelcode.observability.metrics import (
     SLOThresholds,
 )
 from krelcode.observability.retention import load_slo_alert_state
-from krelcode.observability.settings import SLOConfig
+from krelcode.observability.settings import SLOConfig, TokenBudgetConfig
+from krelcode.observability.cost_governance import (
+    build_token_budget_report,
+    token_usage_records_from_events,
+)
 from krelcode.observability.outcomes import (
     OutcomeEvaluator,
     OutcomeStore,
 )
+from krelcode.contracts.cost_governance import TokenUsageRecord
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.audit import AuditEntityQuery
 
@@ -86,6 +91,7 @@ class DashboardStore:
         *,
         slo_thresholds: SLOThresholds | None = None,
         slo_config: SLOConfig | None = None,
+        token_budget_config: TokenBudgetConfig | None = None,
         audit_path: Path | None = None,
         audit_reader: AuditRecordReaderPort | None = None,
     ) -> None:
@@ -114,6 +120,8 @@ class DashboardStore:
             resolved_config.thresholds,
             ruleset=resolved_config.ruleset,
         )
+        self.token_budget_config = (
+            token_budget_config or TokenBudgetConfig())
         self._visible_output_lock = threading.Lock()
 
     def list_runs(self, *, limit: int = 200) -> list[dict[str, object]]:
@@ -307,6 +315,20 @@ class DashboardStore:
             report,
             thresholds=self.slo_config.thresholds,
         ).to_dict()
+
+    def token_budget(self, *, now: float | None = None) -> dict[str, object]:
+        """Aggregate token consumption and evaluate budget/rate alerts."""
+        records: list[TokenUsageRecord] = []
+        for summary in self.list_runs(limit=1_000):
+            run_id = str(summary.get("run_id") or "")
+            if not run_id:
+                continue
+            records.extend(token_usage_records_from_events(
+                self.events_after(run_id, 0, limit=50_000),
+                run_id=run_id,
+            ))
+        return build_token_budget_report(
+            records, self.token_budget_config, now=now).to_dict()
 
     def llm_latency(self, *, limit_runs: int = 1_000) -> dict[str, object]:
         """Aggregate per-attempt LLM latency percentiles from persisted runs."""

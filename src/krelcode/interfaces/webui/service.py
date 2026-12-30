@@ -15,7 +15,7 @@ from typing import Callable, Mapping, Optional, TypedDict
 from .server import DashboardHTTPServer
 from .store import DashboardStore
 from krelcode.observability.metrics import SLOThresholds, thresholds_from_mapping
-from krelcode.observability.settings import SLOConfig
+from krelcode.observability.settings import SLOConfig, TokenBudgetConfig
 
 
 def _str_tuple(value: object) -> tuple[str, ...]:
@@ -51,6 +51,8 @@ class WebUIOptions:
     failure_bundle_keys: tuple[str, ...] = ()
     slo_thresholds: SLOThresholds = field(default_factory=SLOThresholds)
     slo_config: SLOConfig = field(default_factory=SLOConfig)
+    token_budget_config: TokenBudgetConfig = field(
+        default_factory=TokenBudgetConfig)
 
     @classmethod
     def from_args_and_config(
@@ -80,6 +82,9 @@ class WebUIOptions:
         slo = observability_raw.get("slo")
         slo_config = SLOConfig.from_mapping(
             slo if isinstance(slo, Mapping) else {})
+        token_budget = observability_raw.get("token_budget")
+        token_budget_config = TokenBudgetConfig.from_mapping(
+            token_budget if isinstance(token_budget, Mapping) else {})
         return cls(
             enabled=enabled,
             host=str(raw.get("host") or "127.0.0.1"),
@@ -89,6 +94,7 @@ class WebUIOptions:
             failure_bundle_keys=_str_tuple(raw.get("failure_bundle_keys")),
             slo_thresholds=slo_config.thresholds,
             slo_config=slo_config,
+            token_budget_config=token_budget_config,
         )
 
 
@@ -129,6 +135,7 @@ class WebUIService:
             self.workspace_root,
             slo_thresholds=self.options.slo_thresholds,
             slo_config=self.options.slo_config,
+            token_budget_config=self.options.token_budget_config,
             audit_path=audit_path,
             audit_reader=audit_reader,  # type: ignore[arg-type]
         )

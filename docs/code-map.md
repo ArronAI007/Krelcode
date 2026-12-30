@@ -403,6 +403,16 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   “LLM Call Latency · P50 / P95 / P99” 卡片，Execution Health 的 Span Health 也展示
   P50/P95/P99。
 
+- Token 消耗与预算告警：
+  - `contracts/cost_governance.py` 定义 `TokenUsageRecord / TokenBudgetAlert /
+    TokenUsageBucket / TokenWindowUsage / TokenBudgetReport`；
+  - `observability/settings.py::TokenBudgetConfig` 支持 task/agent/window 预算、
+    warning/critical 比例、速率异常窗口与倍数；
+  - `observability/cost_governance.py::build_token_budget_report()` 聚合 task /
+    agent / 时间窗口 token 消耗，并在接近预算或速率异常升高时产生告警；
+  - `DashboardStore.token_budget()` 从持久化 `llm_attempt_completed` 事件构造用量，
+    `GET /api/v1/token-budget` 返回；Web UI SLO 面板展示总量、窗口、task/agent
+    消耗和告警，并每 15s 刷新；
 - Web UI SLO 面板新增 `Agent Reliability · Unified Scorecard` 与
   `Success Rate by Dimension`：展示整体可靠性分数/等级/告警，以及按
   `task_family / agent_id / agent_role / provider / model` 的样本数、

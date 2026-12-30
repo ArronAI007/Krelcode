@@ -213,6 +213,136 @@ class SLOConfig:
         }
 
 
+@dataclass(frozen=True)
+class TokenBudgetWindowConfig:
+    name: str = "1h"
+    seconds: float = 3_600.0
+    budget_tokens: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "name", str(self.name or "window").strip() or "window")
+        object.__setattr__(
+            self, "seconds", max(1.0, float(self.seconds or 3_600.0)))
+        object.__setattr__(
+            self, "budget_tokens",
+            max(0, int(self.budget_tokens or 0)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "seconds": self.seconds,
+            "budget_tokens": self.budget_tokens,
+        }
+
+
+DEFAULT_TOKEN_BUDGET_WINDOWS: tuple[TokenBudgetWindowConfig, ...] = (
+    TokenBudgetWindowConfig("1m", 60.0),
+    TokenBudgetWindowConfig("5m", 300.0),
+    TokenBudgetWindowConfig("1h", 3_600.0),
+    TokenBudgetWindowConfig("24h", 86_400.0),
+)
+
+
+@dataclass(frozen=True)
+class TokenBudgetConfig:
+    enabled: bool = True
+    warning_ratio: float = 0.80
+    critical_ratio: float = 0.95
+    task_budget_tokens: int = 0
+    agent_budget_tokens: int = 0
+    window_budget_tokens: int = 0
+    rate_spike_multiplier: float = 3.0
+    rate_spike_min_tokens: int = 1_000
+    rate_window_seconds: float = 60.0
+    baseline_window_seconds: float = 3_600.0
+    windows: tuple[TokenBudgetWindowConfig, ...] = (
+        DEFAULT_TOKEN_BUDGET_WINDOWS)
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "TokenBudgetConfig":
+        section = raw if isinstance(raw, Mapping) else {}
+        warning = _bounded_float(
+            section.get("warning_ratio"), 0.80, 0.0, 1.0)
+        critical = _bounded_float(
+            section.get("critical_ratio"), 0.95, 0.0, 1.0)
+        if critical < warning:
+            critical = warning
+        window_default = _bounded_int(
+            section.get("window_budget_tokens"), 0, 0, 1_000_000_000_000)
+        raw_windows = section.get("windows")
+        windows: list[TokenBudgetWindowConfig] = []
+        if isinstance(raw_windows, (list, tuple)):
+            for index, item in enumerate(raw_windows):
+                if not isinstance(item, Mapping):
+                    continue
+                name = str(item.get("name") or f"window-{index + 1}").strip()
+                seconds = _bounded_float(
+                    item.get("seconds"), 3_600.0, 1.0, 31_536_000.0)
+                budget = _bounded_int(
+                    item.get("budget_tokens"),
+                    window_default,
+                    0,
+                    1_000_000_000_000,
+                )
+                windows.append(TokenBudgetWindowConfig(
+                    name=name or f"window-{index + 1}",
+                    seconds=seconds,
+                    budget_tokens=budget,
+                ))
+        if not windows:
+            windows = [
+                TokenBudgetWindowConfig(
+                    item.name,
+                    item.seconds,
+                    item.budget_tokens or window_default,
+                )
+                for item in DEFAULT_TOKEN_BUDGET_WINDOWS
+            ]
+        rate_window = _bounded_float(
+            section.get("rate_window_seconds"), 60.0, 1.0, 86_400.0)
+        baseline_window = _bounded_float(
+            section.get("baseline_window_seconds"), 3_600.0, 1.0, 604_800.0)
+        if baseline_window < rate_window:
+            baseline_window = rate_window
+        return cls(
+            enabled=_bool(section.get("enabled"), True),
+            warning_ratio=warning,
+            critical_ratio=critical,
+            task_budget_tokens=_bounded_int(
+                section.get("task_budget_tokens"), 0, 0, 1_000_000_000_000),
+            agent_budget_tokens=_bounded_int(
+                section.get("agent_budget_tokens"), 0, 0, 1_000_000_000_000),
+            window_budget_tokens=window_default,
+            rate_spike_multiplier=_bounded_float(
+                section.get("rate_spike_multiplier"), 3.0, 1.0, 1_000.0),
+            rate_spike_min_tokens=_bounded_int(
+                section.get("rate_spike_min_tokens"),
+                1_000,
+                0,
+                1_000_000_000_000,
+            ),
+            rate_window_seconds=rate_window,
+            baseline_window_seconds=baseline_window,
+            windows=tuple(windows),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "enabled": self.enabled,
+            "warning_ratio": self.warning_ratio,
+            "critical_ratio": self.critical_ratio,
+            "task_budget_tokens": self.task_budget_tokens,
+            "agent_budget_tokens": self.agent_budget_tokens,
+            "window_budget_tokens": self.window_budget_tokens,
+            "rate_spike_multiplier": self.rate_spike_multiplier,
+            "rate_spike_min_tokens": self.rate_spike_min_tokens,
+            "rate_window_seconds": self.rate_window_seconds,
+            "baseline_window_seconds": self.baseline_window_seconds,
+            "windows": [item.to_dict() for item in self.windows],
+        }
+
+
 class SLONotifier:
     """Durable local notification log + optional webhook fan-out."""
 
@@ -408,8 +538,11 @@ def _bounded_float(
 
 
 __all__ = [
+    "DEFAULT_TOKEN_BUDGET_WINDOWS",
     "ObservabilityOptions",
     "SLOAlertRoute",
     "SLOConfig",
     "SLONotifier",
+    "TokenBudgetConfig",
+    "TokenBudgetWindowConfig",
 ]

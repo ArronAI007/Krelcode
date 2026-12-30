@@ -382,6 +382,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/llm-latency":
                 self._send_json(self.dashboard.store.llm_latency())
                 return
+            if path == "/api/v1/token-budget":
+                self._send_json(self.dashboard.store.token_budget())
+                return
             if path == "/api/v1/experiments/active":
                 profile_path = self.dashboard.store.profile_path
                 profile = (

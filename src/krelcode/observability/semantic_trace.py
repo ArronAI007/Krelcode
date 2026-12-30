@@ -248,7 +248,7 @@ class _Builder:
                     "normal_finished_at", "price_version", "error_kind",
                     "provider_request_id", "upstream_http_status",
                     "failure_origin", "recovery_action", "termination",
-                    "step_id",
+                    "step_id", "agent_id", "task_id", "task_type",
                 )
                 if key in payload
             },
