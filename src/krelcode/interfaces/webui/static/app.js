@@ -487,6 +487,79 @@ async function loadReliability() {
   }
 }
 
+async function loadLoopDepth() {
+  const summaryRoot = $("loop-depth-summary");
+  const phasesRoot = $("loop-depth-phases");
+  if (!summaryRoot || !phasesRoot) return;
+  const fmt = (value) => value === null || value === undefined
+    ? "—" : Number(value).toFixed(2);
+  try {
+    const payload = await fetchJSON("/api/v1/loop-depth");
+    summaryRoot.replaceChildren();
+    summaryRoot.className = "kv";
+    for (const [label, value] of [
+      ["Runs", formatNumber(payload.runs)],
+      ["Total steps", formatNumber(payload.total_steps)],
+      ["Average depth", fmt(payload.average_depth)],
+      ["Max depth", formatNumber(payload.max_depth)],
+      ["P50 depth", fmt(payload.p50_depth)],
+      ["P95 depth", fmt(payload.p95_depth)],
+      ["P99 depth", fmt(payload.p99_depth)],
+      ["Phase transitions", formatNumber(payload.phase_transitions)],
+      ["Max-steps hits", formatNumber(payload.max_steps_hits)],
+    ]) {
+      summaryRoot.append(
+        make("span", "key", label),
+        make("strong", "value", value),
+      );
+    }
+    const phases = Object.entries(payload.phase_counts || {});
+    phasesRoot.replaceChildren();
+    phasesRoot.className = phases.length
+      ? "mini-events" : "mini-events empty";
+    for (const [phase, count] of phases) {
+      phasesRoot.append(make("div", "mini-event", `${phase} · ${formatNumber(count)}`));
+    }
+    if (!phases.length) phasesRoot.textContent = "暂无阶段转场";
+  } catch (error) {
+    summaryRoot.className = "kv empty";
+    summaryRoot.textContent = "循环深度加载失败";
+    phasesRoot.className = "mini-events empty";
+    phasesRoot.textContent = error.message;
+  }
+}
+
+async function loadCircuitBreakers() {
+  const root = $("circuit-breaker-summary");
+  if (!root) return;
+  try {
+    const payload = await fetchJSON("/api/v1/circuit-breakers");
+    const items = payload.circuit_breakers || [];
+    root.replaceChildren();
+    root.className = items.length ? "mini-events" : "mini-events empty";
+    for (const item of items) {
+      const retry = Number(item.retry_after_seconds || 0);
+      root.append(make(
+        "div",
+        "mini-event",
+        `[${item.scope || "breaker"}] ${item.key || "-"} · ${item.state || "unknown"} · ` +
+        `failures ${formatNumber(item.consecutive_failures)}/${formatNumber(item.attempts)}` +
+        ` · success ${formatNumber(item.successes)}` +
+        (retry > 0 ? ` · retry_after ${retry.toFixed(1)}s` : "") +
+        (item.error ? ` · ${item.error}` : ""),
+      ));
+    }
+    if (!items.length) {
+      root.textContent = payload.live
+        ? "当前无已观测熔断器"
+        : "暂无实时熔断状态（仅 Web UI 只读模式）";
+    }
+  } catch (error) {
+    root.className = "mini-events empty";
+    root.textContent = error.message;
+  }
+}
+
 async function loadRetryRates() {
   const summaryRoot = $("retry-rate-summary");
   const scopesRoot = $("retry-rate-scopes");
@@ -1752,6 +1825,8 @@ function switchTab(name) {
     loadTokenBudget();
     loadErrorRates();
     loadRetryRates();
+    loadLoopDepth();
+    loadCircuitBreakers();
   }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
@@ -1823,6 +1898,7 @@ async function init() {
   await Promise.all([
     loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency(),
     loadReliability(), loadTokenBudget(), loadErrorRates(), loadRetryRates(),
+    loadLoopDepth(), loadCircuitBreakers(),
   ]);
   applyLocationState(true);
   window.addEventListener("hashchange", () => { applyLocationState(); });
@@ -1830,6 +1906,8 @@ async function init() {
   window.setInterval(loadTokenBudget, 15000);
   window.setInterval(loadErrorRates, 15000);
   window.setInterval(loadRetryRates, 15000);
+  window.setInterval(loadLoopDepth, 15000);
+  window.setInterval(loadCircuitBreakers, 15000);
   window.setInterval(checkServer, 15000);
 }
 

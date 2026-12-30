@@ -49,7 +49,10 @@ from .retention import (
 )
 from .settings import SLOAlertRoute, SLOConfig, SLONotifier
 from .semantic_trace import build_semantic_trace
-from .tool_diagnostics import build_tool_execution_diagnosis
+from .tool_diagnostics import (
+    build_loop_depth_report,
+    build_tool_execution_diagnosis,
+)
 from .tool_sandbox_metrics import ToolSandboxMetricRecorder
 
 __all__ = [
@@ -90,6 +93,7 @@ __all__ = [
     "ToolSandboxMetricRecorder",
     "build_agent_reliability_report",
     "build_error_rate_report",
+    "build_loop_depth_report",
     "build_retry_rate_report",
     "build_execution_health",
     "load_slo_alert_state",

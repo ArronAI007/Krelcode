@@ -34,6 +34,7 @@ from krelcode.observability.execution_health import (
     build_session_usage,
 )
 from krelcode.observability.tool_diagnostics import (
+    build_loop_depth_report,
     build_tool_execution_diagnosis,
 )
 from krelcode.observability.metrics import (
@@ -317,6 +318,16 @@ class DashboardStore:
             report,
             thresholds=self.slo_config.thresholds,
         ).to_dict()
+
+    def loop_depth(self) -> dict[str, object]:
+        """Aggregate agent loop step depth and phase transitions."""
+        events: list[EventEnvelope] = []
+        for summary in self.list_runs(limit=1_000):
+            run_id = str(summary.get("run_id") or "")
+            if not run_id:
+                continue
+            events.extend(self.events_after(run_id, 0, limit=50_000))
+        return build_loop_depth_report(events).to_dict()
 
     def retry_rates(self) -> dict[str, object]:
         """Compute LLM/tool retry rate and retry success rate."""
@@ -753,15 +764,11 @@ def _float(value: object) -> float:
     if isinstance(value, (int, float)):
         return float(value)
     return 0.0
-
-
 def _run_task_id(events: Iterable[EventEnvelope]) -> str:
     for event in events:
         if event.name == "run_started":
             return str(event.payload.get("task_id") or "")
     return ""
-
-
 def summarize_event_gaps(events: Iterable[EventEnvelope]) -> int:
     gaps = 0
     expected = 1
@@ -770,8 +777,6 @@ def summarize_event_gaps(events: Iterable[EventEnvelope]) -> int:
             gaps += 1
         expected = event.sequence + 1
     return gaps
-
-
 def _percentile(values: Iterable[float], fraction: float) -> float | None:
     ordered = sorted(float(item) for item in values)
     if not ordered:
@@ -781,8 +786,6 @@ def _percentile(values: Iterable[float], fraction: float) -> float | None:
         max(0, math.ceil(fraction * len(ordered)) - 1),
     )
     return round(ordered[index], 3)
-
-
 def _latency_distribution(
     values: Iterable[float],
 ) -> dict[str, int | float | None]:
@@ -793,6 +796,5 @@ def _latency_distribution(
         "p95_ms": _percentile(items, 0.95),
         "p99_ms": _percentile(items, 0.99),
     }
-
 
 __all__ = ["DashboardStore", "safe_run_id", "summarize_event_gaps"]

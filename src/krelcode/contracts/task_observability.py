@@ -654,6 +654,59 @@ class RetryRateReport:
         }
 
 
+@dataclass(frozen=True)
+class LoopDepthReport:
+    runs: int = 0
+    total_steps: int = 0
+    average_depth: float = 0.0
+    max_depth: int = 0
+    p50_depth: float = 0.0
+    p95_depth: float = 0.0
+    p99_depth: float = 0.0
+    phase_transitions: int = 0
+    max_steps_hits: int = 0
+    phase_counts: Mapping[str, int] = field(default_factory=dict)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "runs", "total_steps", "max_depth", "phase_transitions",
+            "max_steps_hits",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name) or 0)))
+        for name in (
+            "average_depth", "p50_depth", "p95_depth", "p99_depth",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name) or 0.0)))
+        object.__setattr__(
+            self,
+            "phase_counts",
+            MappingProxyType({
+                str(key): max(0, int(value or 0))
+                for key, value in self.phase_counts.items()
+            }),
+        )
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "runs": self.runs,
+            "total_steps": self.total_steps,
+            "average_depth": self.average_depth,
+            "max_depth": self.max_depth,
+            "p50_depth": self.p50_depth,
+            "p95_depth": self.p95_depth,
+            "p99_depth": self.p99_depth,
+            "phase_transitions": self.phase_transitions,
+            "max_steps_hits": self.max_steps_hits,
+            "phase_counts": dict(self.phase_counts),
+            "metadata": dict(self.metadata),
+        }
+
+
 class TaskCostSummaryPort(Protocol):
     def summarize(self, business_task_id: str) -> TaskCostSummary: ...
 
@@ -661,6 +714,7 @@ class TaskCostSummaryPort(Protocol):
 __all__ = [
     "ErrorRateCategory",
     "ErrorRateReport",
+    "LoopDepthReport",
     "RetryRateReport",
     "TaskCostComponent",
     "TaskCostEntry",

@@ -110,6 +110,9 @@ class LocalProviderHealth(ProviderHealthPort):
     def circuit_snapshot(self, provider: str) -> CircuitBreakerSnapshot:
         return self._breaker.snapshot(_name(provider))
 
+    def snapshots(self) -> tuple[CircuitBreakerSnapshot, ...]:
+        return self._breaker.snapshots()
+
 
 def _name(provider: str) -> str:
     return str(provider or "").strip()

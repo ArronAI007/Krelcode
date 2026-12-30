@@ -16,6 +16,7 @@ from krelcode.contracts.tool_execution import (
 from krelcode.core.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerConfig,
+    CircuitBreakerSnapshot,
 )
 from .execution import (
     LocalToolRuntime,
@@ -48,6 +49,9 @@ class ExecutionRuntimeRouter:
             ToolExecutionRuntime.SANDBOX: SandboxRuntime(resolver),
             ToolExecutionRuntime.REMOTE: RemoteRuntime(resolver),
         })
+
+    def breaker_snapshots(self) -> tuple[CircuitBreakerSnapshot, ...]:
+        return self.breaker.snapshots()
 
     def supports(self, intent: ToolIntent) -> bool:
         runtime = self._runtimes.get(intent.runtime)

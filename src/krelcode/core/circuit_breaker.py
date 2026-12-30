@@ -107,6 +107,28 @@ class CircuitBreakerSnapshot:
     window_failures: int = 0
 
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "key": self.key,
+            "state": CircuitState(self.state).value,
+            "consecutive_failures": self.consecutive_failures,
+            "attempts": self.attempts,
+            "successes": self.successes,
+            "failures": self.failures,
+            "total_latency_ms": self.total_latency_ms,
+            "opened_at": self.opened_at,
+            "open_until": self.open_until,
+            "retry_after_seconds": self.retry_after_seconds,
+            "effective_recovery_timeout": self.effective_recovery_timeout,
+            "consecutive_opens": self.consecutive_opens,
+            "half_open_in_flight": self.half_open_in_flight,
+            "half_open_successes": self.half_open_successes,
+            "last_observed_at": self.last_observed_at,
+            "window_attempts": self.window_attempts,
+            "window_failures": self.window_failures,
+        }
+
+
 @dataclass
 class _BreakerState:
     state: CircuitState = CircuitState.CLOSED
@@ -244,6 +266,11 @@ class CircuitBreaker:
                 window_attempts=len(state.window),
                 window_failures=window_failures,
             )
+
+    def snapshots(self) -> tuple[CircuitBreakerSnapshot, ...]:
+        with self._lock:
+            keys = sorted(self._states)
+        return tuple(self.snapshot(key) for key in keys)
 
     # -- 结果记录 ----------------------------------------------------------
     def record_success(

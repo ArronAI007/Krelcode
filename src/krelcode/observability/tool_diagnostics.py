@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
 from ..contracts.tool import ToolExecutionRuntime
+from ..contracts.task_observability import LoopDepthReport
 from ..contracts.tool_diagnostics import (
     CommandTerminationFacts,
     EnvironmentStageFact,
@@ -17,7 +18,7 @@ from ..contracts.tool_diagnostics import (
     ToolExecutionDiagnosisReport,
     ToolExecutionTiming,
 )
-from .health_stats import sequence_gaps
+from .health_stats import _percentile, sequence_gaps
 from .models import EventEnvelope
 
 
@@ -632,7 +633,87 @@ def _optional_float(value: object) -> float | None:
     return parsed if parsed > 0 else None
 
 
+def build_loop_depth_report(
+    events: Iterable[EventEnvelope],
+) -> LoopDepthReport:
+    """Aggregate per-run agent loop step depth and phase transitions."""
+    items = list(events)
+    steps_by_run: dict[str, list[int]] = defaultdict(list)
+    phase_counts: dict[str, int] = defaultdict(int)
+    max_steps_runs: set[str] = set()
+    phase_transitions = 0
+    for event in items:
+        run_key = event.run_id or event.trace_id or "unknown"
+        payload = event.payload
+        if event.name == "step_started":
+            step = _loop_int(payload.get("step"))
+            steps_by_run[run_key].append(
+                step if step > 0 else len(steps_by_run[run_key]) + 1)
+            continue
+        if event.name == "loop_phase_changed":
+            phase_transitions += 1
+            phase = str(
+                payload.get("phase") or "unknown").strip() or "unknown"
+            phase_counts[phase] += 1
+            continue
+        if event.name in {
+            "error_classified", "task_state_changed",
+            "run_finished", "run_failed",
+        }:
+            text = " ".join(str(payload.get(key) or "") for key in (
+                "source", "category", "code", "reason", "message",
+                "state", "detail",
+            )).lower()
+            if "max_steps" in text or "步骤上限" in text:
+                max_steps_runs.add(run_key)
+    depths: list[float] = []
+    for values in steps_by_run.values():
+        if not values:
+            continue
+        depth = max(values)
+        if depth <= 0:
+            depth = len(values)
+        depths.append(float(depth))
+
+    def percentile(fraction: float) -> float:
+        value = _percentile(depths, fraction)
+        return round(value, 3) if value is not None else 0.0
+
+    runs = len(depths)
+    total_steps = int(sum(depths))
+    return LoopDepthReport(
+        runs=runs,
+        total_steps=total_steps,
+        average_depth=(
+            round(total_steps / runs, 3) if runs else 0.0),
+        max_depth=max((int(item) for item in depths), default=0),
+        p50_depth=percentile(0.50),
+        p95_depth=percentile(0.95),
+        p99_depth=percentile(0.99),
+        phase_transitions=phase_transitions,
+        max_steps_hits=len(max_steps_runs),
+        phase_counts=dict(sorted(phase_counts.items())),
+        metadata={
+            "scope": "persisted_observability_events",
+            "step_source": "step_started",
+            "depth_definition": "max step number per run",
+            "max_steps_signal": (
+                "error_classified|task_state_changed|run_finished|run_failed"),
+        },
+    )
+
+
+def _loop_int(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(str(value or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 __all__ = [
     "build_tool_execution_diagnosis",
     "infrastructure_boundary",
+    "build_loop_depth_report",
 ]

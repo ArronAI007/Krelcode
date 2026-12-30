@@ -391,6 +391,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/retry-rates":
                 self._send_json(self.dashboard.store.retry_rates())
                 return
+            if path == "/api/v1/loop-depth":
+                self._send_json(self.dashboard.store.loop_depth())
+                return
+            if path == "/api/v1/circuit-breakers":
+                live = self._live()
+                self._send_json({"live": bool(live), "updated_at": live.get("updated_at", 0), "circuit_breakers": live.get("circuit_breakers", [])})
+                return
             if path == "/api/v1/experiments/active":
                 profile_path = self.dashboard.store.profile_path
                 profile = (
@@ -783,14 +790,11 @@ def _query_int(
     except (TypeError, ValueError):
         parsed = default
     return max(minimum, min(parsed, maximum))
-
-
 def _query_string(
     query: Mapping[str, Sequence[str]],
     key: str,
 ) -> str:
     values = query.get(key) or ()
     return str(values[0]).strip() if values else ""
-
 
 __all__ = ["DashboardHTTPServer"]

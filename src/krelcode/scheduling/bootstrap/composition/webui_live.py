@@ -47,9 +47,55 @@ def build_live_status(loop: Any, observability: Any = None) -> Optional[Any]:
                 getattr(observability, "dropped_events", 0) or 0),
             "updated_at": time.time(),
             "orchestration": orchestration,
+            "circuit_breakers": _circuit_breakers(core),
         }
 
     return snapshot
+
+
+def _circuit_breakers(core: Any) -> list[dict[str, object]]:
+    output: list[dict[str, object]] = []
+    llm = getattr(core, "llm", None)
+    health = getattr(llm, "health", None)
+    _append_breaker_snapshots(output, "provider", health)
+    runtime = getattr(core, "execution_runtime", None)
+    _append_breaker_snapshots(output, "tool_runtime", runtime)
+    return output
+
+
+def _append_breaker_snapshots(
+    output: list[dict[str, object]],
+    scope: str,
+    source: object,
+) -> None:
+    method = getattr(source, "breaker_snapshots", None)
+    if not callable(method):
+        method = getattr(source, "snapshots", None)
+    if not callable(method):
+        breaker = getattr(source, "breaker", None)
+        method = getattr(breaker, "snapshots", None)
+    if not callable(method):
+        return
+    try:
+        items = method()
+    except Exception as exc:
+        output.append({
+            "scope": scope,
+            "key": "",
+            "state": "error",
+            "error": f"{type(exc).__name__}: {exc}",
+        })
+        return
+    for item in items:
+        to_dict = getattr(item, "to_dict", None)
+        if callable(to_dict):
+            payload = dict(to_dict())
+        elif isinstance(item, Mapping):
+            payload = dict(item)
+        else:
+            continue
+        payload["scope"] = scope
+        output.append(payload)
 
 
 def _orchestration_status(core: Any) -> Mapping[str, object] | None:

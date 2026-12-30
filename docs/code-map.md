@@ -403,6 +403,17 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   “LLM Call Latency · P50 / P95 / P99” 卡片，Execution Health 的 Span Health 也展示
   P50/P95/P99。
 
+- Agent 循环深度与熔断器状态：
+  - `contracts/task_observability.py::LoopDepthReport`；
+  - `observability/tool_diagnostics.py::build_loop_depth_report()` 按 run 统计
+    `step_started` 最大步数（P50/P95/P99、平均/最大深度、总步数）、
+    `loop_phase_changed` 转场数与 phase_counts，以及 `max_steps` 命中次数；
+  - `DashboardStore.loop_depth()` / `GET /api/v1/loop-depth`；
+  - `CircuitBreaker.snapshots()/snapshot.to_dict()`、`LocalProviderHealth.snapshots()`、
+    `ExecutionRuntimeRouter.breaker_snapshots()` 暴露 provider 与 tool runtime 熔断状态；
+    `webui_live.build_live_status()` 注入 `circuit_breakers`，`GET /api/v1/circuit-breakers`
+    返回实时状态；
+  - Web UI SLO 面板新增 `Agent Loop Depth` 与 `Circuit Breaker Status` 卡片，每 15s 刷新；
 - 重试率与重试成功率：
   - `contracts/task_observability.py::RetryRateReport`；
   - `observability/projection.py::build_retry_rate_report()` 按 `run_id + call_id`
