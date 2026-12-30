@@ -447,6 +447,18 @@ class WorkspaceLayout:
         return self.observability / "active-experiment.json"
 
     @property
+    def slo_history(self) -> Path:
+        return self.observability / "slo-history.jsonl"
+
+    @property
+    def slo_alert_state(self) -> Path:
+        return self.observability / "slo-alert-state.json"
+
+    @property
+    def slo_notifications(self) -> Path:
+        return self.observability / "slo-notifications.jsonl"
+
+    @property
     def telemetry(self) -> Path:
         return self.root / "telemetry"
 

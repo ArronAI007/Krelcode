@@ -577,6 +577,13 @@ Outcome 会与 Trace 中的延迟、成本、错误和 Tool/Artifact 事实连�
 `OutcomeEvaluator.evaluation_report()` 可生成现有 Admission Gate 能消费的
 `EvaluationReport`，把生产结果纳入变更准入。
 
+SLO 支持按 service / endpoint / cohort / release / batch 定义作用域规则、错误预算与多窗口
+多燃尽率（multi-window burn-rate）；可选后台 evaluator 持续写入
+`.krelcode/observability/slo-history.jsonl`，告警状态/升级/通知持久化到
+`.krelcode/observability/slo-alert-state.json` 与 `slo-notifications.jsonl`，可按
+`[observability.slo.routes]` 路由到 local/webhook，并在 critical 时自动切换 L5 事件模式
+或触发 release rollback control（`[observability.slo]` 配置见 CONFIG.md）。
+
 生产 Trace 可通过 [trace_replay.py](/Users/arron/Desktop/ArronAI007/Krelcode/src/krelcode/scheduling/benchmarks/trace_replay.py)
 在受控环境中重建为 `BehaviorFixture`，再交给候选 Harness 比较 Tool、Artifact、
 Token、成本与错误差异。这是受控重构实验，不是生产任务的原样重演：外部服务状态、

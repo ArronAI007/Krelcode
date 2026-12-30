@@ -719,6 +719,44 @@ max_rework_rate = 0.20
 max_error_rate = 0.10
 max_p95_latency_ms = 120000
 max_average_cost_usd = 5.0
+background_enabled = false          # true 启动后台 SLO evaluator（daemon 线程）
+background_interval_seconds = 60
+history_enabled = true              # .krelcode/observability/slo-history.jsonl
+max_history_entries = 5000
+track_min_severity = "warning"      # 进入 alert state 的最低级别
+notify_min_severity = "error"       # 首次通知/升级的最低级别
+max_escalations = 3                 # 未恢复告警最多升级次数
+escalation_interval_seconds = 3600
+notify_on_resolve = true
+incident_mode_on_critical = "degraded"  # 空字符串关闭自动 L5 事件降级
+auto_rollback_on_critical = true    # 规则 scope/batch 命中时触发 release control rollback
+admitted_only = false               # true 时只统计 ACCEPTED Outcome
+error_budget_metric = "success_rate"  # success_rate/user_acceptance_rate/rework_rate/error_rate
+error_budget_window_seconds = 2592000
+# 默认多窗口多燃尽率：fast 5m/1h >= 14.4 critical；slow 30m/6h >= 6.0 warning
+# burn_rate_windows = [{name="fast", short_window_seconds=300,
+#   long_window_seconds=3600, burn_rate=14.4, severity="critical"}]
+#
+# 按 service / endpoint / cohort / release_stage / batch 等 scope 定义独立 SLO：
+# [[observability.slo.rules]]
+# rule_id = "checkout"
+# service = "checkout"
+# endpoint = "POST /pay"
+# min_success_rate = 0.99
+# error_budget_metric = "error_rate"
+# max_error_rate = 0.01
+# [[observability.slo.rules.burn_rate_windows]]
+# name = "fast"; short_window_seconds = 300; long_window_seconds = 3600
+# burn_rate = 14.4; severity = "critical"
+#
+# 告警通知/升级路由（默认 local 写入 slo-notifications.jsonl；webhook 用标准库 POST）：
+# [[observability.slo.routes]]
+# route_id = "pager"
+# min_severity = "critical"
+# rule_ids = ["checkout"]
+# target = "webhook"
+# url = "https://example.invalid/slo"
+# timeout_seconds = 5
 
 [webui]                              # 与当前 CLI 生命周期同步的本地 Web 前端
 enabled = "auto"                     # auto / true / false；auto 仅在交互式 REPL 启动

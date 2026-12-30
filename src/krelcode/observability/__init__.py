@@ -6,7 +6,18 @@ it, and failures in its journal/gateway cannot propagate into an Agent turn.
 
 from .journal import ObservabilitySink
 from .cost_governance import LocalCostLedger
-from .metrics import SLOAlert, SLOMonitor, SLOSnapshot, SLOThresholds
+from .metrics import (
+    BurnRateSnapshot,
+    ErrorBudgetSnapshot,
+    SLOAlert,
+    SLOBurnRateWindow,
+    SLOMonitor,
+    SLORule,
+    SLORuleSet,
+    SLOScope,
+    SLOSnapshot,
+    SLOThresholds,
+)
 from .execution_health import build_execution_health, build_session_usage
 from .metric_export import CompositeMetricExporter, InMemoryMetricExporter
 from .models import EventEnvelope, RunManifest, RuntimeReleaseManifest
@@ -23,13 +34,22 @@ from .otel_export import (
     OTelExporter,
     OTelMetricExporter,
 )
-from .retention import RetentionResult, TraceRetentionPolicy
+from .retention import (
+    RetentionResult,
+    SLOAlertManager,
+    SLOBackgroundMonitor,
+    TraceRetentionPolicy,
+    load_slo_alert_state,
+)
+from .settings import SLOAlertRoute, SLOConfig, SLONotifier
 from .semantic_trace import build_semantic_trace
 from .tool_diagnostics import build_tool_execution_diagnosis
 from .tool_sandbox_metrics import ToolSandboxMetricRecorder
 
 __all__ = [
+    "BurnRateSnapshot",
     "CompositeMetricExporter",
+    "ErrorBudgetSnapshot",
     "EventEnvelope",
     "LocalCostLedger",
     "ObservabilitySink",
@@ -48,12 +68,22 @@ __all__ = [
     "RunManifest",
     "RuntimeReleaseManifest",
     "SLOAlert",
+    "SLOAlertManager",
+    "SLOAlertRoute",
+    "SLOBackgroundMonitor",
+    "SLOBurnRateWindow",
+    "SLOConfig",
     "SLOMonitor",
+    "SLONotifier",
+    "SLORule",
+    "SLORuleSet",
+    "SLOScope",
     "SLOSnapshot",
     "SLOThresholds",
     "TraceRetentionPolicy",
     "ToolSandboxMetricRecorder",
     "build_execution_health",
+    "load_slo_alert_state",
     "build_session_usage",
     "build_semantic_trace",
     "build_tool_execution_diagnosis",

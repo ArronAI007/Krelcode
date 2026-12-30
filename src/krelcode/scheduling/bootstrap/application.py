@@ -108,6 +108,9 @@ class BootstrappedApplication:
 
     async def run(self) -> int:
         core = self.graph.core
+        slo_monitor = getattr(core, "slo_monitor", None)
+        if slo_monitor is not None:
+            slo_monitor.start()
         if core.webui is not None:
             core.webui.start()
         return await run_session(
@@ -136,6 +139,9 @@ class BootstrappedApplication:
             return
         self._closed = True
         core = self.graph.core
+        slo_monitor = getattr(core, "slo_monitor", None)
+        if slo_monitor is not None:
+            slo_monitor.close()
         if core.webui is not None:
             core.webui.close()
         await core.telemetry_runtime.close()

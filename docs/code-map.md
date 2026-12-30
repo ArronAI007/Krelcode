@@ -260,3 +260,27 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `HarnessRuntimeFacade.saga_store`（bootstrap 注入
   `LocalSagaStore(layout.runtime_sagas)`，路径 `.krelcode/runtime/sagas`）；
   `compensate_failed_task` 同样传入 `saga_store`。
+
+## SLO 规则、错误预算与后台评估
+
+- `observability/metrics.py`：`SLOScope`/`SLORule`/`SLORuleSet` 按 service、endpoint、cohort、
+  release/model/stage/batch 匹配 Outcome；`ErrorBudgetSnapshot` 计算 allowed/observed bad
+  fraction、remaining、exhausted；`SLOBurnRateWindow`/`BurnRateSnapshot` 实现多窗口多燃尽率
+  （默认 fast 5m/1h >=14.4 critical、slow 30m/6h >=6.0 warning），`SLOMonitor.evaluate_all()`
+  生成默认规则 + scoped rule snapshots、cohort 报告和 burn-rate alerts；
+- `observability/settings.py`：`SLOConfig.from_mapping()` 解析阈值、规则、burn windows、
+  后台评估间隔、升级策略、通知路由和自动动作；`SLOAlertRoute`/`SLONotifier` 支持本地
+  `slo-notifications.jsonl` 与标准库 webhook POST；
+- `observability/retention.py`：`SLOAlertManager` 持久化
+  `.krelcode/observability/slo-alert-state.json`（open/resolved、occurrences、升级级别、
+  notification 计数/错误），按路由通知与升级；critical 告警可驱动 L5
+  `transition_incident`（默认 `degraded`）、release rollback control（scope/batch）和
+  可注入 `action_hook`；`SLOBackgroundMonitor` 在 daemon 线程按间隔评估，写入有界
+  `.krelcode/observability/slo-history.jsonl`，失败可见且继续后续评估；
+- `scheduling/bootstrap`：`CoreServices`/`CoreRuntime` 持有 `slo_monitor`，应用启动/关闭
+  负责 start/close，并注入 `runtime.task_runtime` 与 release rollback control；
+- `interfaces/webui`：`DashboardStore.slo()` 输出 rules/error_budgets/burn_rates/alert_state；
+  `WebUIOptions.from_args_and_config()` 使用 `SLOConfig.from_mapping()`；
+- `scheduling/benchmarks/release_policy.py`：`ReleasePolicy` 接受并复用 `SLOThresholds`
+  （含平均成本），`_default_plan` 复用 SLO 阈值生成 Canary 回滚边界；
+- 测试：`tests/test_slo_management.py`。

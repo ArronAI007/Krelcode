@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
@@ -37,6 +38,8 @@ from krelcode.observability.metrics import (
     SLOMonitor,
     SLOThresholds,
 )
+from krelcode.observability.retention import load_slo_alert_state
+from krelcode.observability.settings import SLOConfig
 from krelcode.observability.outcomes import (
     OutcomeEvaluator,
     OutcomeStore,
@@ -80,6 +83,7 @@ class DashboardStore:
         workspace_root: Path,
         *,
         slo_thresholds: SLOThresholds | None = None,
+        slo_config: SLOConfig | None = None,
         audit_path: Path | None = None,
         audit_reader: AuditRecordReaderPort | None = None,
     ) -> None:
@@ -96,7 +100,18 @@ class DashboardStore:
         )
         self.audit_reader = audit_reader
         self.outcome_evaluator = OutcomeEvaluator()
-        self.slo_monitor = SLOMonitor(slo_thresholds or SLOThresholds())
+        resolved_config = slo_config or SLOConfig()
+        if (
+            slo_thresholds is not None
+            and slo_thresholds != resolved_config.thresholds
+        ):
+            resolved_config = replace(
+                resolved_config, thresholds=slo_thresholds)
+        self.slo_config = resolved_config
+        self.slo_monitor = SLOMonitor(
+            resolved_config.thresholds,
+            ruleset=resolved_config.ruleset,
+        )
         self._visible_output_lock = threading.Lock()
 
     def list_runs(self, *, limit: int = 200) -> list[dict[str, object]]:
@@ -269,8 +284,10 @@ class DashboardStore:
                 if event.trace_id:
                     events_by_trace.setdefault(
                         event.trace_id, []).append(event)
-        report = self.outcome_evaluator.evaluate(outcomes, events_by_trace)
-        return self.slo_monitor.evaluate(report).to_dict()
+        snapshot = self.slo_monitor.evaluate_all(outcomes, events_by_trace)
+        payload = snapshot.to_dict()
+        payload["alert_state"] = load_slo_alert_state(self.layout)
+        return payload
 
     def diff_runtime_releases(
         self,

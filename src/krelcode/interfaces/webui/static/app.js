@@ -370,13 +370,28 @@ async function loadSLO() {
         make("strong", "value", format(value)),
       );
     }
+    const budgets = payload.error_budgets || [];
+    if (budgets.length) {
+      const budget = budgets[0];
+      summary.append(
+        make("span", "key", "Error budget"),
+        make("strong", "value", `${(Number(budget.remaining_fraction || 0) * 100).toFixed(1)}% · burn ${Number(budget.burn_rate || 0).toFixed(1)}x`),
+      );
+    }
     const alerts = $("slo-alerts");
     alerts.replaceChildren();
     alerts.className = "mini-events";
-    for (const alert of payload.alerts || []) {
-      alerts.append(make("div", "mini-event", `${alert.severity}: ${alert.message}`));
+    const allAlerts = [...(payload.alerts || [])];
+    for (const rule of payload.rules || []) {
+      for (const alert of rule.alerts || []) {
+        allAlerts.push({...alert, rule_id: rule.rule_id});
+      }
     }
-    if (!(payload.alerts || []).length) {
+    for (const alert of allAlerts) {
+      const scope = alert.rule_id ? `[${alert.rule_id}] ` : "";
+      alerts.append(make("div", "mini-event", `${alert.severity}: ${scope}${alert.message}`));
+    }
+    if (!allAlerts.length) {
       alerts.className = "mini-events empty";
       alerts.textContent = "暂无告警";
     }

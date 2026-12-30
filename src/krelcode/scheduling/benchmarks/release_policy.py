@@ -16,6 +16,7 @@ from krelcode.contracts.evaluation_release import (
     RolloutStage,
 )
 from krelcode.contracts.outcome import OutcomeEvaluationReport
+from krelcode.observability.metrics import SLOThresholds
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,9 @@ class CanaryDecision:
 
 
 class ReleasePolicy:
+    def __init__(self, slo_thresholds: SLOThresholds | None = None) -> None:
+        self.slo_thresholds = slo_thresholds or SLOThresholds()
+
     def recommend(
         self,
         *,
@@ -96,7 +100,8 @@ class ReleasePolicy:
                 missing_evidence=tuple(dict.fromkeys(missing)),
                 metadata=authority,
             )
-        outcome_issues = _production_outcome_issues(production_evaluation)
+        outcome_issues = _production_outcome_issues(
+            production_evaluation, self.slo_thresholds)
         if outcome_issues:
             return ReleaseRecommendation(
                 candidate_id=candidate_id,
@@ -123,7 +128,8 @@ class ReleasePolicy:
                     if decision.evaluation is not None else 0.0
                 ),
                 required_gates=("canary_slo", "rollback_ready"),
-                rollout_plan=_default_plan(resolved_risk),
+                rollout_plan=_default_plan(
+                    resolved_risk, self.slo_thresholds),
                 rollback_plan={
                     "strategy": "restore previous release and stop traffic",
                 },
@@ -190,16 +196,19 @@ class CanaryEvaluator:
         )
 
 
-def _default_plan(risk: RiskLevel) -> RolloutPlan:
+def _default_plan(
+    risk: RiskLevel,
+    thresholds: SLOThresholds,
+) -> RolloutPlan:
     percentage = 5.0 if RiskLevel(risk) is RiskLevel.HIGH else 1.0
     return RolloutPlan(
         stage=RolloutStage.CANARY,
         traffic_percentage=percentage,
         observation_window_seconds=3600,
-        min_samples=50,
-        rollback_on_success_rate_below=0.80,
-        rollback_on_error_rate_above=0.10,
-        rollback_on_p95_latency_ms_above=120_000.0,
+        min_samples=max(1, max(50, int(thresholds.min_samples))),
+        rollback_on_success_rate_below=thresholds.min_success_rate,
+        rollback_on_error_rate_above=thresholds.max_error_rate,
+        rollback_on_p95_latency_ms_above=thresholds.max_p95_latency_ms,
         metadata={"risk": RiskLevel(risk).value},
     )
 
@@ -221,20 +230,23 @@ def _authority_metadata(
 
 def _production_outcome_issues(
     production: OutcomeEvaluationReport | None,
+    thresholds: SLOThresholds,
 ) -> tuple[str, ...]:
     if production is None or production.total <= 0:
         return ()
     issues: list[str] = []
-    if production.success_rate < 0.8:
+    if production.success_rate < thresholds.min_success_rate:
         issues.append("success_rate")
-    if production.user_acceptance_rate < 0.7:
+    if production.user_acceptance_rate < thresholds.min_user_acceptance_rate:
         issues.append("user_acceptance_rate")
-    if production.rework_rate > 0.2:
+    if production.rework_rate > thresholds.max_rework_rate:
         issues.append("rework_rate")
-    if production.error_rate > 0.1:
+    if production.error_rate > thresholds.max_error_rate:
         issues.append("error_rate")
-    if production.p95_latency_ms > 120_000:
+    if production.p95_latency_ms > thresholds.max_p95_latency_ms:
         issues.append("p95_latency_ms")
+    if production.average_cost_usd > thresholds.max_average_cost_usd:
+        issues.append("average_cost_usd")
     return tuple(issues)
 
 

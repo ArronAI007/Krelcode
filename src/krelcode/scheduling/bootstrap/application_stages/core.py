@@ -65,6 +65,8 @@ from krelcode.state.storage.workspace_fencing_metrics_store import LocalWorkspac
 from krelcode.state.storage.workspace_publication_store import LocalWorkspaceBranchPublishStore, LocalWorkspacePublicationService
 from krelcode.state.storage.wake_store import LocalWakeInbox
 from krelcode.interfaces.webui.service import WebUIService
+from krelcode.observability.retention import SLOBackgroundMonitor
+from krelcode.observability.settings import SLOConfig
 from .core_infrastructure import wire_runtime_infrastructure
 from .core_execution import build_core_execution
 from .core_lifecycle import start_core_lifecycle
@@ -101,6 +103,7 @@ class CoreServices:
     environment_lifecycle: EnvironmentLifecycleDriver
     environment_pool: EnvironmentPool
     environment_reaper: EnvironmentIdleReaper
+    slo_monitor: Optional[SLOBackgroundMonitor] = None
 
 async def build_core_services(
     context: ApplicationBuildContext,
@@ -689,6 +692,28 @@ async def build_core_services(
         wake_inbox=wake_inbox,
         policy=wait_policy,
     )
+    slo_section: object = {}
+    observability_section = context.config.get("observability")
+    if isinstance(observability_section, Mapping):
+        slo_section = observability_section.get("slo") or {}
+    slo_config = SLOConfig.from_mapping(
+        slo_section if isinstance(slo_section, Mapping) else {})
+    slo_monitor: Optional[SLOBackgroundMonitor] = None
+    if slo_config.background_enabled:
+        def _rollback_controller(batch_id: str, reason: str) -> object:
+            orchestrator = getattr(runtime, "release_rollback", None)
+            control = getattr(orchestrator, "control", None)
+            method = getattr(control, "rollback", None)
+            if not callable(method):
+                raise RuntimeError("release rollback control unavailable")
+            return method(batch_id, actor="slo-monitor", reason=reason)
+
+        slo_monitor = SLOBackgroundMonitor(
+            loop.tool_context.workspace_root,
+            slo_config,
+            incident_controller=getattr(runtime, "task_runtime", None),
+            rollback_controller=_rollback_controller,
+        )
     await start_core_lifecycle(
         context,
         runtime,
@@ -721,6 +746,7 @@ async def build_core_services(
         environment_lifecycle=environment_lifecycle,
         environment_pool=environment_pool,
         environment_reaper=environment_reaper,
+        slo_monitor=slo_monitor,
     )
 
 __all__ = ["CoreServices", "build_core_services"]

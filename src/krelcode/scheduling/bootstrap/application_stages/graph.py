@@ -34,6 +34,7 @@ def build_runtime_graph(
             auditor=core.auditor,
             observability=core.observability,
             webui=core.webui,
+            slo_monitor=core.slo_monitor,
             loop=core.loop,
             capabilities=core.capabilities,
             agent_gateway=core.agent_gateway,

@@ -60,6 +60,14 @@ class WebUIRuntimePort(Protocol):
     def close(self) -> None: ...
 
 
+class SLOBackgroundRuntimePort(Protocol):
+    """Lifecycle surface for continuous SLO evaluation."""
+
+    def start(self) -> bool: ...
+
+    def close(self) -> None: ...
+
+
 @dataclass(frozen=True)
 class CoreRuntime:
     """Core services required to run and close one application instance."""
@@ -85,6 +93,7 @@ class CoreRuntime:
     environment_reaper: Optional[EnvironmentIdleReaper] = None
     observability: Optional[ObservabilityRuntimePort] = None
     webui: Optional[WebUIRuntimePort] = None
+    slo_monitor: Optional[SLOBackgroundRuntimePort] = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +124,7 @@ __all__ = [
     "CoreRuntime",
     "ExtensionRuntime",
     "ObservabilityRuntimePort",
+    "SLOBackgroundRuntimePort",
     "RuntimeGraph",
     "TelemetryRuntimePort",
     "WebUIRuntimePort",
