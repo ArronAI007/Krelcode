@@ -362,3 +362,20 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   解析结果写入 `CoreRuntimeServices.gateway_mode`。`local` 下无配额、无 strict 审计的
   `AgentGateway` 直接使用 route executor，不再套 quota wrapper；
 - 测试：`tests/test_gateway_organization.py`、`tests/test_gateway_agent.py`。
+
+## Agent 可靠性统一评分与故障注入验证
+
+- 统一评分：`contracts/execution_health.py::AgentReliabilityReport` /
+  `ReliabilityDimension` / `ReliabilityGrade`，由
+  `observability/outcomes.py::build_agent_reliability_report()` 汇总：
+  - 维度：success / acceptance / rework / error / latency / cost / stability，
+    权重固定并可由 `SLOThresholds` 判定；
+  - 样本不足（`outcomes.total < thresholds.min_samples`）时 fail-closed：
+    `overall_score=None`、`grade=insufficient`、`healthy=false`；
+  - 紧急告警（critical alert，如租约过期）会把总分封顶到 59（poor）；
+  - `evidence` 保留 outcomes / execution_health / task_metrics 投影；
+- WebUI：`DashboardStore.reliability()` 与 `GET /api/v1/reliability` 返回统一评分卡；
+- 常态故障注入测试：`tests/test_reliability_chaos.py` 覆盖工具熔断打开/恢复、
+  LLM 瞬态重试与 jitter、审批授权跨 store 实例共享（unknown_hold 拒绝重放）、
+  Saga checkpoint 后崩溃 resume 不重放已完成步骤；
+- 评分卡测试：`tests/test_reliability_scorecard.py`。

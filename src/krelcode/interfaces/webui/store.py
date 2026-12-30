@@ -43,6 +43,7 @@ from krelcode.observability.settings import SLOConfig
 from krelcode.observability.outcomes import (
     OutcomeEvaluator,
     OutcomeStore,
+    build_agent_reliability_report,
 )
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.audit import AuditEntityQuery
@@ -273,8 +274,7 @@ class DashboardStore:
     ) -> BusinessOutcome:
         return self.outcome_store.record(BusinessOutcome.from_mapping(raw))
 
-    def slo(self) -> dict[str, object]:
-        outcomes = self.outcomes()
+    def _events_by_trace(self) -> dict[str, list[EventEnvelope]]:
         events_by_trace: dict[str, list[EventEnvelope]] = {}
         for summary in self.list_runs(limit=1_000):
             run_id = str(summary.get("run_id") or "")
@@ -284,10 +284,25 @@ class DashboardStore:
                 if event.trace_id:
                     events_by_trace.setdefault(
                         event.trace_id, []).append(event)
-        snapshot = self.slo_monitor.evaluate_all(outcomes, events_by_trace)
+        return events_by_trace
+
+    def slo(self) -> dict[str, object]:
+        outcomes = self.outcomes()
+        snapshot = self.slo_monitor.evaluate_all(
+            outcomes, self._events_by_trace())
         payload = snapshot.to_dict()
         payload["alert_state"] = load_slo_alert_state(self.layout)
         return payload
+
+    def reliability(self) -> dict[str, object]:
+        """Unified reliability scorecard over production outcomes and traces."""
+        outcomes = self.outcomes()
+        report = self.outcome_evaluator.evaluate(
+            outcomes, self._events_by_trace())
+        return build_agent_reliability_report(
+            report,
+            thresholds=self.slo_config.thresholds,
+        ).to_dict()
 
     def diff_runtime_releases(
         self,

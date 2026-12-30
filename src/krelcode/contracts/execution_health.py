@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, Optional
 
 
 def _text(value: object) -> str:
@@ -393,7 +394,112 @@ class ExecutionHealthReport:
         }
 
 
+class ReliabilityGrade(str, Enum):
+    EXCELLENT = "excellent"
+    GOOD = "good"
+    FAIR = "fair"
+    POOR = "poor"
+    INSUFFICIENT = "insufficient"
+
+
+@dataclass(frozen=True)
+class ReliabilityDimension:
+    name: str
+    score: Optional[float] = None
+    weight: float = 0.0
+    status: str = "insufficient"
+    observed: object = None
+    target: object = None
+    detail: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", _text(self.name))
+        if self.score is None:
+            score = None
+        else:
+            score = max(0.0, min(100.0, _nonnegative_float(self.score)))
+        object.__setattr__(self, "score", score)
+        object.__setattr__(
+            self, "weight", max(0.0, _nonnegative_float(self.weight)))
+        status = _text(self.status) or "insufficient"
+        if status not in {"pass", "warn", "fail", "insufficient"}:
+            status = "insufficient"
+        object.__setattr__(self, "status", status)
+        object.__setattr__(self, "detail", _text(self.detail))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "score": self.score,
+            "weight": self.weight,
+            "status": self.status,
+            "observed": self.observed,
+            "target": self.target,
+            "detail": self.detail,
+        }
+
+
+@dataclass(frozen=True)
+class AgentReliabilityReport:
+    overall_score: Optional[float] = None
+    grade: ReliabilityGrade | str = ReliabilityGrade.INSUFFICIENT
+    sufficient: bool = False
+    sample_size: int = 0
+    min_samples: int = 1
+    dimensions: tuple[ReliabilityDimension, ...] = ()
+    alerts: tuple[str, ...] = ()
+    evidence: Mapping[str, object] = field(default_factory=dict)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.overall_score is None:
+            score = None
+        else:
+            score = max(
+                0.0, min(100.0, _nonnegative_float(self.overall_score)))
+        object.__setattr__(self, "overall_score", score)
+        object.__setattr__(self, "grade", ReliabilityGrade(self.grade))
+        object.__setattr__(self, "sufficient", bool(self.sufficient))
+        object.__setattr__(
+            self, "sample_size", _nonnegative_int(self.sample_size))
+        object.__setattr__(
+            self, "min_samples", max(1, _nonnegative_int(self.min_samples)))
+        object.__setattr__(
+            self, "dimensions", tuple(self.dimensions))
+        object.__setattr__(
+            self, "alerts",
+            tuple(_text(item) for item in self.alerts if _text(item)))
+        object.__setattr__(
+            self, "evidence", MappingProxyType(dict(self.evidence)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def healthy(self) -> bool:
+        return (
+            self.sufficient
+            and self.overall_score is not None
+            and self.overall_score >= 60.0
+            and not any(item.startswith("critical:") for item in self.alerts)
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "overall_score": self.overall_score,
+            "grade": ReliabilityGrade(self.grade).value,
+            "healthy": self.healthy,
+            "sufficient": self.sufficient,
+            "sample_size": self.sample_size,
+            "min_samples": self.min_samples,
+            "dimensions": [item.to_dict() for item in self.dimensions],
+            "alerts": list(self.alerts),
+            "evidence": dict(self.evidence),
+            "metadata": dict(self.metadata),
+        }
+
+
 __all__ = [
+    "AgentReliabilityReport",
     "ExecutionEfficiency",
     "ExecutionFailure",
     "ExecutionHealthReport",
@@ -403,6 +509,8 @@ __all__ = [
     "ExecutionSpanRef",
     "ModelAttemptPerformance",
     "ModelPerformance",
+    "ReliabilityDimension",
+    "ReliabilityGrade",
     "UsageProjection",
     "VisibleOutputObservation",
 ]

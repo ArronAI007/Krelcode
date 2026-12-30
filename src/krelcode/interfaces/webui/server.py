@@ -376,6 +376,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/slo":
                 self._send_json(self.dashboard.store.slo())
                 return
+            if path == "/api/v1/reliability":
+                self._send_json(self.dashboard.store.reliability())
+                return
             if path == "/api/v1/experiments/active":
                 profile_path = self.dashboard.store.profile_path
                 profile = (

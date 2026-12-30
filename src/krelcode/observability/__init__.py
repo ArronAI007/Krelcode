@@ -21,7 +21,11 @@ from .metrics import (
 from .execution_health import build_execution_health, build_session_usage
 from .metric_export import CompositeMetricExporter, InMemoryMetricExporter
 from .models import EventEnvelope, RunManifest, RuntimeReleaseManifest
-from .outcomes import OutcomeEvaluator, OutcomeStore
+from .outcomes import (
+    OutcomeEvaluator,
+    OutcomeStore,
+    build_agent_reliability_report,
+)
 from .otel_semconv import (
     OTEL_GENAI_MAPPING_VERSION,
     OTelMappedMetric,
@@ -82,6 +86,7 @@ __all__ = [
     "SLOThresholds",
     "TraceRetentionPolicy",
     "ToolSandboxMetricRecorder",
+    "build_agent_reliability_report",
     "build_execution_health",
     "load_slo_alert_state",
     "build_session_usage",
