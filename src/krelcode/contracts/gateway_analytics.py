@@ -21,8 +21,10 @@ class GatewayRouteAnalytics:
     gateway_cost_usd: float = 0.0
     accepted_task_cost_usd: float = 0.0
     cost_per_accepted_task_usd: float | None = None
+    p50_latency_ms: float | None = None
     p95_latency_ms: float | None = None
     p99_latency_ms: float | None = None
+    p50_ttft_ms: float | None = None
     p95_ttft_ms: float | None = None
     p99_ttft_ms: float | None = None
 
@@ -41,8 +43,10 @@ class GatewayRouteAnalytics:
             "accepted_task_cost_usd": self.accepted_task_cost_usd,
             "cost_per_accepted_task_usd": (
                 self.cost_per_accepted_task_usd),
+            "p50_latency_ms": self.p50_latency_ms,
             "p95_latency_ms": self.p95_latency_ms,
             "p99_latency_ms": self.p99_latency_ms,
+            "p50_ttft_ms": self.p50_ttft_ms,
             "p95_ttft_ms": self.p95_ttft_ms,
             "p99_ttft_ms": self.p99_ttft_ms,
         }

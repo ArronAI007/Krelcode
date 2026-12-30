@@ -386,3 +386,14 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   - `AgentReliabilityReport.breakdowns` 透传上述分组；
   - `SLOScope` 支持 `provider / agent_id / agent_role`（以及原有 `task_family / model` 等）；
 - 评分卡测试：`tests/test_reliability_scorecard.py`。
+
+## LLM 调用延迟分布
+
+- 每次 LLM attempt 的 `total_duration_ms` 与 `ttft_ms` 记录在 `GatewayAttemptMetrics`；
+- `GatewayRouteAnalytics` 按 route（provider/model/endpoint）输出
+  `p50/p95/p99_latency_ms` 与 `p50/p95/p99_ttft_ms`；
+- `GatewayMetrics.summary()` 输出整体 `attempt_latency_distribution` /
+  `attempt_ttft_distribution`（`count + p50_ms/p95_ms/p99_ms`）以及平铺字段
+  `latency_p50_ms/latency_p95_ms/latency_p99_ms` 与 `ttft_*`；
+- Execution health 的 `ExecutionKindHealth` 已按 span 类型输出
+  `duration_p50_ms/p95_ms/p99_ms`；测试见 `tests/test_gateway_routing_analytics.py`。

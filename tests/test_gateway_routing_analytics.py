@@ -383,3 +383,63 @@ def test_trace_only_records_are_diagnostic_not_task_metrics() -> None:
     assert report.metadata["trace_only_attempts_diagnostic"] == 1
     assert report.metadata["trace_only_outcomes_diagnostic"] == 1
     assert report.metadata["trace_only_stream_records_diagnostic"] == 1
+
+
+def test_llm_call_latency_distribution_reports_p50_p95_p99() -> None:
+    metrics = InMemoryGatewayMetrics()
+    for index, duration_ms in enumerate((100.0, 200.0, 300.0, 400.0, 500.0)):
+        metrics.record_attempt(_attempt(
+            f"latency-{index}",
+            attempt_id=f"attempt-latency-{index}",
+            index=index,
+            provider="primary",
+            model="primary-model",
+            outcome="completed",
+            started_at=1.0 + index,
+            duration_ms=duration_ms,
+            cost_usd=0.01,
+        ))
+
+    route = metrics.routing_analytics().routes[0]
+    assert route.to_dict()["p50_latency_ms"] is not None
+    assert route.p50_latency_ms is not None
+    assert route.p95_latency_ms is not None
+    assert route.p99_latency_ms is not None
+    assert route.p50_latency_ms <= route.p95_latency_ms <= route.p99_latency_ms
+    assert route.p50_ttft_ms is not None
+    assert route.p95_ttft_ms is not None
+    assert route.p99_ttft_ms is not None
+
+    summary = metrics.summary()
+    distribution = summary["attempt_latency_distribution"]
+    assert distribution == {
+        "count": 5,
+        "p50_ms": 300.0,
+        "p95_ms": 500.0,
+        "p99_ms": 500.0,
+    }
+    assert summary["latency_p50_ms"] == 300.0
+    assert summary["latency_p95_ms"] == 500.0
+    assert summary["latency_p99_ms"] == 500.0
+    ttft = summary["attempt_ttft_distribution"]
+    assert ttft == {
+        "count": 5,
+        "p50_ms": 75.0,
+        "p95_ms": 125.0,
+        "p99_ms": 125.0,
+    }
+    assert summary["ttft_p50_ms"] == 75.0
+    assert summary["ttft_p95_ms"] == 125.0
+    assert summary["ttft_p99_ms"] == 125.0
+
+
+def test_llm_call_latency_distribution_empty_has_no_percentiles() -> None:
+    summary = InMemoryGatewayMetrics().summary()
+    assert summary["attempt_latency_distribution"] == {
+        "count": 0,
+        "p50_ms": None,
+        "p95_ms": None,
+        "p99_ms": None,
+    }
+    assert summary["latency_p50_ms"] is None
+    assert summary["latency_p99_ms"] is None

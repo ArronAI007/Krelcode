@@ -290,12 +290,18 @@ def _route_analytics(
             accepted_task_cost_usd=round(accepted_cost, 9),
             cost_per_accepted_task_usd=_per_task_cost(
                 accepted_cost, len(accepted_task_ids)),
+            p50_latency_ms=_histogram_quantile(
+                histograms.get("latency"), 0.50,
+                fallback=_percentile(latencies, 0.50)),
             p95_latency_ms=_histogram_quantile(
                 histograms.get("latency"), 0.95,
                 fallback=_percentile(latencies, 0.95)),
             p99_latency_ms=_histogram_quantile(
                 histograms.get("latency"), 0.99,
                 fallback=_percentile(latencies, 0.99)),
+            p50_ttft_ms=_histogram_quantile(
+                histograms.get("ttft"), 0.50,
+                fallback=_percentile(ttfts, 0.50)),
             p95_ttft_ms=_histogram_quantile(
                 histograms.get("ttft"), 0.95,
                 fallback=_percentile(ttfts, 0.95)),

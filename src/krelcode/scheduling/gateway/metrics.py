@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from typing import Mapping
 
 from krelcode.contracts.cost_governance import CostDimensions
@@ -275,7 +277,26 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             total = float(provider.pop("_ttft_total") or 0.0)
             provider["average_ttft_ms"] = (
                 round(total / count, 3) if count else None)
+        completed_attempts = [
+            item for item in self.attempts
+            if item.outcome == "completed"
+        ]
+        latency_distribution = _latency_distribution([
+            item.total_duration_ms for item in completed_attempts
+        ])
+        ttft_distribution = _latency_distribution([
+            item.ttft_ms for item in completed_attempts
+            if item.ttft_ms is not None
+        ])
         return {
+            "attempt_latency_distribution": latency_distribution,
+            "attempt_ttft_distribution": ttft_distribution,
+            "latency_p50_ms": latency_distribution["p50_ms"],
+            "latency_p95_ms": latency_distribution["p95_ms"],
+            "latency_p99_ms": latency_distribution["p99_ms"],
+            "ttft_p50_ms": ttft_distribution["p50_ms"],
+            "ttft_p95_ms": ttft_distribution["p95_ms"],
+            "ttft_p99_ms": ttft_distribution["p99_ms"],
             "requests": len(self.records),
             "completed": len(completed),
             "errors": sum(
@@ -381,6 +402,28 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
                 "bounded_histogram"
                 if route_histograms else "insufficient_samples"),
         }
+
+
+def _percentile(values: Sequence[float], fraction: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = min(
+        len(ordered) - 1,
+        max(0, math.ceil(fraction * len(ordered)) - 1),
+    )
+    return round(ordered[index], 3)
+
+
+def _latency_distribution(
+    values: Sequence[float],
+) -> dict[str, int | float | None]:
+    return {
+        "count": len(values),
+        "p50_ms": _percentile(values, 0.50),
+        "p95_ms": _percentile(values, 0.95),
+        "p99_ms": _percentile(values, 0.99),
+    }
 
 
 def _attempt_usage_known(metrics: GatewayAttemptMetrics) -> bool:
