@@ -347,7 +347,7 @@ connect/HTTP/stream、client cancel、gateway adapter 和 unknown。
 
 Gateway Auth、Policy、Quota、Dependency、Protocol 和 Route 决策进入
 `krelcode.scheduling.gateway.decisions`。指标只使用 stage、result、action、reason code 和低基数
-路由维度，Principal、Tenant、Task、Trace 和 Request ID 不进入标签。
+路由维度，Principal、Task、Trace 和 Request ID 不进入标签。
 
 ### MCP 协议观测
 

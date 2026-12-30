@@ -193,7 +193,7 @@
           </article>
         </div>
         <article class="card">
-          <div class="card-title">Cohorts · Release / Model / Tenant</div>
+          <div class="card-title">Cohorts · Release / Batch / Stage / Model</div>
           <div id="slo-cohorts" class="mini-events empty">暂无 cohort</div>
         </article>
       </section>
@@ -202,15 +202,6 @@
         <article class="card">
           <div class="card-title">Tool Catalogue · Team Profile</div>
           <div class="control-form">
-            <label class="field">tenant
-              <select id="tenant-select"></select>
-            </label>
-            <button id="refresh-tenants" class="icon-button" title="刷新 tenant">↻</button>
-            <input id="new-tenant-name" type="text" placeholder="新 tenant 名称">
-            <button id="create-tenant" class="primary-button">创建 tenant</button>
-          </div>
-          <div class="control-form">
-            <button id="rotate-tenant" class="ghost-button">rotate tenant</button>
             <label class="field">role
               <select id="role-select">
                 <option value="admin">admin</option>
@@ -222,7 +213,7 @@
             <button id="load-control-audit" class="ghost-button">审计</button>
             <button id="export-control-audit" class="ghost-button">导出审计</button>
           </div>
-          <p id="tenant-status" class="muted control-status"></p>
+          <p id="control-status" class="muted control-status"></p>
           <div id="tool-policy-form" class="control-form">
             <label class="field">profile <input id="tool-profile" type="text" placeholder="team"></label>
             <label class="field">packs <input id="tool-packs" type="text" placeholder="delegation,web-browser"></label>

@@ -20,7 +20,6 @@ const state = {
   visibilitySent: new Set(),
   knownSequences: new Set(),
   refreshTimer: null,
-  tenantId: "",
   // 服务端观察的 workspace 与最近一次失败原因：Live Timeline 的空态要靠它们
   // 区分"没有 run"/"会话空闲"/"run 没事件"/"请求失败"四种情况。
   workspace: "",
@@ -165,46 +164,6 @@ async function loadRuns() {
   }
 }
 
-function controlPath(path) {
-  if (!state.tenantId) return path;
-  const separator = path.includes("?") ? "&" : "?";
-  return `${path}${separator}tenant_id=${encodeURIComponent(state.tenantId)}`;
-}
-
-async function loadTenantList() {
-  try {
-    const payload = await fetchJSON("/api/v1/control/tenants");
-    const select = $("tenant-select");
-    select.replaceChildren();
-    for (const tenant of payload.tenants || []) {
-      const option = make("option", "", tenant.name || tenant.id);
-      option.value = tenant.id;
-      select.append(option);
-    }
-    if (!state.tenantId && (payload.tenants || []).length) {
-      state.tenantId = payload.tenants[0].id;
-    }
-    if (state.tenantId) select.value = state.tenantId;
-    $("tenant-status").textContent = `${(payload.tenants || []).length} tenant(s)`;
-  } catch (error) {
-    $("tenant-status").textContent = `tenant 列表不可用: ${error.message}`;
-  }
-}
-
-async function rotateTenant() {
-  if (!state.tenantId) return;
-  try {
-    await fetchJSON(controlPath(`/api/v1/control/tenants/${encodeURIComponent(state.tenantId)}/rotate`), {
-      method: "POST",
-      body: JSON.stringify({tenant_id: state.tenantId}),
-    });
-    $("tenant-status").textContent = "tenant token 已轮换并保存到服务端";
-    await loadTenantList();
-  } catch (error) {
-    $("tenant-status").textContent = `rotate 失败: ${error.message}`;
-  }
-}
-
 async function loadControlAudit() {
   const root = $("control-audit");
   try {
@@ -213,7 +172,7 @@ async function loadControlAudit() {
     root.className = "mini-events";
     for (const item of payload.audit || []) {
       root.append(make("div", "",
-        `${item.action} · ${item.tenant_id || "-"} · ${item.actor || "-"}`));
+        `${item.action} · ${item.actor || "-"}`));
     }
     if (!(payload.audit || []).length) {
       root.textContent = "暂无控制面审计";
@@ -232,10 +191,10 @@ async function rotateRole() {
       method: "POST",
       body: JSON.stringify({role}),
     });
-    $("tenant-status").textContent = `${role} token 已轮换；请立即保存一次性 token`;
+    $("control-status").textContent = `${role} token 已轮换；请立即保存一次性 token`;
     window.prompt("一次性角色 token（仅显示一次）", payload.token);
   } catch (error) {
-    $("tenant-status").textContent = `角色轮换失败: ${error.message}`;
+    $("control-status").textContent = `角色轮换失败: ${error.message}`;
   }
 }
 
@@ -258,22 +217,6 @@ async function exportControlAudit() {
   }
 }
 
-async function createTenant() {
-  const name = $("new-tenant-name").value.trim();
-  if (!name) return;
-  try {
-    await fetchJSON("/api/v1/control/tenants", {
-      method: "POST",
-      body: JSON.stringify({name}),
-    });
-    $("new-tenant-name").value = "";
-    $("tenant-status").textContent = "tenant 已创建，token 已保存到服务端";
-    await loadTenantList();
-  } catch (error) {
-    $("tenant-status").textContent = `创建失败: ${error.message}`;
-  }
-}
-
 function splitList(value) {
   return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
 }
@@ -289,7 +232,7 @@ async function loadToolPolicy() {
 async function saveToolPolicy() {
   const status = $("tool-policy-status");
   try {
-    const payload = await fetchJSON(controlPath("/api/v1/control/tools/policy"), {
+    const payload = await fetchJSON("/api/v1/control/tools/policy", {
       method: "PUT",
       body: JSON.stringify({
         profile: $("tool-profile").value.trim() || "team",
@@ -307,7 +250,7 @@ async function saveToolPolicy() {
 
 async function trustTool(name, action) {
   try {
-    await fetchJSON(controlPath(`/api/v1/control/tools/${encodeURIComponent(name)}/${action}`), {
+    await fetchJSON(`/api/v1/control/tools/${encodeURIComponent(name)}/${action}`, {
       method: "POST",
     });
     await loadToolCatalog();
@@ -319,7 +262,7 @@ async function trustTool(name, action) {
 async function loadToolCatalog() {
   const root = $("tool-catalog");
   try {
-    const payload = await fetchJSON(controlPath("/api/v1/control/tools"));
+    const payload = await fetchJSON("/api/v1/control/tools");
     root.replaceChildren();
     root.className = "kv";
     root.append(
@@ -631,7 +574,6 @@ function renderChannel(channel) {
     ["Channel", channel.channel_id || "—"],
     ["Thread", channel.thread_id || "—"],
     ["Principal", channel.principal_id || channel.external_user_id || "—"],
-    ["Tenant", channel.tenant_id || "—"],
     ["Session", shortId(channel.session_id || "—", 18)],
     ["Task", shortId(channel.active_task_id || "—", 18)],
     ["Event cursor", channel.event_cursor || "—"],
@@ -1465,7 +1407,6 @@ function switchTab(name) {
   if (button) button.classList.add("active");
   if (panel) panel.classList.add("active");
   if (name === "tools") {
-    loadTenantList().catch((error) => showError(error.message));
     loadToolPolicy().catch((error) => showError(error.message));
     loadToolCatalog();
   }
@@ -1487,17 +1428,9 @@ function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
   $("save-profile").addEventListener("click", saveProfile);
   $("save-tool-policy").addEventListener("click", saveToolPolicy);
-  $("refresh-tenants").addEventListener("click", loadTenantList);
-  $("create-tenant").addEventListener("click", createTenant);
-  $("rotate-tenant").addEventListener("click", rotateTenant);
   $("rotate-role").addEventListener("click", rotateRole);
   $("load-control-audit").addEventListener("click", loadControlAudit);
   $("export-control-audit").addEventListener("click", exportControlAudit);
-  $("tenant-select").addEventListener("change", (event) => {
-    state.tenantId = event.target.value;
-    loadToolPolicy().catch((error) => showError(error.message));
-    loadToolCatalog();
-  });
   document.querySelectorAll(".tab").forEach((button) => {
     button.addEventListener("click", () => switchTab(button.dataset.tab));
   });

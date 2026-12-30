@@ -572,7 +572,7 @@ Outcome 会与 Trace 中的延迟、成本、错误和 Tool/Artifact 事实连�
 - 错误率
 - P95 延迟
 - 平均成本
-- 按 Release / Model / Tenant 分层的 cohort
+- 按 Release / Batch / Stage / Model 分层的 cohort
 
 `OutcomeEvaluator.evaluation_report()` 可生成现有 Admission Gate 能消费的
 `EvaluationReport`，把生产结果纳入变更准入。
