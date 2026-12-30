@@ -591,9 +591,11 @@ origin、pinned 状态保留为机器可读元数据。模型生成内容仍是 
 ### 后台 compact
 
 交互运行在 `RunFinished` 后检查历史 token 水位。达到
-`background_compact_ratio × high_watermark` 时，后台对深拷贝的历史快照执行 Structured
-Compact。提交前会比较 history digest；如果用户已经开启下一轮或历史发生变化，结果直接
-丢弃。只有空闲且 snapshot 未被修改时才原地提交，避免后台摘要覆盖新消息。
+`background_compact_ratio × high_watermark`（默认 0.72）时，后台对深拷贝的历史快照执行
+Structured Compact。提交前比较 history digest；如果用户已经开启下一轮或历史发生变化，
+结果丢弃；后台摘要失败会发出可见 `ContextWarning(source="background_compact")`。active
+turn 则在每次模型请求前通过 `ResourcePressureController` 按 `pressure_trigger_ratio`（默认
+0.70）主动执行 microcompact → structured compact → 重新评估，不等 100% 或 provider overflow。
 
 ### Auto Memory 候选
 

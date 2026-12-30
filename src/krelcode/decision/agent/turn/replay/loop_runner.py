@@ -48,7 +48,7 @@ from ...context.recovery import recover_context
 from ..assemble.acceptance import AcceptanceGateError, AcceptanceReviewRequired
 from krelcode.contracts.acceptance import HumanReviewSignature
 from ..assemble.contract_gate import contract_verification_gaps
-from .cancel_budget import finish_cancel_turn
+from .cancel_budget import finish_cancel_turn, persist_terminal_checkpoint
 from .loop_state import AgentLoopStateMachine
 from ..model.model_turn import finish_reason_failure
 from .progress import (
@@ -68,6 +68,23 @@ from ..assemble.budget_control import (
     partial_delivery_text,
     record_llm_budget,
 )
+def _failure_category(reason: LoopTerminationReason) -> str:
+    if reason is LoopTerminationReason.POLICY_DENIED:
+        return "policy"
+    if reason is LoopTerminationReason.TIMED_OUT:
+        return "timeout"
+    if reason in {
+        LoopTerminationReason.BUDGET_EXHAUSTED,
+        LoopTerminationReason.PARTIAL_DELIVERY,
+        LoopTerminationReason.MAX_STEPS,
+    }:
+        return "budget"
+    if reason is LoopTerminationReason.PROTOCOL_ERROR:
+        return "provider"
+    if reason is LoopTerminationReason.NO_PROGRESS:
+        return "no_progress"
+    return "internal"
+
 class _ExtensionTerminated(Exception):
     """Carries the final text when an extension short-circuits the turn.
 
@@ -79,7 +96,6 @@ class _ExtensionTerminated(Exception):
     def __init__(self, text: str) -> None:
         super().__init__(text)
         self.text = text
-
 
 class TurnLoopRunner:
     """Drive Prepare → Model → Act → Observe → Verify with explicit states."""
@@ -196,7 +212,6 @@ class TurnLoopRunner:
             return await self._verify(assistant.content or "")
         await self._step_act(step, llm_turn)
         return None
-
     async def _step_prepare(
         self,
         step: int,
@@ -209,7 +224,6 @@ class TurnLoopRunner:
             await host.step_gate()
         await host._inject_steering()
         await self._step_budget_gate(budget_host)
-
     async def _step_budget_gate(self, budget_host: BudgetControlHost) -> None:
         snapshot = await handle_budget_gate(budget_host)
         if snapshot.action not in {
@@ -218,6 +232,14 @@ class TurnLoopRunner:
         }:
             return
         stopped = snapshot.action is BudgetAction.STOP
+        pressure = getattr(
+            budget_host, "resource_pressure_last_decision", None)
+        pressure_reason = str(getattr(pressure, "reason", "") or "")
+        pressure_stop = bool(
+            pressure_reason
+            and str(getattr(getattr(pressure, "action", ""), "value", ""))
+            in {"partial_delivery", "fail_closed"}
+        )
         hard_detail = "; ".join(
             f"{BudgetDimension(item.dimension).value} "
             f"{item.used:g}/{item.hard_limit:g}"
@@ -229,16 +251,20 @@ class TurnLoopRunner:
         await self._budget_partial(
             snapshot,
             reason=(
-                (
-                    "user cancelled at budget threshold"
-                    if budget_host.user_input_port is not None
-                    else "hard budget exhausted"
-                )
-                if stopped
+                pressure_reason
+                if pressure_stop
                 else (
-                    "hard budget threshold reached"
-                    if snapshot.hard_dimensions
-                    else "user selected partial delivery at soft limit"
+                    (
+                        "user cancelled at budget threshold"
+                        if budget_host.user_input_port is not None
+                        else "hard budget exhausted"
+                    )
+                    if stopped
+                    else (
+                        "hard budget threshold reached"
+                        if snapshot.hard_dimensions
+                        else "user selected partial delivery at soft limit"
+                    )
                 )
             ),
             detail=hard_detail,
@@ -248,7 +274,6 @@ class TurnLoopRunner:
                 else LoopTerminationReason.PARTIAL_DELIVERY
             ),
         )
-
     async def _step_model(
         self,
         step: int,
@@ -536,8 +561,7 @@ class TurnLoopRunner:
     async def _finish_completed(self, text: str, *, reason: str) -> str:
         """Emit the one canonical success terminal sequence."""
         host = self.host
-        await save_progress_checkpoint(
-            host, self.turn_id, "end", include_workspace=True)
+        await persist_terminal_checkpoint(host, self.turn_id, "end")
         await self.state.complete(text)
         await host._emit(TaskStateChanged(
             task_id=self.task_id,
@@ -703,7 +727,10 @@ class TurnLoopRunner:
         exception: BaseException | None = None,
         unfinished: UnfinishedManifest | None = None,
     ) -> None:
-        await save_progress_checkpoint(self.host, self.turn_id, "failed", include_workspace=True)
+        phase = (
+            "partial" if reason is LoopTerminationReason.PARTIAL_DELIVERY
+            else "failed")
+        await persist_terminal_checkpoint(self.host, self.turn_id, phase)
         await self._extension(
             ExtensionLifecyclePoint.TASK_FAIL,
             metadata={"source": source, "error": error[:2_000]},
@@ -716,28 +743,13 @@ class TurnLoopRunner:
             metadata={"source": source},
             unfinished=unfinished,
         )
-        category = (
-            "policy"
-            if reason is LoopTerminationReason.POLICY_DENIED
-            else "timeout"
-            if reason is LoopTerminationReason.TIMED_OUT
-            else "budget"
-            if reason in {
-                LoopTerminationReason.BUDGET_EXHAUSTED,
-                LoopTerminationReason.PARTIAL_DELIVERY, LoopTerminationReason.MAX_STEPS,
-            }
-            else "provider"
-            if reason is LoopTerminationReason.PROTOCOL_ERROR
-            else "no_progress"
-            if reason is LoopTerminationReason.NO_PROGRESS
-            else "internal"
-        )
+        category = _failure_category(reason)
+        partial = reason is LoopTerminationReason.PARTIAL_DELIVERY
         await self.host._emit(TaskStateChanged(
             task_id=self.task_id,
-            state="failed",
-            previous_state="running",
-            reason=error,
-            turn_id=self.turn_id,
+            state="partial" if partial else "failed",
+            previous_state="running", reason=error, turn_id=self.turn_id,
+            metadata={"partial": partial, "termination": reason.value},
         ))
         await self.host._emit(ErrorClassified(
             category=category,
@@ -784,6 +796,5 @@ class TurnLoopRunner:
             source="budget",
             unfinished=manifest,
         )
-
 
 __all__ = ["TurnLoopRunner"]

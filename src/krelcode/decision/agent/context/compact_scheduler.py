@@ -9,7 +9,7 @@ from typing import Awaitable, Callable, List, Optional, Protocol
 
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.events import AgentEvent
-from krelcode.core.context_events import ContextCompressed
+from krelcode.core.context_events import ContextCompressed, ContextWarning
 from krelcode.core.messages import Message
 from krelcode.core.tokens import estimate_history_tokens
 from .compaction_attempt import (
@@ -52,6 +52,7 @@ class CompactScheduleReport:
     discarded_reason: str = ""
     before_tokens: int = 0
     after_tokens: int = 0
+    error: str = ""
 
 
 class BackgroundCompactScheduler:
@@ -159,8 +160,21 @@ class BackgroundCompactScheduler:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:
-            return CompactScheduleReport(scheduled=True)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            if self.bus is not None:
+                try:
+                    await self.bus.emit(ContextWarning(
+                        source="background_compact",
+                        error=error[:400],
+                    ))
+                except Exception:
+                    pass
+            return CompactScheduleReport(
+                scheduled=True,
+                discarded_reason="compaction_failed",
+                error=error,
+            )
         summary_attempt = compaction_summary_attempt(
             llm,
             summary_attempt_before,

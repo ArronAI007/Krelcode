@@ -21,6 +21,7 @@ __all__ = [
     "cancel_finish_budget_seconds",
     "emit_cancel_timeout",
     "finish_cancel_turn",
+    "persist_terminal_checkpoint",
     "run_bounded",
 ]
 
@@ -75,10 +76,26 @@ async def emit_cancel_timeout(
         },
     ))
 
+async def persist_terminal_checkpoint(
+    host: Any,
+    turn_id: str,
+    phase: str,
+) -> str:
+    """Unified finalizer phase 1: checkpoint must precede state/events.
+
+    Resource release (fences, capacity, environment leases, process pools)
+    happens in task runtime / environment lifecycle after the terminal state
+    is durably recorded.
+    """
+    from .progress import save_progress_checkpoint
+
+    return await save_progress_checkpoint(
+        host, turn_id, phase, include_workspace=True)
+
+
 async def finish_cancel_turn(runner: Any) -> str:
     """Gracefully close a cancelled turn within the cancel finish budget."""
     from krelcode.contracts.loop import LoopTerminationReason
-    from .progress import save_progress_checkpoint
 
     host = runner.host
     host._turn_abort_signal.cancel()
@@ -89,9 +106,8 @@ async def finish_cancel_turn(runner: Any) -> str:
     steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
         (
             "progress_checkpoint",
-            lambda: save_progress_checkpoint(
-                host, runner.turn_id, "cancelled",
-                include_workspace=True),
+            lambda: persist_terminal_checkpoint(
+                host, runner.turn_id, "cancelled"),
         ),
         (
             "state_write",

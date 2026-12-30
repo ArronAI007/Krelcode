@@ -10,6 +10,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from krelcode.decision.agent.context import CONTEXT_ENGINE_V3
 from krelcode.decision.agent.context.context_assembler import ContextAssembler
 from krelcode.decision.agent.context.compact_scheduler import BackgroundCompactScheduler
+from krelcode.decision.agent.context.context_policy import ResourcePressureController
+from krelcode.contracts.degradation import ResourcePressurePolicy
 from krelcode.decision.agent.context.context_checkpoint import ContextCheckpointCoordinator, ContextCheckpointStore
 from krelcode.decision.agent.context.context_source import DirectoryRulesContextSource, default_context_sources
 from krelcode.decision.agent.context.working_context import WorkingContextStore
@@ -533,28 +535,37 @@ async def build_loop(
             log=log,
         )
         context_coordinator.attach(bus)
-    context_config = config.get("context") or {}
-    if not isinstance(context_config, dict):
-        context_config = {}
+    typed_settings = Settings.from_config(config)
     if (
         context_manager is not None
-        and bool(context_config.get("background_compact", True))
+        and typed_settings.context.background_compact
     ):
-        try:
-            background_compact_ratio = float(
-                context_config.get("background_compact_ratio", 0.72))
-        except (TypeError, ValueError):
-            background_compact_ratio = 0.72
         compact_scheduler = BackgroundCompactScheduler(
             loop.history,
             context_manager,
             history_provider=lambda: loop.history,
             bus=bus,
-            trigger_ratio=background_compact_ratio,
+            trigger_ratio=typed_settings.context.background_compact_ratio,
             ledger_provider=lambda: loop.budget_ledger,
         )
         compact_scheduler.attach(bus)
         loop.compact_scheduler = compact_scheduler
+    loop.resource_pressure_controller = ResourcePressureController(
+        ResourcePressurePolicy(
+            trigger_ratio=min(
+                typed_settings.runtime.resource_pressure_ratio,
+                typed_settings.context.pressure_trigger_ratio,
+            ),
+            low_priority_trigger_ratio=min(
+                typed_settings.runtime.resource_pressure_ratio, 0.50),
+            critical_ratio=(
+                typed_settings.runtime.resource_pressure_critical_ratio),
+            dynamic_degradation=(
+                typed_settings.runtime.dynamic_degradation),
+            allow_stale_cache=(
+                typed_settings.runtime.stale_cache_fallback),
+        ),
+    )
     apply_prompt_snapshot(loop, prompt_snapshot)
     from krelcode.review import review_prompt_surface
     from krelcode.decision.security_review.surfaces import security_review_prompt_surface

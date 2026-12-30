@@ -65,8 +65,9 @@ class ContextModelOverride:
 class ContextSettings:
     recent_window_messages: int = 0
     recent_window_tokens: int = 0
-    background_compact: bool = False
-    background_compact_ratio: float = 0.85
+    background_compact: bool = True
+    background_compact_ratio: float = 0.72
+    pressure_trigger_ratio: float = 0.70
     #: 压缩摘要专用模型（空 = 用主模型）。只换 model，provider 沿用主 provider。
     compact_summary_model: str = ""
     model_overrides: Mapping[str, ContextModelOverride] = field(
@@ -97,8 +98,9 @@ class ContextSettings:
         return cls(
             recent_window_messages=r.number("recent_window_messages", 0),
             recent_window_tokens=r.number("recent_window_tokens", 0),
-            background_compact=r.flag("background_compact", False),
-            background_compact_ratio=r.real("background_compact_ratio", 0.85),
+            background_compact=r.flag("background_compact", True),
+            background_compact_ratio=r.real("background_compact_ratio", 0.72),
+            pressure_trigger_ratio=r.real("pressure_trigger_ratio", 0.70),
             compact_summary_model=str(
                 r.raw("compact_summary_model") or "").strip(),
             model_overrides=overrides,
@@ -215,6 +217,9 @@ class RuntimeSettings:
     progress_stagnant_plan_threshold: int = 4
     progress_max_replans: Optional[int] = None
     degradation_profile: str = "normal"
+    dynamic_degradation: bool = True
+    resource_pressure_ratio: float = 0.70
+    resource_pressure_critical_ratio: float = 0.90
     stale_cache_fallback: bool = False
     lifecycle: str = ""
     workspace_access: str = ""
@@ -257,6 +262,10 @@ class RuntimeSettings:
             progress_max_replans=(max(0, r.number("progress_max_replans", 1)) if r.has("progress_max_replans") else None),
             degradation_profile=str(
                 r.text("degradation_profile", "normal") or "normal").strip().lower(),
+            dynamic_degradation=r.flag("dynamic_degradation", True),
+            resource_pressure_ratio=r.real("resource_pressure_ratio", 0.70),
+            resource_pressure_critical_ratio=r.real(
+                "resource_pressure_critical_ratio", 0.90),
             stale_cache_fallback=r.flag("stale_cache_fallback", False),
             lifecycle=r.text("lifecycle"),
             workspace_access=r.text("workspace_access"),
@@ -528,7 +537,6 @@ class SkillsSettings:
             paths=r.texts("paths"),
         )
 
-
 @dataclass(frozen=True)
 class CommandsSettings:
     enabled: bool = True
@@ -547,7 +555,6 @@ class CommandsSettings:
             trust=r.text("trust"),
             trust_store=r.text("trust_store"),
         )
-
 
 @dataclass(frozen=True)
 class PluginsSettings:
@@ -569,7 +576,6 @@ class PluginsSettings:
             allow_local_unsigned=r.flag("allow_local_unsigned", False),
         )
 
-
 @dataclass(frozen=True)
 class PromptSettings:
     profile: str = ""
@@ -590,7 +596,6 @@ class PromptSettings:
             calibration_baseline=r.text("calibration_baseline"),
             calibration_baselines=_mapping(r.raw("calibration_baselines")),
         )
-
 
 @dataclass(frozen=True)
 class KnowledgeSettings:
@@ -617,7 +622,6 @@ class KnowledgeSettings:
             rrf_rank_constant=r.real("rrf_rank_constant", 60.0),
         )
 
-
 @dataclass(frozen=True)
 class TelemetrySettings:
     endpoint: str = ""
@@ -634,7 +638,6 @@ class TelemetrySettings:
             sample_rate=r.real("sample_rate", 0.0),
             mode=r.text("mode"),
         )
-
 
 @dataclass(frozen=True)
 class UiSettings:
@@ -663,7 +666,6 @@ class UiSettings:
             show_thinking=r.flag("show_thinking", False),
         )
 
-
 @dataclass(frozen=True)
 class FeaturesSettings:
     enabled: Tuple[str, ...] = ()
@@ -678,7 +680,6 @@ class FeaturesSettings:
             enabled=r.texts("enabled"),
             experiment_profile=r.text("experiment_profile"),
         )
-
 
 # ---------------------------------------------------------------------------
 # root
@@ -714,7 +715,6 @@ class EventDeliverySettings:
             cancel_finish_budget_seconds=max(
                 0.0, r.real("cancel_finish_budget_seconds", 10.0)),
         )
-
 
 @dataclass(frozen=True)
 class Settings:

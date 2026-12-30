@@ -109,6 +109,13 @@ class GatewayRouteTurnMixin:
                 "priority": priority,
                 "scheduling_class": scheduling_class,
             })
+        if bool(getattr(self, "_resource_pressure_active", False)):
+            signals = replace(signals, budget_pressure=True)
+            metadata.update({
+                "economy_enabled": True,
+                "route_switch_reason": "resource_pressure_model_fallback",
+                "resource_pressure": True,
+            })
         step_id = signals.step_id
         call_id = self.current_call_id or f"{self._current_turn_id}:{step_id}"
         business_idempotency_key = str(

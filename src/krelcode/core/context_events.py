@@ -233,5 +233,20 @@ class CompactCheckpointCreated(AgentEvent):
     trigger: str = "manual"
     source_savings: Tuple[Tuple[str, int], ...] = ()
 
+
+@dataclass(frozen=True)
+class ResourcePressureDecided(AgentEvent):
+    """Unified resource pressure decision for one step (content-light)."""
+
+    action: str = "stable"
+    degradation_level: str = "normal"
+    reason: str = ""
+    snapshot: Mapping[str, object] = field(default_factory=dict)
+    compaction_changed: bool = False
+    headroom_restored: bool = False
+    requires_user: bool = False
+    stop: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
 # Compatibility name used by early Step 89 integrations.
 ToolsMicrocompacted = ContextMicrocompacted

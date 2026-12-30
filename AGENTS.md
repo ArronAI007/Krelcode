@@ -105,6 +105,10 @@ python -m build
   重试或降级，必须以可见错误终止；attempts、cost、deadline 等限制同时生效。
 - **恢复次数有界**：主循环 step 与物理 LLM attempt 分离；上下文溢出、输出截断等恢复路径
   必须有明确上限，不得形成无界重试循环。
+- **资源压力统一闭环**：上下文或预算达到 `resource_pressure_ratio`（默认 0.70，低优先级/
+  后台 0.50）时进入统一评估，按 microcompact → structured compact → 重新评估 → L1
+  模型降级 → L2 功能降级 → L3 人工确认 → L4 stale cache → partial/fail_closed 有界升级；
+  每次决策发出 `ResourcePressureDecided`，上下文/预算阈值统一来自 `Settings`。
 - **离线批处理边界**：provider-native batch 通道只接受无流式、无工具、无副作用、可延迟的
   后台纯请求（显式 `scheduling_class=background` / `priority=low` / `background=True`；
   拒绝 interactive 与过近 deadline）；禁止把多个 agent 的相似 prompt 拼成一条对话补全。
@@ -193,6 +197,9 @@ python -m build
 - 每步/每补偿具有稳定 `idempotency_key` / `compensation_idempotency_key`，补偿处理器
   必须可被安全重试，禁止用随机键掩盖失败；
 - 测试必须覆盖成功日志、失败逆序补偿与重试、补偿失败 fail-closed、崩溃 resume、取消。
+- 终态统一走 `persist_terminal_checkpoint` → 状态写入 → 终态事件 → task/environment
+  资源释放；部分完成使用 `TaskStateChanged(state="partial", metadata.partial=true)` 并保留
+  unfinished manifest；失败默认保留工作区/容器现场（策略可显式关闭）。
 - 运行时会话在 `RunFailed` / `RunCancelled` 终态事件上自动对已 COMMITTED 且显式 opt-in
   的副作用执行逆序补偿（文件写入/编辑通过操作前 pre-image 与内部 `restore_file` 恢复）；
   UNKNOWN/PENDING 仍转人工核对；任务补偿结果投影到 `LocalSagaStore(layout.runtime_sagas)`。

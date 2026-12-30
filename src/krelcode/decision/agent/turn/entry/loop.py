@@ -199,6 +199,7 @@ class AgentLoop(
         self.services.core.runtime_snapshot_provider = runtime_snapshot_provider
         self.step_gate = step_gate
         self.compact_scheduler: Optional[_AsyncClosePort] = None
+        self.resource_pressure_controller: Optional[object] = None
         self.memory_dream_scheduler: Optional[_AsyncClosePort] = None
         self.memory_dream: Optional[object] = None
         self.derived_view_runtime: _DerivedViewRuntimePort | None = None

@@ -12,6 +12,7 @@ from krelcode.contracts.budget import (
     UnfinishedItem,
     UnfinishedManifest,
 )
+from krelcode.contracts.degradation import ResourcePressureAction
 from krelcode.contracts.attribution import UsageAttribution
 from krelcode.contracts.agent import DeliverableKind
 from krelcode.contracts.loop import (
@@ -25,6 +26,7 @@ from krelcode.core.interactions import UserInputPort
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool import ToolExecutionRuntime, ToolResult
 from .budget import BudgetLedger
+from ...context.context_policy import ResourcePressureController
 from ..replay.observation import user_input_observation
 
 
@@ -117,6 +119,32 @@ async def handle_budget_gate(
     ledger = host.budget_ledger
     if ledger is None:
         return BudgetSnapshot(action=BudgetAction.CONTINUE)
+    controller = getattr(host, "resource_pressure_controller", None)
+    if controller is not None:
+        pressure_decision = await controller.evaluate(host)
+        try:
+            setattr(host, "resource_pressure_last_decision", pressure_decision)
+        except Exception:
+            pass
+        if pressure_decision.action in {
+            ResourcePressureAction.PARTIAL_DELIVERY,
+            ResourcePressureAction.FAIL_CLOSED,
+        }:
+            base = ledger.snapshot()
+            return BudgetSnapshot(
+                action=(
+                    BudgetAction.STOP
+                    if pressure_decision.action is ResourcePressureAction.FAIL_CLOSED
+                    else BudgetAction.PARTIAL_DELIVERY
+                ),
+                dimensions=base.dimensions,
+                soft_dimensions=base.soft_dimensions,
+                hard_dimensions=base.hard_dimensions,
+                convergence_mode=True,
+                delegation_blocked=True,
+                extensions_used=base.extensions_used,
+                guarantee=base.guarantee,
+            )
     snapshot = ledger.snapshot()
     attribution = _host_attribution(host)
     await emit_budget_snapshot(host, ledger, snapshot=snapshot)
@@ -399,6 +427,7 @@ def _host_attribution(host: BudgetControlHost) -> UsageAttribution:
 
 __all__ = [
     "BudgetControlHost",
+    "ResourcePressureController",
     "build_unfinished_manifest",
     "budget_denial_result",
     "emit_budget_snapshot",

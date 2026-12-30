@@ -301,3 +301,26 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - `record_side_effect_event` 在自动补偿需要人工时发出 `SideEffectConfirmationRequired`
   （`status=compensation_failed`），任务错误详情同步 `compensation_failed/requires_human`；
 - 测试：`tests/test_compensation_contract.py`。
+
+
+## 资源压力统一闭环与终态 Finalizer
+
+- `contracts/degradation.py`：`ResourcePressurePolicy`（70% 触发、低优先级 50%、90% 严重、
+  100% 硬限制）、`ResourcePressureSnapshot`、`ResourcePressureAction`、`ResourcePressureDecision`；
+  `core/context_events.py` 新增 `ResourcePressureDecided`；
+- `decision/agent/context/context_policy.py::ResourcePressureController`：统一收集 context/
+  token/cost/elapsed/step/tool/retry/failure 压力比，执行 microcompact → structured compact
+  → 重新评估 → L1 model_fallback → L2 feature_reduction（动态禁用 optional features/tools）
+  → L3 human approval（可 partial/cancel/continue）→ L4 stale cache（StaleCacheProvider
+  `set_fallback_enabled` 动态开关）→ partial_delivery/fail_closed；恢复余量后回滚 feature/
+  stale cache 状态；`handle_budget_gate` 已接入并可返回停止/部分交付；
+- `core/settings.py` 统一默认值：`context.background_compact=true`、`0.72`、
+  `pressure_trigger_ratio=0.70`、`runtime.resource_pressure_ratio=0.70`、
+  `resource_pressure_critical_ratio=0.90`、`dynamic_degradation=true`；bootstrap
+  `runtime.py` 用 `Settings` 构造 controller 并注入 loop；
+- `cancel_budget.py::persist_terminal_checkpoint` 统一终态 checkpoint 顺序（先保存，再写
+  state/发事件，task runtime/environment 后释放 lease/fence/资源）；loop_runner 对
+  `PARTIAL_DELIVERY` 显式发 `TaskStateChanged(state="partial", metadata.partial=true)`；
+- `compact_scheduler.py` 后台 compact 失败返回 `discarded_reason="compaction_failed"` 并发出
+  `ContextWarning(source="background_compact")`；
+- 测试：`tests/test_resource_pressure.py`。

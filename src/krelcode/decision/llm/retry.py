@@ -265,6 +265,7 @@ class StaleCacheProvider:
         self._inner = inner
         self._cache = cache or ResponseCache()
         self._fresh_hits = bool(fresh_hits)
+        self._fallback_enabled = True
         self.name = inner.name
         self.model = str(getattr(inner, "model", "?"))
         self.capabilities = inner.capabilities
@@ -276,6 +277,13 @@ class StaleCacheProvider:
     @property
     def response_cache(self) -> ResponseCache:
         return self._cache
+
+    @property
+    def fallback_enabled(self) -> bool:
+        return self._fallback_enabled
+
+    def set_fallback_enabled(self, enabled: bool) -> None:
+        self._fallback_enabled = bool(enabled)
 
     @property
     def supports_prepared_requests(self) -> bool:
@@ -420,7 +428,7 @@ class StaleCacheProvider:
                 yield event
             return
         except Exception:
-            if emitted:
+            if emitted or not self._fallback_enabled:
                 raise
             cached = self._cache.get(key)
             if cached is None:
