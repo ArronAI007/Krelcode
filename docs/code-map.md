@@ -403,6 +403,14 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   “LLM Call Latency · P50 / P95 / P99” 卡片，Execution Health 的 Span Health 也展示
   P50/P95/P99。
 
+- 错误率分解：
+  - `contracts/task_observability.py` 定义 `ErrorRateCategory / ErrorRateReport`；
+  - `observability/outcomes.py::build_error_rate_report()` 从持久化事件统计
+    timeout / rate_limit / validation_failure / tool_failure / model_format_error，
+    并附带 llm_failure / tool_timeout / tool_validation_failure；每项包含
+    count、denominator、rate、denominator_label 与分来源 counts；
+  - `DashboardStore.error_rates()` 与 `GET /api/v1/error-rates` 提供服务；
+  - Web UI SLO 面板新增 `Error Rate Breakdown` 卡片并每 15s 刷新；
 - Token 消耗与预算告警：
   - `contracts/cost_governance.py` 定义 `TokenUsageRecord / TokenBudgetAlert /
     TokenUsageBucket / TokenWindowUsage / TokenBudgetReport`；

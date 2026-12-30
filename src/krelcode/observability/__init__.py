@@ -25,6 +25,7 @@ from .outcomes import (
     OutcomeEvaluator,
     OutcomeStore,
     build_agent_reliability_report,
+    build_error_rate_report,
 )
 from .otel_semconv import (
     OTEL_GENAI_MAPPING_VERSION,
@@ -87,6 +88,7 @@ __all__ = [
     "TraceRetentionPolicy",
     "ToolSandboxMetricRecorder",
     "build_agent_reliability_report",
+    "build_error_rate_report",
     "build_execution_health",
     "load_slo_alert_state",
     "build_session_usage",

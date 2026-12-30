@@ -479,11 +479,104 @@ class TaskCostSummary:
         }
 
 
+@dataclass(frozen=True)
+class ErrorRateCategory:
+    code: str
+    label: str
+    count: int = 0
+    denominator: int = 0
+    rate: float = 0.0
+    denominator_label: str = ""
+    sources: Mapping[str, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "code", str(self.code or "").strip())
+        object.__setattr__(
+            self, "label", str(self.label or self.code or "").strip())
+        object.__setattr__(self, "count", max(0, int(self.count or 0)))
+        object.__setattr__(
+            self, "denominator", max(0, int(self.denominator or 0)))
+        rate = float(self.rate or 0.0)
+        if not rate and self.denominator > 0:
+            rate = self.count / self.denominator
+        object.__setattr__(self, "rate", max(0.0, min(1.0, rate)))
+        object.__setattr__(
+            self,
+            "denominator_label",
+            str(self.denominator_label or "").strip(),
+        )
+        object.__setattr__(
+            self,
+            "sources",
+            MappingProxyType({
+                str(key): max(0, int(value or 0))
+                for key, value in self.sources.items()
+            }),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "code": self.code,
+            "label": self.label,
+            "count": self.count,
+            "denominator": self.denominator,
+            "rate": self.rate,
+            "denominator_label": self.denominator_label,
+            "sources": dict(self.sources),
+        }
+
+
+@dataclass(frozen=True)
+class ErrorRateReport:
+    llm_attempts: int = 0
+    llm_failures: int = 0
+    tool_calls: int = 0
+    tool_failures: int = 0
+    acceptance_checks: int = 0
+    acceptance_failures: int = 0
+    categories: tuple[ErrorRateCategory, ...] = ()
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "llm_attempts", "llm_failures", "tool_calls", "tool_failures",
+            "acceptance_checks", "acceptance_failures",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name) or 0)))
+        object.__setattr__(self, "categories", tuple(self.categories))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def category(self, code: str) -> ErrorRateCategory | None:
+        for item in self.categories:
+            if item.code == code:
+                return item
+        return None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "llm_attempts": self.llm_attempts,
+            "llm_failures": self.llm_failures,
+            "tool_calls": self.tool_calls,
+            "tool_failures": self.tool_failures,
+            "acceptance_checks": self.acceptance_checks,
+            "acceptance_failures": self.acceptance_failures,
+            "categories": [item.to_dict() for item in self.categories],
+            "by_code": {
+                item.code: item.to_dict() for item in self.categories
+            },
+            "metadata": dict(self.metadata),
+        }
+
+
 class TaskCostSummaryPort(Protocol):
     def summarize(self, business_task_id: str) -> TaskCostSummary: ...
 
 
 __all__ = [
+    "ErrorRateCategory",
+    "ErrorRateReport",
     "TaskCostComponent",
     "TaskCostEntry",
     "TaskCostReport",

@@ -487,6 +487,53 @@ async function loadReliability() {
   }
 }
 
+async function loadErrorRates() {
+  const summaryRoot = $("error-rate-summary");
+  const categoriesRoot = $("error-rate-categories");
+  if (!summaryRoot || !categoriesRoot) return;
+  const formatPct = (value) => `${(Number(value || 0) * 100).toFixed(1)}%`;
+  try {
+    const payload = await fetchJSON("/api/v1/error-rates");
+    summaryRoot.replaceChildren();
+    summaryRoot.className = "kv";
+    for (const [label, value] of [
+      ["LLM attempts", formatNumber(payload.llm_attempts)],
+      ["LLM failures", formatNumber(payload.llm_failures)],
+      ["Tool calls", formatNumber(payload.tool_calls)],
+      ["Tool failures", formatNumber(payload.tool_failures)],
+      ["Acceptance checks", formatNumber(payload.acceptance_checks)],
+      ["Acceptance failures", formatNumber(payload.acceptance_failures)],
+    ]) {
+      summaryRoot.append(
+        make("span", "key", label),
+        make("strong", "value", value),
+      );
+    }
+    const categories = payload.categories || [];
+    categoriesRoot.replaceChildren();
+    categoriesRoot.className = categories.length
+      ? "mini-events" : "mini-events empty";
+    for (const item of categories) {
+      const sources = Object.entries(item.sources || {})
+        .map(([key, value]) => `${key}=${value}`)
+        .join(" · ");
+      categoriesRoot.append(make(
+        "div",
+        "mini-event",
+        `${item.label} · ${item.count}/${item.denominator} = ${formatPct(item.rate)}` +
+        ` (${item.denominator_label || "denominator"})` +
+        (sources ? ` · ${sources}` : ""),
+      ));
+    }
+    if (!categories.length) categoriesRoot.textContent = "暂无错误分类";
+  } catch (error) {
+    summaryRoot.className = "kv empty";
+    summaryRoot.textContent = "错误率加载失败";
+    categoriesRoot.className = "mini-events empty";
+    categoriesRoot.textContent = error.message;
+  }
+}
+
 async function loadTokenBudget() {
   const summaryRoot = $("token-budget-summary");
   const alertsRoot = $("token-budget-alerts");
@@ -1646,6 +1693,7 @@ function switchTab(name) {
     loadLLMLatency();
     loadReliability();
     loadTokenBudget();
+    loadErrorRates();
   }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
@@ -1716,12 +1764,13 @@ async function init() {
   await checkServer();
   await Promise.all([
     loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency(),
-    loadReliability(), loadTokenBudget(),
+    loadReliability(), loadTokenBudget(), loadErrorRates(),
   ]);
   applyLocationState(true);
   window.addEventListener("hashchange", () => { applyLocationState(); });
   window.setInterval(loadRuns, 5000);
   window.setInterval(loadTokenBudget, 15000);
+  window.setInterval(loadErrorRates, 15000);
   window.setInterval(checkServer, 15000);
 }
 

@@ -10,7 +10,7 @@ import threading
 from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
-from typing import Mapping, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence
 
 from ..contracts.change_admission import (
     EvaluationCheck,
@@ -33,6 +33,10 @@ from ..contracts.outcome import (
 from ..contracts.outcome_authority import (
     OutcomeAuthorityDenied,
     OutcomeAuthorityStorePort,
+)
+from ..contracts.task_observability import (
+    ErrorRateCategory,
+    ErrorRateReport,
 )
 from ..core.redact import SecretRedactor
 from .models import EventEnvelope
@@ -533,7 +537,6 @@ def _check(
         threshold=threshold,
     )
 
-
 def _latency_ms(events: Sequence[EventEnvelope]) -> Optional[float]:
     started = next((
         event.timestamp for event in events
@@ -550,8 +553,6 @@ def _latency_ms(events: Sequence[EventEnvelope]) -> Optional[float]:
     if started is None or terminal is None:
         return None
     return max(0.0, (terminal - started) * 1000.0)
-
-
 def _trace_cost(events: Sequence[EventEnvelope]) -> float:
     total = 0.0
     for event in events:
@@ -563,17 +564,11 @@ def _trace_cost(events: Sequence[EventEnvelope]) -> float:
         except (TypeError, ValueError):
             continue
     return total
-
-
 def _trace_has_error(events: Sequence[EventEnvelope]) -> bool:
     return any(event.kind == "error" or event.name == "run_failed"
                for event in events)
-
-
 def _rate(value: int, total: int) -> float:
     return value / total if total else 0.0
-
-
 def _percentile(values: Sequence[float], percentile: float) -> float:
     if not values:
         return 0.0
@@ -583,10 +578,215 @@ def _percentile(values: Sequence[float], percentile: float) -> float:
         max(0, int(round((len(ordered) - 1) * percentile))),
     )
     return ordered[index]
-
-
+def build_error_rate_report(
+    events: Iterable[EventEnvelope],
+) -> ErrorRateReport:
+    """Classify persisted execution events into error-rate dimensions."""
+    items = list(events)
+    llm_attempts = 0
+    llm_failures = 0
+    llm_timeouts = 0
+    llm_rate_limits = 0
+    llm_format_errors = 0
+    tool_calls = 0
+    tool_failures = 0
+    tool_timeouts = 0
+    tool_validation_failures = 0
+    acceptance_checks = 0
+    acceptance_failures = 0
+    for event in items:
+        payload = event.payload
+        if event.name == "llm_attempt_completed":
+            llm_attempts += 1
+            failed, timeout, rate_limited, format_error = (
+                _classify_llm_attempt(payload))
+            if failed:
+                llm_failures += 1
+            if timeout:
+                llm_timeouts += 1
+            if rate_limited:
+                llm_rate_limits += 1
+            if format_error:
+                llm_format_errors += 1
+            continue
+        if event.name == "tool_call_completed":
+            tool_calls += 1
+            execution = payload.get("execution")
+            execution = execution if isinstance(execution, Mapping) else {}
+            diagnostics = payload.get("diagnostics")
+            diagnostics = (
+                diagnostics if isinstance(diagnostics, Mapping) else {})
+            is_error = bool(payload.get("is_error"))
+            status = str(execution.get("status") or "").lower()
+            if not is_error and status in {"failed", "failure", "error"}:
+                is_error = True
+            if not is_error:
+                continue
+            tool_failures += 1
+            category_text = " ".join((
+                str(execution.get("error_category") or ""),
+                str(diagnostics.get("error_kind") or ""),
+                str(diagnostics.get("error_category") or ""),
+                status,
+            )).lower()
+            if any(token in category_text for token in (
+                "timeout", "deadline", "timed_out",
+            )):
+                tool_timeouts += 1
+            if any(token in category_text for token in (
+                "validation", "schema", "invalid_arguments",
+                "invalid_result", "invalid_parameters",
+            )):
+                tool_validation_failures += 1
+            continue
+        if event.name == "acceptance_evaluated":
+            acceptance_checks += 1
+            acceptance = payload.get("acceptance")
+            acceptance = (
+                acceptance if isinstance(acceptance, Mapping) else payload)
+            passed = acceptance.get("passed")
+            status = str(acceptance.get("status") or "").lower()
+            failed = (
+                passed is False
+                or str(passed).lower() in {"false", "0", "failed"}
+                or status in {"failed", "failure", "rejected", "error"}
+            )
+            if failed:
+                acceptance_failures += 1
+    def category(
+        code: str,
+        label: str,
+        count: int,
+        denominator: int,
+        denominator_label: str,
+        sources: Mapping[str, int] | None = None,
+    ) -> ErrorRateCategory:
+        return ErrorRateCategory(
+            code=code,
+            label=label,
+            count=count,
+            denominator=denominator,
+            rate=_rate(count, denominator),
+            denominator_label=denominator_label,
+            sources=sources or {},
+        )
+    categories = (
+        category(
+            "timeout",
+            "超时错误率",
+            llm_timeouts + tool_timeouts,
+            llm_attempts + tool_calls,
+            "llm_attempts + tool_calls",
+            {"llm": llm_timeouts, "tool": tool_timeouts},
+        ),
+        category(
+            "rate_limit",
+            "限流错误率",
+            llm_rate_limits,
+            llm_attempts,
+            "llm_attempts",
+            {"llm": llm_rate_limits},
+        ),
+        category(
+            "validation_failure",
+            "验证失败率",
+            acceptance_failures,
+            acceptance_checks,
+            "acceptance_checks",
+            {"acceptance": acceptance_failures},
+        ),
+        category(
+            "tool_failure",
+            "工具调用失败率",
+            tool_failures,
+            tool_calls,
+            "tool_calls",
+            {"tool": tool_failures},
+        ),
+        category(
+            "model_format_error",
+            "模型输出格式错误率",
+            llm_format_errors,
+            llm_attempts,
+            "llm_attempts",
+            {"llm": llm_format_errors},
+        ),
+        category(
+            "llm_failure",
+            "LLM 调用失败率",
+            llm_failures,
+            llm_attempts,
+            "llm_attempts",
+            {"llm": llm_failures},
+        ),
+        category(
+            "tool_timeout",
+            "工具超时错误率",
+            tool_timeouts,
+            tool_calls,
+            "tool_calls",
+            {"tool": tool_timeouts},
+        ),
+        category(
+            "tool_validation_failure",
+            "工具参数/结果验证失败率",
+            tool_validation_failures,
+            tool_calls,
+            "tool_calls",
+            {"tool": tool_validation_failures},
+        ),
+    )
+    return ErrorRateReport(
+        llm_attempts=llm_attempts,
+        llm_failures=llm_failures,
+        tool_calls=tool_calls,
+        tool_failures=tool_failures,
+        acceptance_checks=acceptance_checks,
+        acceptance_failures=acceptance_failures,
+        categories=categories,
+        metadata={
+            "scope": "persisted_observability_events",
+            "rate_formula": "count / denominator; 0 when denominator is 0",
+            "source_events": len(items),
+        },
+    )
+def _classify_llm_attempt(
+    payload: Mapping[str, object],
+) -> tuple[bool, bool, bool, bool]:
+    outcome = str(payload.get("outcome") or "").strip().lower()
+    error_kind = str(payload.get("error_kind") or "").strip().lower()
+    error_type = str(payload.get("error_type") or "").strip().lower()
+    termination = str(payload.get("termination") or "").strip().lower()
+    failure_origin = str(
+        payload.get("failure_origin") or "").strip().lower()
+    failed = (
+        outcome not in {"", "completed", "success", "succeeded"}
+        or bool(error_kind and error_kind not in {"none", "ok"})
+        or bool(error_type)
+    )
+    signals = " ".join((
+        error_kind, error_type, termination, failure_origin))
+    timeout = any(token in signals for token in ("timeout", "deadline"))
+    rate_limited = (
+        error_kind in {"rate_limited", "rate_limit"}
+        or "rate_limit" in signals
+        or "ratelimit" in signals
+        or "too_many_requests" in signals
+    )
+    format_error = (
+        error_kind in {
+            "protocol_error", "format_error", "invalid_format",
+            "output_format_error",
+        }
+        or any(
+            token in signals
+            for token in ("protocol", "json", "format_error", "malformed")
+        )
+    )
+    return failed, timeout, rate_limited, format_error
 __all__ = [
     "OutcomeEvaluator",
     "OutcomeStore",
     "build_agent_reliability_report",
+    "build_error_rate_report",
 ]

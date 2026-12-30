@@ -49,6 +49,7 @@ from krelcode.observability.cost_governance import (
 from krelcode.observability.outcomes import (
     OutcomeEvaluator,
     OutcomeStore,
+    build_error_rate_report,
 )
 from krelcode.contracts.cost_governance import TokenUsageRecord
 from krelcode.contracts.outcome import BusinessOutcome
@@ -315,6 +316,16 @@ class DashboardStore:
             report,
             thresholds=self.slo_config.thresholds,
         ).to_dict()
+
+    def error_rates(self) -> dict[str, object]:
+        """Classify timeout/rate-limit/validation/tool/format error rates."""
+        events: list[EventEnvelope] = []
+        for summary in self.list_runs(limit=1_000):
+            run_id = str(summary.get("run_id") or "")
+            if not run_id:
+                continue
+            events.extend(self.events_after(run_id, 0, limit=50_000))
+        return build_error_rate_report(events).to_dict()
 
     def token_budget(self, *, now: float | None = None) -> dict[str, object]:
         """Aggregate token consumption and evaluate budget/rate alerts."""
