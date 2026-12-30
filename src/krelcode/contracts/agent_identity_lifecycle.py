@@ -1,4 +1,4 @@
-"""Enterprise Agent identity lifecycle and validation contracts."""
+"""Agent identity lifecycle and validation contracts."""
 
 from __future__ import annotations
 

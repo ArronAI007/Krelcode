@@ -47,7 +47,7 @@ Approver = Callable[[ToolCall, str], Union[str, Awaitable[str]]]
 
 
 class ManagedPolicyPort(Protocol):
-    """Enterprise policy surface enforced before local approval."""
+    """Managed/local policy surface enforced before local approval."""
 
     @property
     def allow_auto_approve(self) -> bool: ...

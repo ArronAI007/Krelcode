@@ -338,8 +338,8 @@ class ToolPermissionPolicy:
         ))
 
 
-class EnterpriseGuardPolicy:
-    """Delegate normal approval while enforcing managed policy first.
+class LocalGuardPolicy:
+    """Delegate normal approval while enforcing local/managed policy first.
 
     This wrapper is used for ``--no-sandbox`` too: disabling the local
     Sandbox must never disable local policy restrictions.

@@ -20,7 +20,7 @@ from krelcode.core.settings import Settings
 from krelcode.decision.local_policy import LocalPolicy, effective_permission_mode, load_local_policy
 from krelcode.execution.safety.approval_execution import Approver
 from krelcode.contracts.approvals import ApprovalPolicy
-from krelcode.execution.safety.policy import EnterpriseGuardPolicy, ManualApprovalPolicy, SandboxPolicy
+from krelcode.execution.safety.policy import LocalGuardPolicy, ManualApprovalPolicy, SandboxPolicy
 from krelcode.execution.safety.sandbox import ExecutionSandbox, SandboxError
 from krelcode.execution.safety.sandbox_degradation import degradation_reason, is_degraded, removed_backend_reason
 from krelcode.state.storage.approval_cases import LocalApprovalCaseStore
@@ -102,7 +102,7 @@ def build_policy(
         mode_table=mode_table,
     )
     policy: ApprovalPolicy = (
-        cast(ApprovalPolicy, EnterpriseGuardPolicy(base, managed))
+        cast(ApprovalPolicy, LocalGuardPolicy(base, managed))
         if managed.enabled else base
     )
     profile = Settings.from_config(config or {}).runtime.degradation_profile
