@@ -403,6 +403,14 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   “LLM Call Latency · P50 / P95 / P99” 卡片，Execution Health 的 Span Health 也展示
   P50/P95/P99。
 
+- 重试率与重试成功率：
+  - `contracts/task_observability.py::RetryRateReport`；
+  - `observability/projection.py::build_retry_rate_report()` 按 `run_id + call_id`
+    聚合 LLM attempts（`attempt_index > 0` 或同 call 多次 attempt），并统计 L1 工具重试
+    （`diagnostics.l1_retried / l1_retry_attempts`）和 `recovery_decided` 决策；
+  - 输出 overall/LLM/tool 的 retry_rate、retry_success_rate、retry_attempt_rate；
+  - `DashboardStore.retry_rates()` 与 `GET /api/v1/retry-rates`；Web UI SLO 面板
+    新增 `Retry Rate & Retry Success` 卡片并每 15s 刷新；
 - 错误率分解：
   - `contracts/task_observability.py` 定义 `ErrorRateCategory / ErrorRateReport`；
   - `observability/outcomes.py::build_error_rate_report()` 从持久化事件统计

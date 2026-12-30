@@ -388,6 +388,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/error-rates":
                 self._send_json(self.dashboard.store.error_rates())
                 return
+            if path == "/api/v1/retry-rates":
+                self._send_json(self.dashboard.store.retry_rates())
+                return
             if path == "/api/v1/experiments/active":
                 profile_path = self.dashboard.store.profile_path
                 profile = (

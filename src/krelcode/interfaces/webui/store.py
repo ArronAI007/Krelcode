@@ -51,6 +51,7 @@ from krelcode.observability.outcomes import (
     OutcomeStore,
     build_error_rate_report,
 )
+from krelcode.observability.projection import build_retry_rate_report
 from krelcode.contracts.cost_governance import TokenUsageRecord
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.audit import AuditEntityQuery
@@ -316,6 +317,16 @@ class DashboardStore:
             report,
             thresholds=self.slo_config.thresholds,
         ).to_dict()
+
+    def retry_rates(self) -> dict[str, object]:
+        """Compute LLM/tool retry rate and retry success rate."""
+        events: list[EventEnvelope] = []
+        for summary in self.list_runs(limit=1_000):
+            run_id = str(summary.get("run_id") or "")
+            if not run_id:
+                continue
+            events.extend(self.events_after(run_id, 0, limit=50_000))
+        return build_retry_rate_report(events).to_dict()
 
     def error_rates(self) -> dict[str, object]:
         """Classify timeout/rate-limit/validation/tool/format error rates."""

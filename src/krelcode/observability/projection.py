@@ -8,7 +8,7 @@ import uuid
 from dataclasses import fields
 from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.trace_ids import is_trace_id
@@ -26,6 +26,7 @@ from krelcode.core.messages import (
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.content_capture import ContentCapturePolicy
 from krelcode.contracts.trace import CausalRefs, TraceContext, TraceLink
+from krelcode.contracts.task_observability import RetryRateReport
 
 from .models import EventEnvelope, stable_hash
 
@@ -407,6 +408,7 @@ class EventProjector:
                     event.data, category="tool_results"),
                 "blocks": self._blocks(
                     event.blocks, category="tool_results"),
+                "diagnostics": self._value(dict(event.diagnostics)),
                 "execution": self._value(dict(event.execution)),
             }
         if isinstance(event, (ApprovalRequested, PermissionDenied)):
@@ -583,6 +585,147 @@ class EventProjector:
         return stable_hash(dict(payload))
 
 
+def build_retry_rate_report(
+    events: Iterable[EventEnvelope],
+) -> RetryRateReport:
+    """Aggregate LLM/tool/recovery retry rates and retry success rates."""
+    items = list(events)
+    llm_attempts = 0
+    llm_groups: dict[str, list[tuple[int, int, bool]]] = {}
+    tool_calls = 0
+    tool_retried_calls = 0
+    tool_retry_attempts = 0
+    tool_retry_successes = 0
+    recovery_decisions = 0
+    retry_decisions = 0
+    for event in items:
+        payload = event.payload
+        if event.name == "llm_attempt_completed":
+            llm_attempts += 1
+            call_id = str(
+                payload.get("call_id")
+                or event.model_call_id
+                or ""
+            ).strip()
+            if not call_id:
+                call_id = str(
+                    event.attempt_id or event.event_id
+                    or f"seq-{event.sequence}")
+            key = f"{event.run_id}|{call_id}"
+            raw_index = payload.get("attempt_index")
+            attempt_index = (
+                max(0, int(raw_index))
+                if isinstance(raw_index, int)
+                and not isinstance(raw_index, bool)
+                else 0
+            )
+            llm_groups.setdefault(key, []).append((
+                int(event.sequence), attempt_index,
+                _llm_attempt_succeeded(payload)))
+            continue
+        if event.name == "tool_call_completed":
+            tool_calls += 1
+            diagnostics = payload.get("diagnostics")
+            diagnostics = (
+                diagnostics if isinstance(diagnostics, Mapping) else {})
+            raw_attempts = diagnostics.get("l1_retry_attempts")
+            attempts = (
+                max(0, int(raw_attempts))
+                if isinstance(raw_attempts, int)
+                and not isinstance(raw_attempts, bool) else 0
+            )
+            retried = (
+                bool(diagnostics.get("l1_retried")) or attempts > 1)
+            if not retried:
+                continue
+            tool_retried_calls += 1
+            tool_retry_attempts += (
+                max(1, attempts - 1) if attempts > 1 else 1)
+            execution = payload.get("execution")
+            execution = (
+                execution if isinstance(execution, Mapping) else {})
+            status = str(execution.get("status") or "").strip().lower()
+            failed = (
+                bool(payload.get("is_error"))
+                or status in {"failed", "failure", "error"}
+            )
+            if not failed:
+                tool_retry_successes += 1
+            continue
+        if event.name == "recovery_decided":
+            recovery_decisions += 1
+            if bool(payload.get("retryable")):
+                retry_decisions += 1
+
+    llm_calls = len(llm_groups)
+    llm_retried_calls = 0
+    llm_retry_attempts = 0
+    llm_retry_successes = 0
+    for values in llm_groups.values():
+        ordered = sorted(values, key=lambda item: (item[0], item[1]))
+        explicit_attempts = sum(1 for _, index, _ in ordered if index > 0)
+        retry_count = (
+            explicit_attempts if explicit_attempts > 0
+            else max(0, len(ordered) - 1)
+        )
+        if retry_count <= 0:
+            continue
+        llm_retried_calls += 1
+        llm_retry_attempts += retry_count
+        if ordered[-1][2]:
+            llm_retry_successes += 1
+    total_operations = llm_calls + tool_calls
+    retried_operations = llm_retried_calls + tool_retried_calls
+    successful_retries = llm_retry_successes + tool_retry_successes
+    return RetryRateReport(
+        llm_calls=llm_calls,
+        llm_attempts=llm_attempts,
+        llm_retried_calls=llm_retried_calls,
+        llm_retry_attempts=llm_retry_attempts,
+        llm_retry_successes=llm_retry_successes,
+        tool_calls=tool_calls,
+        tool_retried_calls=tool_retried_calls,
+        tool_retry_attempts=tool_retry_attempts,
+        tool_retry_successes=tool_retry_successes,
+        recovery_decisions=recovery_decisions,
+        retry_decisions=retry_decisions,
+        retry_rate=_retry_rate(retried_operations, total_operations),
+        retry_success_rate=_retry_rate(
+            successful_retries, retried_operations),
+        llm_retry_rate=_retry_rate(llm_retried_calls, llm_calls),
+        llm_retry_success_rate=_retry_rate(
+            llm_retry_successes, llm_retried_calls),
+        llm_retry_attempt_rate=_retry_rate(
+            llm_retry_attempts, llm_attempts),
+        tool_retry_rate=_retry_rate(tool_retried_calls, tool_calls),
+        tool_retry_success_rate=_retry_rate(
+            tool_retry_successes, tool_retried_calls),
+        metadata={
+            "scope": "persisted_observability_events",
+            "retry_rate_formula": (
+                "retried logical operations / total logical operations"),
+            "retry_success_rate_formula": (
+                "successful retried operations / retried logical operations"),
+            "llm_call_join": "run_id + call_id/model_call_id",
+        },
+    )
+
+
+def _llm_attempt_succeeded(payload: Mapping[str, object]) -> bool:
+    outcome = str(payload.get("outcome") or "").strip().lower()
+    error_kind = str(payload.get("error_kind") or "").strip().lower()
+    error_type = str(payload.get("error_type") or "").strip().lower()
+    return not (
+        outcome not in {"", "completed", "success", "succeeded"}
+        or bool(error_kind and error_kind not in {"none", "ok"})
+        or bool(error_type)
+    )
+
+
+def _retry_rate(count: int, total: int) -> float:
+    return max(0.0, min(1.0, count / total)) if total > 0 else 0.0
+
+
 def _field_category(name: str) -> str:
     key = str(name or "").strip().lower()
     if key in {"input", "prompt", "prompt_body", "user_input"}:
@@ -628,4 +771,4 @@ def _event_trace_links(event: AgentEvent) -> tuple[TraceLink, ...]:
     return tuple(output)
 
 
-__all__ = ["EventProjector", "event_kind"]
+__all__ = ["EventProjector", "build_retry_rate_report", "event_kind"]

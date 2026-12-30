@@ -27,6 +27,7 @@ from .outcomes import (
     build_agent_reliability_report,
     build_error_rate_report,
 )
+from .projection import EventProjector, build_retry_rate_report
 from .otel_semconv import (
     OTEL_GENAI_MAPPING_VERSION,
     OTelMappedMetric,
@@ -89,6 +90,7 @@ __all__ = [
     "ToolSandboxMetricRecorder",
     "build_agent_reliability_report",
     "build_error_rate_report",
+    "build_retry_rate_report",
     "build_execution_health",
     "load_slo_alert_state",
     "build_session_usage",

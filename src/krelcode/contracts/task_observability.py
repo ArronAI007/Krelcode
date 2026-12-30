@@ -570,6 +570,90 @@ class ErrorRateReport:
         }
 
 
+@dataclass(frozen=True)
+class RetryRateReport:
+    llm_calls: int = 0
+    llm_attempts: int = 0
+    llm_retried_calls: int = 0
+    llm_retry_attempts: int = 0
+    llm_retry_successes: int = 0
+    tool_calls: int = 0
+    tool_retried_calls: int = 0
+    tool_retry_attempts: int = 0
+    tool_retry_successes: int = 0
+    recovery_decisions: int = 0
+    retry_decisions: int = 0
+    retry_rate: float = 0.0
+    retry_success_rate: float = 0.0
+    llm_retry_rate: float = 0.0
+    llm_retry_success_rate: float = 0.0
+    llm_retry_attempt_rate: float = 0.0
+    tool_retry_rate: float = 0.0
+    tool_retry_success_rate: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "llm_calls", "llm_attempts", "llm_retried_calls",
+            "llm_retry_attempts", "llm_retry_successes", "tool_calls",
+            "tool_retried_calls", "tool_retry_attempts",
+            "tool_retry_successes", "recovery_decisions",
+            "retry_decisions",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name) or 0)))
+        for name in (
+            "retry_rate", "retry_success_rate", "llm_retry_rate",
+            "llm_retry_success_rate", "llm_retry_attempt_rate",
+            "tool_retry_rate", "tool_retry_success_rate",
+        ):
+            value = max(0.0, min(1.0, float(getattr(self, name) or 0.0)))
+            object.__setattr__(self, name, value)
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "llm_calls": self.llm_calls,
+            "llm_attempts": self.llm_attempts,
+            "llm_retried_calls": self.llm_retried_calls,
+            "llm_retry_attempts": self.llm_retry_attempts,
+            "llm_retry_successes": self.llm_retry_successes,
+            "tool_calls": self.tool_calls,
+            "tool_retried_calls": self.tool_retried_calls,
+            "tool_retry_attempts": self.tool_retry_attempts,
+            "tool_retry_successes": self.tool_retry_successes,
+            "recovery_decisions": self.recovery_decisions,
+            "retry_decisions": self.retry_decisions,
+            "retry_rate": self.retry_rate,
+            "retry_success_rate": self.retry_success_rate,
+            "llm_retry_rate": self.llm_retry_rate,
+            "llm_retry_success_rate": self.llm_retry_success_rate,
+            "llm_retry_attempt_rate": self.llm_retry_attempt_rate,
+            "tool_retry_rate": self.tool_retry_rate,
+            "tool_retry_success_rate": self.tool_retry_success_rate,
+            "llm": {
+                "calls": self.llm_calls,
+                "attempts": self.llm_attempts,
+                "retried_calls": self.llm_retried_calls,
+                "retry_attempts": self.llm_retry_attempts,
+                "retry_successes": self.llm_retry_successes,
+                "retry_rate": self.llm_retry_rate,
+                "retry_success_rate": self.llm_retry_success_rate,
+                "retry_attempt_rate": self.llm_retry_attempt_rate,
+            },
+            "tool": {
+                "calls": self.tool_calls,
+                "retried_calls": self.tool_retried_calls,
+                "retry_attempts": self.tool_retry_attempts,
+                "retry_successes": self.tool_retry_successes,
+                "retry_rate": self.tool_retry_rate,
+                "retry_success_rate": self.tool_retry_success_rate,
+            },
+            "metadata": dict(self.metadata),
+        }
+
+
 class TaskCostSummaryPort(Protocol):
     def summarize(self, business_task_id: str) -> TaskCostSummary: ...
 
@@ -577,6 +661,7 @@ class TaskCostSummaryPort(Protocol):
 __all__ = [
     "ErrorRateCategory",
     "ErrorRateReport",
+    "RetryRateReport",
     "TaskCostComponent",
     "TaskCostEntry",
     "TaskCostReport",

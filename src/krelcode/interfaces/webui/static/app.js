@@ -487,6 +487,63 @@ async function loadReliability() {
   }
 }
 
+async function loadRetryRates() {
+  const summaryRoot = $("retry-rate-summary");
+  const scopesRoot = $("retry-rate-scopes");
+  if (!summaryRoot || !scopesRoot) return;
+  const formatPct = (value) => `${(Number(value || 0) * 100).toFixed(1)}%`;
+  try {
+    const payload = await fetchJSON("/api/v1/retry-rates");
+    summaryRoot.replaceChildren();
+    summaryRoot.className = "kv";
+    for (const [label, value] of [
+      ["Retry rate", formatPct(payload.retry_rate)],
+      ["Retry success rate", formatPct(payload.retry_success_rate)],
+      ["LLM retry rate", formatPct(payload.llm_retry_rate)],
+      ["LLM retry success", formatPct(payload.llm_retry_success_rate)],
+      ["LLM attempts / calls", `${formatNumber(payload.llm_attempts)} / ${formatNumber(payload.llm_calls)}`],
+      ["LLM retry attempts", formatNumber(payload.llm_retry_attempts)],
+      ["Tool retry rate", formatPct(payload.tool_retry_rate)],
+      ["Tool retry success", formatPct(payload.tool_retry_success_rate)],
+      ["Tool calls / retried", `${formatNumber(payload.tool_calls)} / ${formatNumber(payload.tool_retried_calls)}`],
+      ["Recovery decisions", `${formatNumber(payload.retry_decisions)} retry / ${formatNumber(payload.recovery_decisions)} total`],
+    ]) {
+      summaryRoot.append(
+        make("span", "key", label),
+        make("strong", "value", value),
+      );
+    }
+    const llm = payload.llm || {};
+    const tool = payload.tool || {};
+    scopesRoot.replaceChildren();
+    scopesRoot.className = "mini-events";
+    for (const [label, item, unit] of [
+      ["LLM", llm, "calls"],
+      ["Tool", tool, "calls"],
+    ]) {
+      const retried = Number(item.retried_calls || 0);
+      const total = Number(item.calls || 0);
+      const successes = Number(item.retry_successes || 0);
+      scopesRoot.append(make(
+        "div",
+        "mini-event",
+        `${label} · retried ${formatNumber(retried)}/${formatNumber(total)} ${unit}` +
+        ` (${formatPct(item.retry_rate)}) · ` +
+        `retry success ${formatNumber(successes)}/${formatNumber(retried)}` +
+        ` (${formatPct(item.retry_success_rate)})` +
+        (item.retry_attempts !== undefined
+          ? ` · retry attempts ${formatNumber(item.retry_attempts)}`
+          : ""),
+      ));
+    }
+  } catch (error) {
+    summaryRoot.className = "kv empty";
+    summaryRoot.textContent = "重试数据加载失败";
+    scopesRoot.className = "mini-events empty";
+    scopesRoot.textContent = error.message;
+  }
+}
+
 async function loadErrorRates() {
   const summaryRoot = $("error-rate-summary");
   const categoriesRoot = $("error-rate-categories");
@@ -1694,6 +1751,7 @@ function switchTab(name) {
     loadReliability();
     loadTokenBudget();
     loadErrorRates();
+    loadRetryRates();
   }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
@@ -1764,13 +1822,14 @@ async function init() {
   await checkServer();
   await Promise.all([
     loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency(),
-    loadReliability(), loadTokenBudget(), loadErrorRates(),
+    loadReliability(), loadTokenBudget(), loadErrorRates(), loadRetryRates(),
   ]);
   applyLocationState(true);
   window.addEventListener("hashchange", () => { applyLocationState(); });
   window.setInterval(loadRuns, 5000);
   window.setInterval(loadTokenBudget, 15000);
   window.setInterval(loadErrorRates, 15000);
+  window.setInterval(loadRetryRates, 15000);
   window.setInterval(checkServer, 15000);
 }
 
