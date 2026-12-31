@@ -480,6 +480,9 @@ def log_records_from_event(envelope: EventEnvelope) -> tuple[LogRecord, ...]:
     payload = envelope.payload
     if name in {"tool_call_completed"} and not bool(payload.get("is_error")):
         return ()
+    if name == "acceptance_evaluated":
+        if _acceptance_status(payload) == "passed":
+            return ()
     if name == "llm_attempt_completed":
         outcome = str(payload.get("outcome") or "").lower()
         error_kind = str(payload.get("error_kind") or "").lower()
@@ -524,6 +527,24 @@ def log_records_from_event(envelope: EventEnvelope) -> tuple[LogRecord, ...]:
     ),)
 
 
+def _acceptance_mapping(payload: Mapping[str, object]) -> Mapping[str, object]:
+    acceptance = payload.get("acceptance")
+    return acceptance if isinstance(acceptance, Mapping) else payload
+
+
+def _acceptance_status(payload: Mapping[str, object]) -> str:
+    acceptance = _acceptance_mapping(payload)
+    status = str(acceptance.get("status") or "").strip().lower()
+    if status:
+        return status
+    passed = acceptance.get("passed")
+    if passed is True:
+        return "passed"
+    if passed is False:
+        return "failed"
+    return "unknown"
+
+
 def _event_log_severity(
     name: str,
     payload: Mapping[str, object],
@@ -550,6 +571,12 @@ def _event_log_severity(
         )
     if name == "run_cancelled":
         return LogSeverity.WARNING
+    if name == "acceptance_evaluated":
+        status = _acceptance_status(payload)
+        return (
+            LogSeverity.ERROR if status == "failed"
+            else LogSeverity.WARNING
+        )
     if name == "task_state_changed":
         state = str(payload.get("state") or "").lower()
         return (
@@ -621,11 +648,25 @@ def _event_log_message(envelope: EventEnvelope) -> str:
             + (f" ({payload.get('reason')})" if payload.get("reason") else "")
         )
     if name == "acceptance_evaluated":
-        acceptance = payload.get("acceptance")
-        passed = (
-            acceptance.get("passed")
-            if isinstance(acceptance, Mapping) else None)
-        return f"acceptance {'passed' if passed else 'failed'}"
+        acceptance = _acceptance_mapping(payload)
+        status = _acceptance_status(payload)
+        raw_checks = acceptance.get("checks")
+        checks = raw_checks if isinstance(raw_checks, (list, tuple)) else ()
+        failed = [
+            check for check in checks
+            if isinstance(check, Mapping) and not bool(check.get("passed"))
+        ]
+        parts = [f"acceptance {status}"]
+        reason = str(acceptance.get("reason") or "").strip()
+        if reason:
+            parts.append(reason)
+        if failed:
+            parts.append("; ".join(
+                f"{check.get('criterion') or 'check'}: "
+                f"{check.get('reason') or 'failed'}"
+                for check in failed[:5]
+            ))
+        return " · ".join(parts)
     if name == "recovery_decided":
         return (
             f"recovery strategy={payload.get('strategy') or '?'} "
@@ -663,6 +704,29 @@ def _event_log_attributes(
         value = payload.get(key)
         if isinstance(value, (str, int, float, bool)) and str(value) != "":
             attributes[key] = value
+    if envelope.name == "acceptance_evaluated":
+        acceptance = _acceptance_mapping(payload)
+        if acceptance:
+            checks = acceptance.get("checks")
+            checks = (
+                list(checks) if isinstance(checks, (list, tuple)) else [])
+            evidence = acceptance.get("evidence")
+            attributes.update({
+                "acceptance_status": _acceptance_status(payload),
+                "acceptance_reason": str(acceptance.get("reason") or ""),
+                "acceptance_check_count": len(checks),
+                "acceptance_failed_checks": [
+                    {
+                        "criterion": item.get("criterion"),
+                        "reason": item.get("reason"),
+                    }
+                    for item in checks
+                    if isinstance(item, Mapping)
+                    and not bool(item.get("passed"))
+                ],
+                "acceptance_evidence_count": len(
+                    evidence if isinstance(evidence, (list, tuple)) else ()),
+            })
     details = payload.get("details")
     if isinstance(details, Mapping):
         for key in ("subscriber", "event_type", "failure_kind", "failure_count", "detail"):

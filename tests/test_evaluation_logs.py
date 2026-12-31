@@ -390,3 +390,60 @@ def test_performance_subscriber_slow_is_warning_with_subscriber_detail() -> None
     assert "5.120s > 5.000s" in record.message
     assert record.attributes["details_subscriber"] == "observability"
     assert record.attributes["details_detail"] == "5.120s > 5.000s"
+
+
+def test_acceptance_logs_only_failures_use_status_not_missing_passed_field() -> None:
+    passed = EventEnvelope(
+        run_id="run-accept",
+        sequence=1,
+        timestamp=100.0,
+        kind="run",
+        name="acceptance_evaluated",
+        payload={
+            "acceptance": {
+                "status": "passed",
+                "checks": [
+                    {"criterion": "tests", "passed": True, "reason": "ok"},
+                ],
+                "evidence": [{"kind": "test-result", "passed": True}],
+            },
+        },
+    )
+    assert log_records_from_event(passed) == ()
+
+    failed = EventEnvelope(
+        run_id="run-accept",
+        sequence=2,
+        timestamp=101.0,
+        kind="run",
+        name="acceptance_evaluated",
+        payload={
+            "acceptance": {
+                "status": "failed",
+                "reason": "deliverable missing",
+                "checks": [
+                    {
+                        "criterion": "deliverable:report",
+                        "passed": False,
+                        "reason": "交付物不存在: report.json",
+                    },
+                ],
+                "evidence": [],
+            },
+        },
+    )
+    records = log_records_from_event(failed)
+    assert len(records) == 1
+    record = records[0]
+    assert record.severity.value == "error"
+    assert "acceptance failed" in record.message
+    assert "deliverable missing" in record.message
+    assert "deliverable:report" in record.message
+    assert record.attributes["acceptance_status"] == "failed"
+    assert record.attributes["acceptance_reason"] == "deliverable missing"
+    assert record.attributes["acceptance_failed_checks"] == [
+        {
+            "criterion": "deliverable:report",
+            "reason": "交付物不存在: report.json",
+        },
+    ]

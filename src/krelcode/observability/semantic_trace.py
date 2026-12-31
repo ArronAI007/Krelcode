@@ -488,8 +488,14 @@ class _Builder:
             status = AgentSemanticStatus.DENIED
         elif event.name == "acceptance_evaluated":
             acceptance = payload.get("acceptance")
-            if isinstance(acceptance, Mapping) and acceptance.get("passed") is False:
-                status = AgentSemanticStatus.FAILED
+            if isinstance(acceptance, Mapping):
+                acceptance_status = str(
+                    acceptance.get("status") or "").strip().lower()
+                if (
+                    acceptance.get("passed") is False
+                    or acceptance_status in {"failed", "needs_review"}
+                ):
+                    status = AgentSemanticStatus.FAILED
         self._instant(
             event,
             at,
