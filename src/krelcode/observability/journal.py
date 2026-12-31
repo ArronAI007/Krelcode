@@ -5,11 +5,14 @@ from __future__ import annotations
 from ..core.layout import WorkspaceLayout
 import asyncio
 import json
+import logging
 import os
 import stat
+import threading
+import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol, Sequence
 
 from krelcode.core.events import EventBus
 from krelcode.core.events import AgentEvent
@@ -17,17 +20,19 @@ from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.content_capture import ContentCapturePolicy
 from krelcode.contracts.trace import TraceContext
 from krelcode.contracts.observability_metrics import (
+    LogRecord,
+    LogSeverity,
     MetricExporterPort,
     MetricObservation,
+    parse_log_severity,
+    severity_rank,
 )
 
 from .models import (
     EventEnvelope,
-    LocalLogSink,
     RunManifest,
-    StructuredLogHandler,
+    interaction_log_records,
     log_records_from_event,
-    read_log_records,
 )
 from .projection import EventProjector
 from .retention import TraceRetentionPolicy
@@ -105,6 +110,132 @@ def append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
         raise
 
 
+class LocalLogSink:
+    """Append-only, redacted structured evaluation log store."""
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        redactor: Optional[SecretRedactor] = None,
+    ) -> None:
+        self.path = Path(path)
+        self.redactor = redactor
+        self._lock = threading.RLock()
+
+    def append(self, record: LogRecord) -> LogRecord:
+        with self._lock:
+            payload = record.to_dict()
+            if self.redactor is not None:
+                rendered = self.redactor.redact(json.dumps(
+                    payload, ensure_ascii=False, sort_keys=True,
+                    default=str))
+                decoded = json.loads(rendered)
+                payload = decoded if isinstance(decoded, dict) else payload
+            append_jsonl(self.path, payload)
+            return LogRecord.from_mapping(payload)
+
+    def record(
+        self,
+        *,
+        severity: LogSeverity | str = LogSeverity.INFO,
+        message: str,
+        logger: str = "",
+        source: str = "application",
+        run_id: str = "",
+        trace_id: str = "",
+        span_id: str = "",
+        task_id: str = "",
+        agent_id: str = "",
+        step: int = 0,
+        attributes: Optional[Mapping[str, object]] = None,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> LogRecord:
+        return self.append(LogRecord(
+            timestamp=time.time(),
+            severity=severity,
+            message=message,
+            logger=logger,
+            source=source,
+            run_id=run_id,
+            trace_id=trace_id,
+            span_id=span_id,
+            task_id=task_id,
+            agent_id=agent_id,
+            step=step,
+            attributes=attributes or {},
+            metadata=metadata or {},
+        ))
+
+    def append_event(
+        self,
+        envelope: EventEnvelope,
+    ) -> tuple[LogRecord, ...]:
+        return tuple(
+            self.append(record)
+            for record in log_records_from_event(envelope)
+        )
+
+    def list(
+        self,
+        *,
+        limit: int = 500,
+        run_id: str = "",
+        trace_id: str = "",
+        severity_min: str = "",
+        source: str = "",
+        logger: str = "",
+        query_text: str = "",
+    ) -> tuple[LogRecord, ...]:
+        return read_log_records(
+            self.path,
+            limit=limit,
+            run_id=run_id,
+            trace_id=trace_id,
+            severity_min=severity_min,
+            source=source,
+            logger=logger,
+            query_text=query_text,
+        )
+
+
+class StructuredLogHandler(logging.Handler):
+    """Bridge Python logging records into the local evaluation log sink."""
+
+    def __init__(
+        self,
+        sink: LocalLogSink,
+        level: int = logging.WARNING,
+    ) -> None:
+        super().__init__(level)
+        self.sink = sink
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            attributes = {
+                key: value for key in (
+                    "run_id", "trace_id", "span_id", "task_id",
+                    "agent_id", "step",
+                )
+                if (value := getattr(record, key, None)) not in (None, "")
+            }
+            self.sink.record(
+                severity=record.levelname.lower(),
+                message=record.getMessage(),
+                logger=record.name,
+                source="python_logging",
+                run_id=str(getattr(record, "run_id", "") or ""),
+                trace_id=str(getattr(record, "trace_id", "") or ""),
+                span_id=str(getattr(record, "span_id", "") or ""),
+                task_id=str(getattr(record, "task_id", "") or ""),
+                agent_id=str(getattr(record, "agent_id", "") or ""),
+                step=int(getattr(record, "step", 0) or 0),
+                attributes=attributes,
+            )
+        except Exception:
+            self.handleError(record)
+
+
 class _JournalWriter:
     def __init__(
         self,
@@ -119,7 +250,7 @@ class _JournalWriter:
         self.events_path = self.run_dir / "events.jsonl"
         self.manifest_path = self.run_dir / "manifest.json"
         self.manifest = manifest
-        self.queue: asyncio.Queue[EventEnvelope] = asyncio.Queue(
+        self.queue: asyncio.Queue[EventEnvelope | LogRecord] = asyncio.Queue(
             maxsize=max(1, int(queue_size)))
         self._worker: Optional[asyncio.Task[None]] = None
         self._closed = False
@@ -154,8 +285,19 @@ class _JournalWriter:
 
     async def _run(self) -> None:
         while True:
-            envelope = await self.queue.get()
+            item = await self.queue.get()
             try:
+                if isinstance(item, LogRecord):
+                    if self.log_sink is not None:
+                        try:
+                            await asyncio.to_thread(
+                                self.log_sink.append, item)
+                        except Exception as exc:
+                            self.log_write_failures += 1
+                            self.last_log_error = (
+                                f"{type(exc).__name__}: {exc}")
+                    continue
+                envelope = item
                 if envelope.session_id and not self.manifest.session_id:
                     self.manifest = replace(
                         self.manifest, session_id=envelope.session_id)
@@ -173,10 +315,12 @@ class _JournalWriter:
                     except Exception:
                         pass
             else:
-                if self.log_sink is not None:
+                if self.log_sink is not None and not isinstance(
+                    item, LogRecord
+                ):
                     try:
                         await asyncio.to_thread(
-                            self.log_sink.append_event, envelope)
+                            self.log_sink.append_event, item)
                     except Exception as exc:
                         self.log_write_failures += 1
                         self.last_log_error = f"{type(exc).__name__}: {exc}"
@@ -320,6 +464,7 @@ class ObservabilitySink:
             return
         if self.tool_sandbox_metrics is not None:
             self.tool_sandbox_metrics.record(envelope)
+        self._capture_interaction_logs(event)
         self._enqueue_envelope(envelope)
 
     async def submit(self, event: AgentEvent) -> bool:
@@ -331,6 +476,7 @@ class ObservabilitySink:
             envelope = self.projector.project(event, self._sequence)
             if self.tool_sandbox_metrics is not None:
                 self.tool_sandbox_metrics.record(envelope)
+            self._capture_interaction_logs(event)
             retained = self._retained_envelopes(envelope)
             accepted = True
             for item in retained:
@@ -352,6 +498,26 @@ class ObservabilitySink:
         for item in self._retained_envelopes(envelope):
             try:
                 self._writer.queue.put_nowait(item)
+            except asyncio.QueueFull:
+                self._record_drop("queue_full")
+
+    def _capture_interaction_logs(self, event: AgentEvent) -> None:
+        if self.log_sink is None or self._closed:
+            return
+        try:
+            records = interaction_log_records(
+                event,
+                run_id=self.manifest.run_id,
+                trace_id=self.manifest.trace_id,
+                span_id="",
+            )
+        except Exception as exc:
+            self.last_error = (
+                f"interaction logs: {type(exc).__name__}: {exc}")
+            return
+        for record in records:
+            try:
+                self._writer.queue.put_nowait(record)
             except asyncio.QueueFull:
                 self._record_drop("queue_full")
 
@@ -379,7 +545,11 @@ class ObservabilitySink:
             self._unsubscribe = None
         if self._started:
             await self._writer.close()
-        self.last_error = self._writer.last_error or self.last_error
+        self.last_error = (
+            self._writer.last_error
+            or self._writer.last_log_error
+            or self.last_error
+        )
         if self.trace_exporter is not None:
             await self._export_trace()
 
@@ -452,6 +622,97 @@ class ObservabilitySink:
             return stat.S_IMODE(self.events_path.stat().st_mode) == 0o600
         except OSError:
             return False
+
+
+def filter_log_records(
+    records: Iterable[LogRecord],
+    *,
+    limit: int = 500,
+    run_id: str = "",
+    trace_id: str = "",
+    severity_min: str = "",
+    source: str = "",
+    logger: str = "",
+    query_text: str = "",
+) -> tuple[LogRecord, ...]:
+    minimum_rank = (
+        severity_rank(severity_min) if severity_min.strip() else -1)
+    needle = query_text.strip().lower()
+    output: list[LogRecord] = []
+    for record in records:
+        if run_id and record.run_id != run_id:
+            continue
+        if trace_id and record.trace_id != trace_id:
+            continue
+        if minimum_rank >= 0 and record.rank < minimum_rank:
+            continue
+        if source and record.source != source:
+            continue
+        if logger and logger not in record.logger:
+            continue
+        if needle and needle not in (
+            record.message + " " + json.dumps(
+                dict(record.attributes), default=str)
+        ).lower():
+            continue
+        output.append(record)
+        if len(output) >= max(1, int(limit)):
+            break
+    return tuple(output)
+
+
+def read_log_records(
+    path: Path,
+    *,
+    limit: int = 500,
+    run_id: str = "",
+    trace_id: str = "",
+    severity_min: str = "",
+    source: str = "",
+    logger: str = "",
+    query_text: str = "",
+) -> tuple[LogRecord, ...]:
+    file_path = Path(path)
+    if not file_path.is_file():
+        return ()
+    try:
+        lines = file_path.read_text(
+            encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ()
+    minimum_rank = (
+        severity_rank(severity_min) if severity_min.strip() else -1)
+    needle = query_text.strip().lower()
+    output: list[LogRecord] = []
+    for line in reversed(lines):
+        if len(output) >= max(1, int(limit)):
+            break
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+            if not isinstance(raw, Mapping):
+                continue
+            record = LogRecord.from_mapping(raw)
+        except (ValueError, TypeError, json.JSONDecodeError):
+            continue
+        if run_id and record.run_id != run_id:
+            continue
+        if trace_id and record.trace_id != trace_id:
+            continue
+        if minimum_rank >= 0 and record.rank < minimum_rank:
+            continue
+        if source and record.source != source:
+            continue
+        if logger and logger not in record.logger:
+            continue
+        if needle and needle not in (
+            record.message + " " + json.dumps(
+                dict(record.attributes), default=str)
+        ).lower():
+            continue
+        output.append(record)
+    return tuple(output)
 
 
 __all__ = [

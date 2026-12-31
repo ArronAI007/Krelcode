@@ -4,27 +4,27 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
-import os
-import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Mapping
 
 from krelcode.contracts.runtime_release import (
     RUNTIME_RELEASE_SCHEMA_VERSION,
     RuntimeReleaseManifest,
 )
-from krelcode.contracts.observability_metrics import (
-    LogRecord,
-    LogSeverity,
-    parse_log_severity,
-    severity_rank,
-)
+from krelcode.contracts.observability_metrics import LogRecord, LogSeverity
 from krelcode.contracts.trace import TraceContext, TraceLink
-from krelcode.core.redact import SecretRedactor
+from krelcode.core.codec import (
+    history_to_dicts,
+    message_to_dict,
+    tool_block_to_dict,
+)
+from krelcode.core.events import (
+    AgentEvent,
+    LLMResponseReceived,
+    ToolCallCompleted,
+)
 
 SCHEMA_VERSION = 1
 
@@ -320,147 +320,133 @@ class RunManifest:
         )
 
 
-def _append_log_jsonl(path: Path, record: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    encoded = json.dumps(
-        record, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-        default=str,
-    ) + "\n"
-    descriptor = os.open(
-        path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    try:
-        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
-            handle.write(encoded)
-            handle.flush()
-        os.chmod(path, 0o600)
-    except Exception:
-        raise
-
-
-class LocalLogSink:
-    """Append-only, redacted structured evaluation log store."""
-
-    def __init__(
-        self,
-        path: Path,
-        *,
-        redactor: Optional[SecretRedactor] = None,
-    ) -> None:
-        self.path = Path(path)
-        self.redactor = redactor
-        self._lock = threading.RLock()
-
-    def append(self, record: LogRecord) -> LogRecord:
-        with self._lock:
-            payload = record.to_dict()
-            if self.redactor is not None:
-                rendered = self.redactor.redact(json.dumps(
-                    payload, ensure_ascii=False, sort_keys=True,
-                    default=str))
-                decoded = json.loads(rendered)
-                payload = decoded if isinstance(decoded, dict) else payload
-            _append_log_jsonl(self.path, payload)
-            return LogRecord.from_mapping(payload)
-
-    def record(
-        self,
-        *,
-        severity: LogSeverity | str = LogSeverity.INFO,
-        message: str,
-        logger: str = "",
-        source: str = "application",
-        run_id: str = "",
-        trace_id: str = "",
-        span_id: str = "",
-        task_id: str = "",
-        agent_id: str = "",
-        step: int = 0,
-        attributes: Optional[Mapping[str, object]] = None,
-        metadata: Optional[Mapping[str, object]] = None,
-    ) -> LogRecord:
-        return self.append(LogRecord(
-            timestamp=time.time(),
-            severity=severity,
-            message=message,
-            logger=logger,
-            source=source,
-            run_id=run_id,
-            trace_id=trace_id,
-            span_id=span_id,
-            task_id=task_id,
-            agent_id=agent_id,
-            step=step,
-            attributes=attributes or {},
-            metadata=metadata or {},
-        ))
-
-    def append_event(
-        self,
-        envelope: EventEnvelope,
-    ) -> tuple[LogRecord, ...]:
-        return tuple(
-            self.append(record)
-            for record in log_records_from_event(envelope)
+def interaction_log_records(
+    event: AgentEvent,
+    *,
+    run_id: str = "",
+    trace_id: str = "",
+    span_id: str = "",
+) -> tuple[LogRecord, ...]:
+    """Build full-content LLM/tool interaction logs from raw AgentEvents."""
+    if isinstance(event, LLMResponseReceived):
+        messages = history_to_dicts(list(event.request_messages))
+        tools = [
+            dict(item) for item in event.request_tools
+            if isinstance(item, Mapping)
+        ]
+        completion = message_to_dict(event.message)
+        completion_text = event.message.content or ""
+        prompt_chars = sum(
+            len(str(item.get("content") or ""))
+            for item in messages
         )
-
-    def list(
-        self,
-        *,
-        limit: int = 500,
-        run_id: str = "",
-        trace_id: str = "",
-        severity_min: str = "",
-        source: str = "",
-        logger: str = "",
-        query_text: str = "",
-    ) -> tuple[LogRecord, ...]:
-        return read_log_records(
-            self.path,
-            limit=limit,
+        attributes: dict[str, object] = {
+            "interaction_type": "llm",
+            "provider": event.provider,
+            "model": event.model,
+            "call_id": event.call_id,
+            "attempt_id": event.attempt_id,
+            "prompt_messages": messages,
+            "prompt_tools": tools,
+            "completion_text": completion_text,
+            "completion_message": completion,
+            "usage": dict(event.usage),
+            "prompt_message_count": len(messages),
+            "prompt_chars": prompt_chars,
+            "completion_chars": len(completion_text),
+        }
+        return (LogRecord(
+            timestamp=float(event.source_timestamp or event.observed_at or time.time()),
+            severity=LogSeverity.INFO,
+            message=(
+                f"LLM interaction {event.provider or '?'}/"
+                f"{event.model or '?'} call={event.call_id or '-'} · "
+                f"{len(messages)} messages → {len(completion_text)} chars"),
+            logger="krelcode.llm.interaction",
+            source="llm_interaction",
             run_id=run_id,
-            trace_id=trace_id,
-            severity_min=severity_min,
-            source=source,
-            logger=logger,
-            query_text=query_text,
-        )
-
-
-class StructuredLogHandler(logging.Handler):
-    """Bridge Python logging records into the local evaluation log sink."""
-
-    def __init__(
-        self,
-        sink: LocalLogSink,
-        level: int = logging.WARNING,
-    ) -> None:
-        super().__init__(level)
-        self.sink = sink
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            attributes = {
-                key: value for key in (
-                    "run_id", "trace_id", "span_id", "task_id",
-                    "agent_id", "step",
-                )
-                if (value := getattr(record, key, None)) not in (None, "")
-            }
-            self.sink.record(
-                severity=record.levelname.lower(),
-                message=record.getMessage(),
-                logger=record.name,
-                source="python_logging",
-                run_id=str(getattr(record, "run_id", "") or ""),
-                trace_id=str(getattr(record, "trace_id", "") or ""),
-                span_id=str(getattr(record, "span_id", "") or ""),
-                task_id=str(getattr(record, "task_id", "") or ""),
-                agent_id=str(getattr(record, "agent_id", "") or ""),
-                step=int(getattr(record, "step", 0) or 0),
-                attributes=attributes,
-            )
-        except Exception:
-            self.handleError(record)
+            trace_id=event.trace_id or trace_id,
+            span_id=event.span_id or event.attempt_id or span_id,
+            task_id=event.business_task_id or event.task_id,
+            step=max(0, int(event.step or 0)),
+            attributes=attributes,
+            metadata={
+                "call_id": event.call_id,
+                "attempt_id": event.attempt_id,
+                "turn_id": event.turn_id,
+                "session_id": event.session_id,
+            },
+        ),)
+    if isinstance(event, ToolCallCompleted):
+        tool_call = event.tool_call
+        arguments = (
+            dict(tool_call.arguments)
+            if isinstance(tool_call.arguments, Mapping) else {})
+        execution = dict(event.execution)
+        diagnostics = dict(event.diagnostics)
+        data = dict(event.data)
+        blocks = [tool_block_to_dict(item) for item in event.blocks]
+        output = event.full_content or event.content
+        status = str(execution.get("status") or "")
+        side_effect = {
+            "observed": execution.get("side_effect_observed"),
+            "environment": execution.get("environment"),
+            "artifact_refs": execution.get("artifact_refs"),
+            "raw_result_ref": execution.get("raw_result_ref"),
+            "logs_ref": execution.get("logs_ref"),
+            "evidence_digest": execution.get("evidence_digest"),
+            "evidence_keys": execution.get("evidence_keys"),
+            "data": data,
+            "diagnostics": diagnostics,
+            "execution_status": status,
+            "error_category": execution.get("error_category"),
+        }
+        attributes = {
+            "interaction_type": "tool",
+            "tool_call_id": tool_call.id,
+            "tool_name": tool_call.name,
+            "input": arguments,
+            "arguments": arguments,
+            "output": output,
+            "output_blocks": blocks,
+            "data": data,
+            "execution": execution,
+            "diagnostics": diagnostics,
+            "side_effects": side_effect,
+            "side_effect_observed": execution.get("side_effect_observed"),
+            "artifact_refs": execution.get("artifact_refs"),
+            "environment": execution.get("environment"),
+            "is_error": bool(event.is_error),
+            "status": status,
+            "error_category": execution.get("error_category"),
+            "input_chars": len(json.dumps(
+                arguments, ensure_ascii=False, default=str)),
+            "output_chars": len(output),
+        }
+        return (LogRecord(
+            timestamp=float(event.source_timestamp or event.observed_at or time.time()),
+            severity=(
+                LogSeverity.ERROR if event.is_error else LogSeverity.INFO),
+            message=(
+                f"tool {tool_call.name or 'unknown'} {status or 'completed'} · "
+                f"input {len(json.dumps(arguments, ensure_ascii=False, default=str))} chars · "
+                f"output {len(output)} chars · "
+                f"side_effect={execution.get('side_effect_observed')}"),
+            logger="krelcode.tool.execution",
+            source="tool_execution",
+            run_id=run_id,
+            trace_id=event.trace_id or trace_id,
+            span_id=event.span_id or tool_call.id or span_id,
+            task_id=event.task_id,
+            agent_id=event.agent_id,
+            attributes=attributes,
+            metadata={
+                "tool_call_id": tool_call.id,
+                "action_id": execution.get("action_id"),
+                "tool_name": tool_call.name,
+            },
+        ),)
+    return ()
 
 
 _LOG_EVENTS = frozenset({
@@ -636,6 +622,12 @@ def _event_log_message(envelope: EventEnvelope) -> str:
         return f"subagent {payload.get('agent_id') or '?'} finished: {payload.get('status') or ''}"
     if name == "shell_job_finished":
         return f"shell job {payload.get('job_id') or '?'} exit={payload.get('exit_code')}"
+    if name == "side_effect_confirmation_required":
+        return (
+            f"side effect {payload.get('effect_id') or '?'} "
+            f"{payload.get('kind') or '?'}/{payload.get('resource') or '?'} "
+            f"status={payload.get('status') or 'unknown'}: "
+            f"{payload.get('reason') or ''}")
     return name
 
 
@@ -652,7 +644,8 @@ def _event_log_attributes(
         "outcome", "retryable", "recovery_action", "side_effect_status",
         "state", "reason", "strategy", "loop_phase", "resource",
         "pressure_ratio", "threshold", "exit_code", "status",
-        "max_steps", "step", "task_type",
+        "max_steps", "step", "task_type", "effect_id", "kind",
+        "resource", "tool_call_id", "action_id",
     ):
         value = payload.get(key)
         if isinstance(value, (str, int, float, bool)) and str(value) != "":
@@ -667,97 +660,6 @@ def _event_log_attributes(
             if isinstance(value, (str, int, float, bool)) and str(value) != "":
                 attributes[f"execution_{key}"] = value
     return attributes
-
-
-def filter_log_records(
-    records: Iterable[LogRecord],
-    *,
-    limit: int = 500,
-    run_id: str = "",
-    trace_id: str = "",
-    severity_min: str = "",
-    source: str = "",
-    logger: str = "",
-    query_text: str = "",
-) -> tuple[LogRecord, ...]:
-    minimum_rank = (
-        severity_rank(severity_min) if severity_min.strip() else -1)
-    needle = query_text.strip().lower()
-    output: list[LogRecord] = []
-    for record in records:
-        if run_id and record.run_id != run_id:
-            continue
-        if trace_id and record.trace_id != trace_id:
-            continue
-        if minimum_rank >= 0 and record.rank < minimum_rank:
-            continue
-        if source and record.source != source:
-            continue
-        if logger and logger not in record.logger:
-            continue
-        if needle and needle not in (
-            record.message + " " + json.dumps(
-                dict(record.attributes), default=str)
-        ).lower():
-            continue
-        output.append(record)
-        if len(output) >= max(1, int(limit)):
-            break
-    return tuple(output)
-
-
-def read_log_records(
-    path: Path,
-    *,
-    limit: int = 500,
-    run_id: str = "",
-    trace_id: str = "",
-    severity_min: str = "",
-    source: str = "",
-    logger: str = "",
-    query_text: str = "",
-) -> tuple[LogRecord, ...]:
-    file_path = Path(path)
-    if not file_path.is_file():
-        return ()
-    try:
-        lines = file_path.read_text(
-            encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return ()
-    minimum_rank = (
-        severity_rank(severity_min) if severity_min.strip() else -1)
-    needle = query_text.strip().lower()
-    output: list[LogRecord] = []
-    for line in reversed(lines):
-        if len(output) >= max(1, int(limit)):
-            break
-        if not line.strip():
-            continue
-        try:
-            raw = json.loads(line)
-            if not isinstance(raw, Mapping):
-                continue
-            record = LogRecord.from_mapping(raw)
-        except (ValueError, TypeError, json.JSONDecodeError):
-            continue
-        if run_id and record.run_id != run_id:
-            continue
-        if trace_id and record.trace_id != trace_id:
-            continue
-        if minimum_rank >= 0 and record.rank < minimum_rank:
-            continue
-        if source and record.source != source:
-            continue
-        if logger and logger not in record.logger:
-            continue
-        if needle and needle not in (
-            record.message + " " + json.dumps(
-                dict(record.attributes), default=str)
-        ).lower():
-            continue
-        output.append(record)
-    return tuple(output)
 
 
 def _trace_links(value: object) -> tuple[TraceLink, ...]:
@@ -777,14 +679,11 @@ def _trace_links(value: object) -> tuple[TraceLink, ...]:
 
 __all__ = [
     "EventEnvelope",
-    "LocalLogSink",
     "LogRecord",
     "LogSeverity",
     "RunManifest",
-    "StructuredLogHandler",
-    "filter_log_records",
+    "interaction_log_records",
     "log_records_from_event",
-    "read_log_records",
     "RuntimeReleaseManifest",
     "SCHEMA_VERSION",
     "RUNTIME_RELEASE_SCHEMA_VERSION",

@@ -7,16 +7,24 @@ import json
 import logging
 from pathlib import Path
 
-from krelcode.core.events import RunStarted
+from krelcode.core.events import (
+    LLMResponseReceived,
+    RunStarted,
+    ToolCallCompleted,
+)
+from krelcode.core.messages import Message, ToolCall
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.redact import SecretRedactor
 from krelcode.interfaces.webui.store import DashboardStore
 from krelcode.observability import ObservabilitySink
-from krelcode.observability.journal import LocalLogSink
+from krelcode.observability.journal import (
+    LocalLogSink,
+    StructuredLogHandler,
+)
 from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,
-    StructuredLogHandler,
+    interaction_log_records,
     log_records_from_event,
 )
 
@@ -193,3 +201,164 @@ def test_observability_sink_persists_event_derived_logs(tmp_path: Path) -> None:
     assert records[-1].message == "run started task=task-sink"
     assert records[-1].severity.value == "info"
     assert records[-1].task_id == "task-sink"
+
+
+def test_llm_interaction_log_captures_full_prompt_and_completion() -> None:
+    event = LLMResponseReceived(
+        message=Message.assistant("final completion text"),
+        usage={"input_tokens": 12, "output_tokens": 7},
+        call_id="call-1",
+        attempt_id="attempt-1",
+        task_id="task-1",
+        business_task_id="task-1",
+        turn_id="turn-1",
+        step=2,
+        provider="openai",
+        model="gpt-5",
+        request_messages=(
+            Message.system("system prompt full"),
+            Message.user("user prompt full"),
+            Message.assistant(
+                "previous turn",
+                [ToolCall("tool-1", "read_file", {"path": "a.py"})],
+            ),
+            Message.tool_result(
+                "tool-1", "file body", tool_name="read_file",
+                is_error=False),
+        ),
+        request_tools=(
+            {
+                "name": "read_file",
+                "description": "read a file",
+                "parameters": {"type": "object"},
+            },
+        ),
+        trace_id="a" * 32,
+        span_id="b" * 16,
+        source_timestamp=120.0,
+    )
+    records = interaction_log_records(event, run_id="run-llm")
+    assert len(records) == 1
+    record = records[0]
+    assert record.source == "llm_interaction"
+    assert record.logger == "krelcode.llm.interaction"
+    assert record.severity.value == "info"
+    assert record.run_id == "run-llm"
+    assert record.task_id == "task-1"
+    assert record.trace_id == "a" * 32
+    assert record.span_id == "b" * 16
+    assert record.step == 2
+    attrs = record.attributes
+    messages = attrs["prompt_messages"]
+    assert isinstance(messages, list)
+    assert [item["role"] for item in messages] == [
+        "system", "user", "assistant", "tool",
+    ]
+    assert messages[0]["content"] == "system prompt full"
+    assert messages[1]["content"] == "user prompt full"
+    assert messages[2]["tool_calls"][0]["arguments"] == {"path": "a.py"}
+    assert messages[3]["content"] == "file body"
+    assert attrs["prompt_tools"][0]["name"] == "read_file"
+    assert attrs["completion_text"] == "final completion text"
+    assert attrs["completion_message"]["content"] == "final completion text"
+    assert attrs["usage"] == {"input_tokens": 12, "output_tokens": 7}
+
+
+def test_tool_execution_log_captures_full_io_and_side_effects() -> None:
+    event = ToolCallCompleted(
+        ToolCall(
+            "call-db",
+            "migration_validate",
+            {"database": "prod", "migration": "001", "dry_run": False},
+        ),
+        "inline-truncated output",
+        False,
+        data={"changed_tables": ["users"], "rows_affected": 42},
+        diagnostics={"l1_retried": True, "l1_retry_attempts": 2},
+        execution={
+            "action_id": "action-db",
+            "runtime": "local",
+            "status": "success",
+            "side_effect_observed": True,
+            "environment": {"database": "prod", "schema": "public"},
+            "artifact_refs": ["artifact-1"],
+            "evidence_digest": "digest-1",
+            "evidence_keys": ["sql"],
+            "duration_ms": 123,
+        },
+        full_content="full tool output with all rows",
+        task_id="task-db",
+        agent_id="agent-db",
+        trace_id="c" * 32,
+        span_id="d" * 16,
+        source_timestamp=130.0,
+    )
+    records = interaction_log_records(event, run_id="run-tool")
+    assert len(records) == 1
+    record = records[0]
+    assert record.source == "tool_execution"
+    assert record.logger == "krelcode.tool.execution"
+    assert record.severity.value == "info"
+    assert record.task_id == "task-db"
+    assert record.agent_id == "agent-db"
+    assert record.span_id == "d" * 16
+    attrs = record.attributes
+    assert attrs["input"] == {
+        "database": "prod", "migration": "001", "dry_run": False,
+    }
+    assert attrs["output"] == "full tool output with all rows"
+    assert attrs["data"] == {
+        "changed_tables": ["users"], "rows_affected": 42,
+    }
+    side_effects = attrs["side_effects"]
+    assert isinstance(side_effects, dict)
+    assert side_effects["observed"] is True
+    assert side_effects["environment"] == {
+        "database": "prod", "schema": "public",
+    }
+    assert side_effects["artifact_refs"] == ["artifact-1"]
+    assert side_effects["data"] == {
+        "changed_tables": ["users"], "rows_affected": 42,
+    }
+    assert attrs["execution"]["status"] == "success"
+    assert attrs["diagnostics"]["l1_retried"] is True
+
+
+def test_observability_sink_persists_full_llm_interaction_log(
+    tmp_path: Path,
+) -> None:
+    layout = WorkspaceLayout.for_workspace(tmp_path)
+    sink = LocalLogSink(layout.observability_logs, redactor=SecretRedactor())
+    observability = ObservabilitySink(
+        tmp_path,
+        _manifest(tmp_path),
+        SecretRedactor(),
+        log_sink=sink,
+    )
+
+    async def run() -> None:
+        await observability.start()
+        await observability.submit(LLMResponseReceived(
+            Message.assistant("done"),
+            call_id="call-sink",
+            attempt_id="attempt-sink",
+            task_id="task-sink",
+            provider="openai",
+            model="gpt-5",
+            request_messages=(
+                Message.system("system full"),
+                Message.user("user full"),
+            ),
+            request_tools=({"name": "write_file", "parameters": {}},),
+            source_timestamp=150.0,
+        ))
+        await observability.close()
+
+    asyncio.run(run())
+    records = sink.list(source="llm_interaction")
+    assert len(records) == 1
+    attrs = records[0].attributes
+    assert attrs["prompt_messages"][0]["content"] == "system full"
+    assert attrs["prompt_messages"][1]["content"] == "user full"
+    assert attrs["prompt_tools"][0]["name"] == "write_file"
+    assert attrs["completion_text"] == "done"

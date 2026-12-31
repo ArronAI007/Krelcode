@@ -523,7 +523,10 @@ async function loadLogs() {
     listRoot.replaceChildren();
     listRoot.className = logs.length ? "mini-events" : "mini-events empty";
     for (const item of logs) {
-      const attrs = Object.entries(item.attributes || {})
+      const itemAttrs = item.attributes || {};
+      const isLlm = item.source === "llm_interaction";
+      const isTool = item.source === "tool_execution";
+      const attrs = (isLlm || isTool) ? "" : Object.entries(itemAttrs)
         .filter(([key]) => !["event_name", "event_kind"].includes(key))
         .map(([key, value]) => `${key}=${value}`)
         .join(" · ");
@@ -534,14 +537,62 @@ async function loadLogs() {
         item.trace_id ? `trace=${shortId(item.trace_id, 8)}` : "",
         item.span_id ? `span=${shortId(item.span_id, 8)}` : "",
       ].filter(Boolean).join(" · ");
-      listRoot.append(make(
+      const row = make(
         "div",
         "mini-event",
         `${formatTime(item.timestamp)} · ${String(item.severity || "info").toUpperCase()} · ` +
         `[${item.source || "log"}]${item.logger ? ` ${item.logger}` : ""} · ${item.message}` +
         (context ? ` · ${context}` : "") +
         (attrs ? ` · ${attrs}` : ""),
-      ));
+      );
+      if (isLlm || isTool) {
+        const details = document.createElement("details");
+        details.append(make(
+          "summary",
+          "",
+          isLlm ? "查看完整 Prompt / 完成文本" : "查看完整工具输入输出与副作用",
+        ));
+        const pre = document.createElement("pre");
+        pre.className = "log-detail-pre";
+        if (isLlm) {
+          pre.textContent = [
+            "PROMPT MESSAGES",
+            JSON.stringify(itemAttrs.prompt_messages || [], null, 2),
+            "",
+            "PROMPT TOOLS",
+            JSON.stringify(itemAttrs.prompt_tools || [], null, 2),
+            "",
+            "COMPLETION TEXT",
+            String(itemAttrs.completion_text || ""),
+            "",
+            "COMPLETION MESSAGE",
+            JSON.stringify(itemAttrs.completion_message || {}, null, 2),
+          ].join("\n");
+        } else {
+          pre.textContent = [
+            "INPUT",
+            JSON.stringify(itemAttrs.input || itemAttrs.arguments || {}, null, 2),
+            "",
+            "OUTPUT",
+            String(itemAttrs.output || ""),
+            "",
+            "OUTPUT BLOCKS",
+            JSON.stringify(itemAttrs.output_blocks || [], null, 2),
+            "",
+            "SIDE EFFECTS / STATE CHANGES",
+            JSON.stringify(itemAttrs.side_effects || {}, null, 2),
+            "",
+            "EXECUTION",
+            JSON.stringify(itemAttrs.execution || {}, null, 2),
+            "",
+            "DIAGNOSTICS",
+            JSON.stringify(itemAttrs.diagnostics || {}, null, 2),
+          ].join("\n");
+        }
+        details.append(pre);
+        row.append(details);
+      }
+      listRoot.append(row);
     }
     if (!logs.length) listRoot.textContent = "暂无日志";
   } catch (error) {

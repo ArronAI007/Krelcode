@@ -121,6 +121,10 @@ class LLMResponseReceived(AgentEvent):
     session_id: str = ""
     turn_id: str = ""
     step: int = 0
+    provider: str = ""
+    model: str = ""
+    request_messages: Tuple[Message, ...] = ()
+    request_tools: Tuple[Mapping[str, object], ...] = ()
 
 @dataclass(frozen=True)
 class LLMAttemptCompleted(AgentEvent):
@@ -276,6 +280,9 @@ class ToolCallCompleted(AgentEvent):
     data: Dict[str, object] = field(default_factory=dict)
     diagnostics: Dict[str, object] = field(default_factory=dict)
     execution: Mapping[str, object] = field(default_factory=dict)
+    full_content: str = ""
+    task_id: str = ""
+    agent_id: str = ""
 
 @dataclass(frozen=True)
 class ActionStateChanged(AgentEvent):
@@ -785,11 +792,9 @@ class EventBus:
     @property
     def strict(self) -> bool:
         return self._strict
-
     @property
     def failure_count(self) -> int:
         return self._failure_count
-
     @property
     def failures(self) -> Tuple[SubscriberFailure, ...]:
         return tuple(self._failures)

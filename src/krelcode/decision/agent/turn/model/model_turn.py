@@ -254,6 +254,13 @@ class ModelTurnExecutor:
                 turn_id=str(
                     getattr(host, "_current_turn_id", "") or ""),
                 step=max(0, int(step)),
+                provider=provider_name,
+                model=model_name,
+                request_messages=tuple(request.messages),
+                request_tools=tuple(
+                    item for item in (tools or ())
+                    if isinstance(item, Mapping)
+                ),
             ))
             # Writes stay deferred until the assistant message and response
             # event are committed. A later failure in this block must not

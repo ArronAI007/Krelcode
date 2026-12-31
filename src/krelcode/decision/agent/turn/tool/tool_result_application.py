@@ -139,6 +139,7 @@ class ToolResultApplicationMixin:
             redactor = self.dependencies.redactor
             legacy = result.to_tool_result()
             content = redactor.redact(legacy.content) if redactor else legacy.content
+            full_content = content
             inline_content = self.persist_large_output(tool_call, content)
             legacy.content = inline_content
             if redactor is not None:
@@ -158,6 +159,11 @@ class ToolResultApplicationMixin:
                         result,
                         redactor.redact if redactor is not None else None,
                     ),
+                    full_content=full_content,
+                    task_id=str(
+                        self.host.current_business_task_id
+                        or self.host.current_task_id
+                        or ""),
                     source_timestamp=float(result.ended_at or time.time()),
                 )
             )

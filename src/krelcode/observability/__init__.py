@@ -4,13 +4,14 @@ The package is an outer adapter.  Agent, provider and tool layers never import
 it, and failures in its journal/gateway cannot propagate into an Agent turn.
 """
 
-from .journal import ObservabilitySink
-from .models import (
+from .journal import (
     LocalLogSink,
+    ObservabilitySink,
     StructuredLogHandler,
-    log_records_from_event,
+    filter_log_records,
     read_log_records,
 )
+from .models import log_records_from_event
 from .cost_governance import LocalCostLedger
 from .metrics import (
     BurnRateSnapshot,
@@ -104,6 +105,7 @@ __all__ = [
     "build_loop_depth_report",
     "build_retry_rate_report",
     "build_execution_health",
+    "filter_log_records",
     "load_slo_alert_state",
     "log_records_from_event",
     "read_log_records",

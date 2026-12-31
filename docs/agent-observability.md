@@ -87,6 +87,16 @@ enabled = false
 记录关键失败/治理/生命周期事件以及 `StructuredLogHandler` 捕获的 Python logging；
 Web UI 的 `Logs` 标签页可按严重级别、run_id、全文查询，并通过 `GET /api/v1/logs` 读取。
 
+其中交互日志包含完整内容（写入前统一经过 `SecretRedactor` 脱敏）：
+
+- `source="llm_interaction"`：`prompt_messages`（完整 system/user/assistant/tool 消息）、
+  `prompt_tools`（工具 schema）、`completion_text` 与 `completion_message`、`usage`；
+- `source="tool_execution"`：`input/arguments`、完整 `output`（含 large-output 原文引用）、
+  `output_blocks`、结构化 `data`、`execution`、`diagnostics`，以及 `side_effects`
+  （`side_effect_observed`、`environment`、`artifact_refs`、`raw_result_ref/logs_ref`、
+  `evidence_digest/evidence_keys`、data/诊断等状态变更证据）；
+- Web UI Logs 行可展开查看完整 Prompt / 完成文本，或完整工具输入输出与副作用。
+
 目录权限目标为 `0700`，文件为 `0600`。事件采用 append-only JSONL；队列满时发生丢事件，
 消费者通过 `sequence` 缺口识别不完整 trace，而不是静默假设数据连续。
 

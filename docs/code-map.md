@@ -410,6 +410,11 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   - `ObservabilitySink` 通过 `log_sink` 在 journal worker 中把关键事件
     （run lifecycle / error / tool failure / LLM failure / permission / budget /
     recovery / acceptance / task failed 等）投影为内容轻量 LogRecord；
+  - 完整交互日志：`interaction_log_records()` 捕获 `LLMResponseReceived`
+    （完整 prompt messages/tools + completion message/text + usage）与
+    `ToolCallCompleted`（完整 input/output/blocks/data/execution/diagnostics 与
+    `side_effects` 状态变更证据）；`LLMResponseReceived.request_messages/request_tools`
+    与 `ToolCallCompleted.full_content` 为原始事件字段，不进入 content-light 事件投影；
   - `DashboardStore.logs()` 支持 run/trace/severity/source/全文过滤；旧 run 无 logs 文件时
     自动从 events.jsonl 回退派生；
   - `GET /api/v1/logs` 与 Web UI 新增 `Logs` 标签页（级别/run/搜索过滤，15s 刷新）；

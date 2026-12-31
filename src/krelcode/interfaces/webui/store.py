@@ -24,12 +24,14 @@ from krelcode.contracts.execution_health import (
     build_agent_reliability_report,
 )
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
+from krelcode.observability.journal import (
+    filter_log_records,
+    read_log_records,
+)
 from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,
-    filter_log_records,
     log_records_from_event,
-    read_log_records,
 )
 from krelcode.observability.semantic_trace import build_semantic_trace
 from krelcode.observability.execution_health import (
@@ -85,8 +87,6 @@ def safe_run_id(value: str) -> str:
     if not text or any(char not in _SAFE_ID_CHARS for char in text):
         raise ValueError("非法 run id")
     return text
-
-
 #: 没有事件时，"还在启动"与"进程已经没了"的分界（秒）。
 IDLE_GRACE_SECONDS = 300.0
 class DashboardStore:

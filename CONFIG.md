@@ -1319,7 +1319,7 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 ├── jobs/              后台 Shell 任务脱敏日志（每任务 output.log，默认 10 MiB 上限）
 ├── observability/
 │   ├── runs/          RunManifest + events.jsonl + visible-output.jsonl
-│   └── logs.jsonl     结构化评测 Logs（severity/message/run/trace/agent/attributes）
+│   └── logs.jsonl     结构化评测 Logs（含完整 LLM prompt/completion、工具输入输出与副作用）
 ├── daemon/            workspace 单实例状态（见 [daemon]）
 │   ├── daemon.json    pid/instance/endpoint，不含 token
 │   ├── auth.token     本机客户端 bearer token（POSIX 0600）
