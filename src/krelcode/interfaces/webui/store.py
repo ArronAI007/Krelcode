@@ -312,7 +312,7 @@ class DashboardStore:
     def logs(
         self, *, limit: int = 500, run_id: str = "", trace_id: str = "",
         severity_min: str = "", source: str = "", query_text: str = "",
-        session_id: str = "",
+        session_id: str = "", order: str = "desc",
     ) -> list[dict[str, object]]:
         """Query structured evaluation logs, with legacy events fallback."""
         path = self.layout.observability_logs
@@ -326,7 +326,7 @@ class DashboardStore:
             read_log_records(
                 path, limit=limit, run_id=run_id, trace_id=trace_id,
                 severity_min=severity_min, source=source,
-                query_text=query_text, run_ids=run_ids)
+                query_text=query_text, run_ids=run_ids, order=order)
             if path.is_file() else ()
         )
         if not records:
@@ -335,11 +335,10 @@ class DashboardStore:
                 events.extend(self.events_after(rid, 0, limit=50_000))
             derived = [record for event in events
                 for record in log_records_from_event(event)]
-            derived.sort(key=lambda item: item.timestamp, reverse=True)
             records = filter_log_records(
                 derived, limit=limit, run_id=run_id, trace_id=trace_id,
                 severity_min=severity_min, source=source,
-                query_text=query_text, run_ids=run_ids)
+                query_text=query_text, run_ids=run_ids, order=order)
         return [item.to_dict() for item in records]
     def loop_depth(self) -> dict[str, object]:
         """Aggregate agent loop step depth and phase transitions."""

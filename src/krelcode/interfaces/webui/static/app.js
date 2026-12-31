@@ -664,6 +664,7 @@ async function loadLogs() {
   const source = $("log-source-filter")?.value || "";
   const manualRunId = $("log-run-filter")?.value.trim() || "";
   const scope = $("log-scope-filter")?.value || "run";
+  const order = $("log-order-filter")?.value || "asc";
   let runId = "";
   let sessionId = "";
   if (scope === "run") {
@@ -678,6 +679,7 @@ async function loadLogs() {
   if (source) params.set("source", source);
   if (runId) params.set("run_id", runId);
   if (sessionId) params.set("session_id", sessionId);
+  if (order) params.set("order", order);
   if (search) params.set("q", search);
   try {
     const payload = await fetchJSON(`/api/v1/logs?${params.toString()}`);
@@ -2119,7 +2121,14 @@ function switchTab(name) {
 function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
   $("refresh-logs")?.addEventListener("click", loadLogs);
-  $("log-scope-filter")?.addEventListener("change", loadLogs);
+  $("log-scope-filter")?.addEventListener("change", () => {
+    const order = $("log-order-filter");
+    if (order) {
+      order.value = $("log-scope-filter").value === "all" ? "desc" : "asc";
+    }
+    loadLogs();
+  });
+  $("log-order-filter")?.addEventListener("change", loadLogs);
   $("log-severity-filter")?.addEventListener("change", loadLogs);
   $("log-source-filter")?.addEventListener("change", loadLogs);
   $("log-run-filter")?.addEventListener("change", loadLogs);

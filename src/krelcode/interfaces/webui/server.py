@@ -402,6 +402,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     severity_min=_query_string(query, "severity"),
                     source=_query_string(query, "source"),
                     query_text=_query_string(query, "q"),
+                    order=_query_string(query, "order"),
                 )})
                 return
             if path == "/api/v1/circuit-breakers":
@@ -796,5 +797,4 @@ def _query_string(
 ) -> str:
     values = query.get(key) or ()
     return str(values[0]).strip() if values else ""
-
 __all__ = ["DashboardHTTPServer"]

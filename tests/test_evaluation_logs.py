@@ -21,6 +21,7 @@ from krelcode.observability.journal import (
     LocalLogSink,
     StructuredLogHandler,
 )
+from krelcode.contracts.observability_metrics import LogRecord
 from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,
@@ -503,3 +504,36 @@ def test_dashboard_logs_filter_by_session_and_legacy_events_fallback(
     fallback = store.logs(session_id="session-a")
     assert {item["run_id"] for item in fallback} == {"run-a", "run-a2"}
     assert all(item["source"] == "observability_event" for item in fallback)
+
+
+def test_log_order_is_strict_timestamp_with_file_tiebreak(tmp_path: Path) -> None:
+    layout = WorkspaceLayout.for_workspace(tmp_path)
+    sink = LocalLogSink(layout.observability_logs)
+    for timestamp, message in (
+        (200.0, "t200-first"),
+        (100.0, "t100"),
+        (200.0, "t200-second"),
+        (300.0, "t300"),
+    ):
+        sink.append(LogRecord(
+            timestamp=timestamp,
+            severity="info",
+            message=message,
+            source="test",
+            run_id="run-1",
+        ))
+    assert [item.message for item in sink.list(limit=10, order="asc")] == [
+        "t100", "t200-first", "t200-second", "t300"]
+    assert [item.message for item in sink.list(limit=10, order="desc")] == [
+        "t300", "t200-second", "t200-first", "t100"]
+    assert [item.message for item in sink.list(limit=2, order="asc")] == [
+        "t100", "t200-first"]
+    assert [item.message for item in sink.list(limit=2, order="desc")] == [
+        "t300", "t200-second"]
+    store = DashboardStore(tmp_path)
+    assert [item["message"] for item in store.logs(
+        run_id="run-1", order="asc")] == [
+        "t100", "t200-first", "t200-second", "t300"]
+    assert [item["message"] for item in store.logs(
+        run_id="run-1", order="desc")] == [
+        "t300", "t200-second", "t200-first", "t100"]

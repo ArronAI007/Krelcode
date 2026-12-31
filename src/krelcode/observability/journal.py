@@ -192,6 +192,7 @@ class LocalLogSink:
         logger: str = "",
         query_text: str = "",
         run_ids: Optional[Iterable[str]] = None,
+        order: str = "desc",
     ) -> tuple[LogRecord, ...]:
         return read_log_records(
             self.path,
@@ -203,6 +204,7 @@ class LocalLogSink:
             logger=logger,
             query_text=query_text,
             run_ids=run_ids,
+            order=order,
         )
 
 
@@ -670,6 +672,7 @@ def filter_log_records(
     logger: str = "",
     query_text: str = "",
     run_ids: Optional[Iterable[str]] = None,
+    order: str = "desc",
 ) -> tuple[LogRecord, ...]:
     minimum_rank = (
         severity_rank(severity_min) if severity_min.strip() else -1)
@@ -677,12 +680,14 @@ def filter_log_records(
     allowed_run_ids = (
         frozenset(str(item) for item in run_ids)
         if run_ids is not None else None)
-    output: list[LogRecord] = []
-    for record in records:
+    matched: list[tuple[int, LogRecord]] = []
+    for index, record in enumerate(records):
         if run_id and record.run_id != run_id:
             continue
-        if (allowed_run_ids is not None
-                and record.run_id not in allowed_run_ids):
+        if (
+            allowed_run_ids is not None
+            and record.run_id not in allowed_run_ids
+        ):
             continue
         if trace_id and record.trace_id != trace_id:
             continue
@@ -697,10 +702,13 @@ def filter_log_records(
                 dict(record.attributes), default=str)
         ).lower():
             continue
-        output.append(record)
-        if len(output) >= max(1, int(limit)):
-            break
-    return tuple(output)
+        matched.append((index, record))
+    matched.sort(
+        key=lambda item: (item[1].timestamp, item[0]),
+        reverse=str(order).strip().lower() != "asc",
+    )
+    return tuple(
+        record for _index, record in matched[:max(1, int(limit))])
 
 
 def read_log_records(
@@ -714,6 +722,7 @@ def read_log_records(
     logger: str = "",
     query_text: str = "",
     run_ids: Optional[Iterable[str]] = None,
+    order: str = "desc",
 ) -> tuple[LogRecord, ...]:
     file_path = Path(path)
     if not file_path.is_file():
@@ -723,45 +732,29 @@ def read_log_records(
             encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ()
-    minimum_rank = (
-        severity_rank(severity_min) if severity_min.strip() else -1)
-    needle = query_text.strip().lower()
-    allowed_run_ids = (
-        frozenset(str(item) for item in run_ids)
-        if run_ids is not None else None)
-    output: list[LogRecord] = []
-    for line in reversed(lines):
-        if len(output) >= max(1, int(limit)):
-            break
+    records: list[LogRecord] = []
+    for line in lines:
         if not line.strip():
             continue
         try:
             raw = json.loads(line)
             if not isinstance(raw, Mapping):
                 continue
-            record = LogRecord.from_mapping(raw)
+            records.append(LogRecord.from_mapping(raw))
         except (ValueError, TypeError, json.JSONDecodeError):
             continue
-        if run_id and record.run_id != run_id:
-            continue
-        if (allowed_run_ids is not None
-                and record.run_id not in allowed_run_ids):
-            continue
-        if trace_id and record.trace_id != trace_id:
-            continue
-        if minimum_rank >= 0 and record.rank < minimum_rank:
-            continue
-        if source and record.source != source:
-            continue
-        if logger and logger not in record.logger:
-            continue
-        if needle and needle not in (
-            record.message + " " + json.dumps(
-                dict(record.attributes), default=str)
-        ).lower():
-            continue
-        output.append(record)
-    return tuple(output)
+    return filter_log_records(
+        records,
+        limit=limit,
+        run_id=run_id,
+        trace_id=trace_id,
+        severity_min=severity_min,
+        source=source,
+        logger=logger,
+        query_text=query_text,
+        run_ids=run_ids,
+        order=order,
+    )
 
 
 __all__ = [
