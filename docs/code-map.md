@@ -460,3 +460,14 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `task_family / agent_id / agent_role / provider / model` 的样本数、
   success_rate、error_rate、P95 延迟、平均成本与 sufficient 标记；
   数据来自 `GET /api/v1/reliability`。
+
+
+### Workspace inventory and rendering notes
+
+- `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
+  统计顶层/递归可见与隐藏条目、按顶层目录分解，并跳过 `.krelcode`/`.git`/依赖目录；
+  避免用 `find .` 扫描巨型运行时状态。
+- `core/commands.py` 将 shell 控制流循环/条件体归一化为实际命令风险；`run_command`
+  对只读命令默认使用更长超时，并在提示中要求优先 `workspace_stats`/`glob`、禁止扫描 `.krelcode`。
+- `interfaces/ui/terminal_markdown.py::MarkdownStream` 对跨 chunk 拆分的 `**bold**`、
+  inline code、表格与列表做缓冲/续接，避免流式 TUI 泄漏原始 Markdown 标记。

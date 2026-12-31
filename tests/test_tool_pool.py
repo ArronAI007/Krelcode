@@ -524,7 +524,7 @@ def test_default_builtin_core_surface_stays_focused():
     assert core == {
         "ask_user", "edit_file", "glob", "grep",
         "read_file", "run_command", "tool_search", "update_plan",
-        "write_file",
+        "write_file", "workspace_stats",
     }
 
 

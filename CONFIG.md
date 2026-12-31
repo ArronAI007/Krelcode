@@ -373,7 +373,7 @@ default_provider = "openai"          # openai / anthropic / gemini / mock
 
 [prompt]
 profile = "auto"                     # auto / default / claude / deepseek / openai / gemini
-release = "2026.12.22.5"             # 当前内置的不可变 Prompt Release
+release = "2026.12.31.1"             # 当前内置的不可变 Prompt Release
 calibration_baselines = []           # live baseline 路径；用于模型 Profile 校准
 
 [prompt.authoring]                   # 可选；默认不存在即关闭
@@ -1645,7 +1645,7 @@ krelcode audit verify-finding audit-finding-xxx --audit-verified true --audit-ow
 
 | 操作 | 处置 |
 |------|------|
-| 只读工具（read_file/grep/glob/find_refs/repo_map/check_syntax/memory_search/ask_user/update_plan，以及 list/load/read Skill） | 放行；显式 `deny/ask` 路径或工具规则优先；`ask_user` 无交互前台时工具结果 fail-closed |
+| 只读工具（read_file/grep/glob/workspace_stats/find_refs/repo_map/check_syntax/memory_search/ask_user/update_plan，以及 list/load/read Skill） | 放行；显式 `deny/ask` 路径或工具规则优先；`ask_user` 无交互前台时工具结果 fail-closed |
 | read-only/plan 的网络工具（web_fetch/web_search/browser_*） | **拒绝**；只读模式只允许本地只读工具，需要网络请切回 default |
 | write_file/edit_file（普通路径） | 默认放行；显式 ask 规则或 `[ui].diff_review=true` 时在 REPL 写前 ASK 并显示 unified diff（受保护路径仍 ASK） |
 | write/edit 受保护路径：`.git/`、`.krelcode/`、`krelcode.toml`、`.env*`、`*.pem/*.key/*.p12/*.pfx`、`id_rsa*`、`secrets.*`、`credentials*`、`.npmrc/.netrc/.pgpass/.htpasswd` | ASK（非交互拒绝） |

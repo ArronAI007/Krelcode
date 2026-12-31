@@ -28,10 +28,12 @@ from krelcode.core.fsutils import truncate_middle
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
 from krelcode.core.tool_prompt import ToolPromptExample
 from krelcode.execution.safety.environment import SENSITIVE_ENV_NAMES, SENSITIVE_ENV_PATTERNS, scrub_environment
+from krelcode.core.commands import RISK_ALLOW, classify_command
 from krelcode.execution.safety.command_execution import SandboxCommandDenied, audit_shell_command, wrap_shell_command
 
 MAX_OUTPUT_CHARS = 30_000
 DEFAULT_TIMEOUT = 60.0
+READ_ONLY_DEFAULT_TIMEOUT = 120.0
 MAX_TIMEOUT = 600.0
 
 class RunCommandTool:
@@ -39,7 +41,7 @@ class RunCommandTool:
     execution_runtime = ToolExecutionRuntime.SANDBOX
     description = (
         "在工作区内执行 shell 命令并返回合并的 stdout+stderr 与 exit code。"
-        "默认超时 60 秒（可用 timeout 参数调整，上限 600 秒），超时会终止整个进程组。"
+        "只读命令默认超时 120 秒，其他命令默认 60 秒（可用 timeout 调整，上限 600 秒），超时会终止整个进程组。"
         "cwd 可指定工作区内的子目录。"
     )
     prompt = """\
@@ -58,6 +60,11 @@ Command selection and execution:
 - After a failure, classify whether the cause is code, test expectation,
   dependency, environment, or invocation. Change the approach instead of
   repeating the same command blindly.
+- For file counts, directory inventories, or broad path discovery, prefer
+  workspace_stats or glob over shell `find`/`ls` pipelines. Never enumerate or
+  read `.krelcode` (internal runtime state; the Sandbox rejects it). If a broad
+  read-only shell scan is still necessary, prune hidden/internal directories and
+  set an explicit timeout up to 600 seconds when it may exceed the default.
 
 Git safety protocol:
 - Inspect git status and the relevant diff before version-control operations
@@ -114,7 +121,7 @@ Sandbox and safety:
             ),
         ),
     )
-    prompt_version = "1"
+    prompt_version = "2"
     parameters: Dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -145,7 +152,7 @@ Sandbox and safety:
         if not cwd.is_dir():
             return ToolResult(content=f"cwd 不是工作区内的目录: {cwd}", is_error=True)
 
-        timeout = _clamp_timeout(args.get("timeout"))
+        timeout = _clamp_timeout(args.get("timeout"), command=command)
         permission_profile = str(
             args.get("sandbox_permission") or "auto").strip().lower()
         decision = ctx.governance_decision
@@ -577,10 +584,14 @@ async def _execute_container_command(
     )
 
 
-def _clamp_timeout(value: Any) -> float:
+def _clamp_timeout(value: Any, *, command: str = "") -> float:
     try:
         t = float(value)
     except (TypeError, ValueError):
+        if command:
+            risk, _reason = classify_command(command)
+            if risk == RISK_ALLOW:
+                return READ_ONLY_DEFAULT_TIMEOUT
         return DEFAULT_TIMEOUT
     return max(1.0, min(t, MAX_TIMEOUT))
 

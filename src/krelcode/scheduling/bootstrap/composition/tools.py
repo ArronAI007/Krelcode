@@ -16,7 +16,7 @@ from krelcode.execution.tools.builtin.database_migration import MigrationOptions
 from krelcode.execution.tools.builtin.migration_action import MigrationActionTool
 from krelcode.execution.tools.builtin.edit_file import EditFileTool
 from krelcode.execution.tools.builtin.find_refs import FindRefsTool
-from krelcode.execution.tools.builtin.glob import GlobTool
+from krelcode.execution.tools.builtin.glob import GlobTool, WorkspaceStatsTool
 from krelcode.execution.tools.builtin.grep import GrepTool
 from krelcode.execution.tools.builtin.job_tools import JobKillTool, JobOutputTool, JobStartTool
 from krelcode.execution.tools.builtin.notebook import NotebookOptions, build_notebook_tools
@@ -41,7 +41,7 @@ def default_tools(
     media_memory: Optional[MediaMemoryService] = None,
     derived_view_runtime: Optional[object] = None,
 ) -> List[Tool]:
-    """内置工具集（15 个；子代理工具在 build_loop 按需注册）。
+    """内置工具集（16 个；子代理工具在 build_loop 按需注册）。
 
     注意：这里只是 registry 的装配清单，不等于模型默认看到的工具。
     默认暴露面由 `tools/catalog_profiles.py` 的 `CORE_TOOLS` 决定（8 个），
@@ -55,6 +55,7 @@ def default_tools(
         RunCommandTool(),
         GrepTool(),
         GlobTool(),
+        WorkspaceStatsTool(),
         RepoMapTool(),
         FindRefsTool(),
         CheckSyntaxTool(),

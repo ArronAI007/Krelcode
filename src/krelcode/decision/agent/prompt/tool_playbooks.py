@@ -371,6 +371,14 @@ TOOL_PLAYBOOKS: Tuple[ToolPlaybook, ...] = (
                 ),
             ),
             ToolGuidance(
+                tool="workspace_stats",
+                text=(
+                    "Use workspace_stats for file/directory counts and top-level breakdowns; "
+                    "it excludes hidden/internal state such as .krelcode. State the scope "
+                    "(current vs recursive, visible vs hidden) explicitly."
+                ),
+            ),
+            ToolGuidance(
                 tool="repo_map",
                 text=(
                     "Use repo_map when entering an unfamiliar repository or when module "
@@ -427,7 +435,8 @@ TOOL_PLAYBOOKS: Tuple[ToolPlaybook, ...] = (
                     "an identical failed command blindly. Inspect stdout, stderr, and exit "
                     "code; after a failure, identify whether the cause is code, test, "
                     "dependency, environment, or command usage and change the approach. "
-                    "Use a background job for long-lived processes. For a requested "
+                    "Prefer workspace_stats/glob for file counts instead of recursive find, "
+                    "and never scan .krelcode. Use a background job for long-lived processes. For a requested "
                     "global command owned by the current user, use the Sandbox "
                     "user-install scope with ~/.local/bin or ~/.local/share; never "
                     "use sudo or write to system-wide locations."

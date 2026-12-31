@@ -254,6 +254,22 @@ def test_glob_subdir_base(ws, tmp_path):
     assert r.content.splitlines() == ["tests/test_x.py"]
 
 
+def test_run_command_readonly_default_timeout_is_longer():
+    from krelcode.execution.tools.builtin.run_command import (
+        DEFAULT_TIMEOUT,
+        READ_ONLY_DEFAULT_TIMEOUT,
+        _clamp_timeout,
+    )
+
+    assert READ_ONLY_DEFAULT_TIMEOUT > DEFAULT_TIMEOUT
+    assert _clamp_timeout(
+        None, command="find . -type f | wc -l") == READ_ONLY_DEFAULT_TIMEOUT
+    assert _clamp_timeout(
+        None, command="npm install") == DEFAULT_TIMEOUT
+    assert _clamp_timeout(
+        30, command="find . -type f | wc -l") == 30.0
+
+
 # -- 敏感环境变量剥离（Step 44） -------------------------------------------------------------
 
 def test_scrub_environment_removes_sensitive_names():

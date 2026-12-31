@@ -29,6 +29,7 @@ __all__ = [
     "WorkspaceFile",
     "iter_workspace_files",
     "resolve_in_workspace_file",
+    "workspace_tree_stats",
 ]
 
 
@@ -149,3 +150,130 @@ def iter_workspace_files(
             if classify_secret_relative(entry.relative) is not None:
                 continue
             yield entry
+
+
+def workspace_tree_stats(
+    *,
+    base: Path,
+    workspace_root: Path,
+    abort: Optional[TurnAbortSignal] = None,
+) -> dict[str, object]:
+    """Count workspace entries safely without descending hidden/internal dirs.
+
+    Hidden directories (including ``.krelcode`` workspace state and ``.git``)
+    and pruned dependency directories are never traversed.  Top-level hidden
+    entries are still counted/reported so callers can distinguish visible from
+    all entries without paying the cost of scanning runtime state.
+    """
+    root = Path(workspace_root).resolve()
+    start = Path(base).resolve()
+    try:
+        relative_base = start.relative_to(root).as_posix()
+    except ValueError:
+        relative_base = "."
+    if relative_base == ".":
+        relative_base = "."
+
+    def check() -> None:
+        if abort is not None:
+            abort.check()
+
+    top_visible_files = 0
+    top_visible_dirs = 0
+    top_hidden_files = 0
+    top_hidden_dirs = 0
+    hidden_files: list[str] = []
+    hidden_dirs: list[str] = []
+    by_top_level: dict[str, dict[str, int]] = {}
+    with os.scandir(start) as entries:
+        ordered = sorted(entries, key=lambda item: item.name)
+        for entry in ordered:
+            check()
+            path = Path(entry.path)
+            if path.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if is_hidden_file(entry.name):
+                    top_hidden_dirs += 1
+                    hidden_dirs.append(entry.name)
+                else:
+                    top_visible_dirs += 1
+                    if not is_pruned_dir(entry.name) and entry.name not in by_top_level:
+                        by_top_level[entry.name] = {
+                            "visible_files": 0,
+                            "hidden_files": 0,
+                            "visible_dirs": 0,
+                        }
+            elif entry.is_file(follow_symlinks=False):
+                if is_hidden_file(entry.name):
+                    top_hidden_files += 1
+                    hidden_files.append(entry.name)
+                else:
+                    top_visible_files += 1
+
+    total_visible_files = 0
+    total_hidden_files = 0
+    total_visible_dirs = 0
+    excluded_top_dirs: list[str] = []
+    for current, dirs, files in os.walk(start, topdown=True, followlinks=False):
+        check()
+        current_path = Path(current)
+        is_root = current_path == start
+        kept_dirs: list[str] = []
+        for name in sorted(dirs):
+            check()
+            path = current_path / name
+            if path.is_symlink() or is_pruned_dir(name):
+                if is_root and name.startswith("."):
+                    excluded_top_dirs.append(name)
+                continue
+            kept_dirs.append(name)
+        dirs[:] = kept_dirs
+        total_visible_dirs += len(kept_dirs)
+        relative_current = current_path.relative_to(start)
+        top = (
+            relative_current.parts[0]
+            if relative_current.parts else ""
+        )
+        if top and top in by_top_level:
+            by_top_level[top]["visible_dirs"] += len(kept_dirs)
+        for name in sorted(files):
+            check()
+            path = current_path / name
+            if path.is_symlink():
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            is_hidden = is_hidden_file(name)
+            if is_hidden:
+                total_hidden_files += 1
+            else:
+                total_visible_files += 1
+            if top and top in by_top_level:
+                bucket = by_top_level[top]
+                key = "hidden_files" if is_hidden else "visible_files"
+                bucket[key] += 1
+    return {
+        "relative_path": relative_base,
+        "top_level": {
+            "visible_entries": top_visible_files + top_visible_dirs,
+            "visible_files": top_visible_files,
+            "visible_dirs": top_visible_dirs,
+            "hidden_entries": top_hidden_files + top_hidden_dirs,
+            "hidden_files": top_hidden_files,
+            "hidden_dirs": top_hidden_dirs,
+            "hidden_file_names": hidden_files[:50],
+            "hidden_dir_names": hidden_dirs[:50],
+        },
+        "recursive": {
+            "visible_files": total_visible_files,
+            "hidden_files": total_hidden_files,
+            "visible_dirs": total_visible_dirs,
+        },
+        "by_top_level": by_top_level,
+        "excluded_top_level_dirs": sorted(set(excluded_top_dirs)),
+    }

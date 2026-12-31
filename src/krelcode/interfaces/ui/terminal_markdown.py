@@ -195,25 +195,82 @@ class MarkdownStream:
         self.state = MarkdownState()
         self._pending = ""
         self._passthrough_line = False
+        self._inline_carry = ""
+
+    @staticmethod
+    def _safe_inline_prefix(text: str) -> tuple[str, str]:
+        """Split a partial line before an unfinished inline Markdown marker.
+
+        Streaming chunks can split ``**bold**`` or a backtick span across
+        several deltas.  Emitting the incomplete prefix would leak raw
+        Markdown markers into the transcript, so keep only the unfinished
+        suffix in the carry buffer.
+        """
+        index = 0
+        length = len(text)
+        while index < length:
+            char = text[index]
+            if char == "`":
+                run = 1
+                while index + run < length and text[index + run] == "`":
+                    run += 1
+                marker = "`" * run
+                end = text.find(marker, index + run)
+                if end == -1:
+                    return text[:index], text[index:]
+                index = end + run
+                continue
+            if char == "*":
+                if text.startswith("**", index):
+                    end = text.find("**", index + 2)
+                    if end == -1:
+                        return text[:index], text[index:]
+                    index = end + 2
+                    continue
+                if index + 1 < length and not text[index + 1].isspace():
+                    end = text.find("*", index + 1)
+                    if end == -1:
+                        return text[:index], text[index:]
+                    index = end + 1
+                    continue
+                index += 1
+                continue
+            if char == "~" and text.startswith("~~", index):
+                end = text.find("~~", index + 2)
+                if end == -1:
+                    return text[:index], text[index:]
+                index = end + 2
+                continue
+            index += 1
+        return text, ""
 
     def feed(self, text: str) -> str:
         if not text:
             return ""
         if self._passthrough_line:
             passthrough: list[str] = []
-            while "\n" in text:
-                part, text = text.split("\n", 1)
-                if part:
-                    passthrough.append(render_inline(part, self.enabled))
+            remaining = text
+            while "\n" in remaining:
+                part, remaining = remaining.split("\n", 1)
+                combined = self._inline_carry + part
+                self._inline_carry = ""
+                prefix, carry = self._safe_inline_prefix(combined)
+                if prefix:
+                    passthrough.append(render_inline(prefix, self.enabled))
+                if carry:
+                    passthrough.append(render_inline(carry, self.enabled))
                 passthrough.append("\n")
                 self._passthrough_line = False
-                if text and self._looks_markdown_block(text):
-                    self._pending = text
+                if remaining:
+                    passthrough.append(self.feed(remaining))
                     return "".join(passthrough)
-                if text:
-                    self._passthrough_line = True
-            if text:
-                passthrough.append(render_inline(text, self.enabled))
+                return "".join(passthrough)
+            if remaining:
+                combined = self._inline_carry + remaining
+                prefix, carry = self._safe_inline_prefix(combined)
+                self._inline_carry = carry
+                if prefix:
+                    passthrough.append(render_inline(prefix, self.enabled))
             return "".join(passthrough)
         self._pending += text
         output: list[str] = []
@@ -226,9 +283,13 @@ class MarkdownStream:
             and not self.state.table_lines
             and not self._looks_markdown_block(self._pending)
         ):
-            output.append(render_inline(self._pending, self.enabled))
+            combined = self._inline_carry + self._pending
             self._pending = ""
             self._passthrough_line = True
+            prefix, carry = self._safe_inline_prefix(combined)
+            self._inline_carry = carry
+            if prefix:
+                output.append(render_inline(prefix, self.enabled))
         elif (
             len(self._pending) >= self.soft_limit
             and not self.state.in_fence
@@ -291,6 +352,11 @@ class MarkdownStream:
         return "".join(line + "\n" for line in rendered)
 
     def finish(self) -> str:
+        if self._passthrough_line:
+            carry = self._inline_carry
+            self._inline_carry = ""
+            self._passthrough_line = False
+            return render_inline(carry, self.enabled) if carry else ""
         state = self.state
         if state.table_lines:
             pending = self._pending
@@ -333,13 +399,14 @@ class MarkdownStream:
         self.state = MarkdownState()
         self._pending = ""
         self._passthrough_line = False
+        self._inline_carry = ""
 
     @staticmethod
     def _looks_markdown_block(text: str) -> bool:
         stripped = text.lstrip()
         return bool(
             stripped.startswith(("#", ">", "|", "```", "~~~"))
-            or re.match(r"^(?:[-*+]\s+|\d+\.\s+)", stripped)
+            or re.match(r"^(?:[-*+](?:\s|$)|\d+\.(?:\s|$))", stripped)
             or "**" in text
             or "|" in text
             or "`" in text

@@ -130,3 +130,29 @@ def test_separatorless_search_snippets_render_as_tables(monkeypatch) -> None:
         limit_lines=120, limit_chars=12_000,
     ))
     assert "FLAG_A | FLAG_B | FLAG_C" in other_lines
+
+
+def test_markdown_stream_handles_markers_split_across_tiny_chunks(monkeypatch) -> None:
+    _width(monkeypatch, 100)
+    md = (
+        "当前目录是 `/tmp/demo`：\n\n"
+        "- **仅当前这一层**（`maxdepth 1`）：共有 **1 个普通文件**，也就是 `.DS_Store`。\n"
+        "- **递归统计**：共有 **319,962 个普通文件**。\n\n"
+        "| 统计范围 | 数量 |\n"
+        "| --- | --- |\n"
+        "| 顶层可见条目 | 1 |\n"
+        "| 递归普通文件 | 319,969 |\n"
+    )
+    for size in (1, 2, 3, 5):
+        stream = MarkdownStream(enabled=False)
+        output = "".join(
+            stream.feed(md[index:index + size])
+            for index in range(0, len(md), size)
+        )
+        output += stream.finish()
+        assert "**" not in output
+        assert "`" not in output
+        assert "• 仅当前这一层" in output
+        assert "• 递归统计" in output
+        assert output.count("┌") == 1
+        assert "| ---" not in output

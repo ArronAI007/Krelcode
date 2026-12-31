@@ -263,3 +263,10 @@ def test_subagent_resolves_profile_from_its_own_model(tmp_path):
         await manager.shutdown()
 
     asyncio.run(go())
+
+
+def test_base_prompt_requires_explicit_scope_and_anomaly_decomposition():
+    text = " ".join(build_system_prompt().split()).lower()
+    assert "state the scope explicitly" in text
+    assert "decompose unexpectedly large aggregates" in text
+    assert "instead of deferring it to the user" in text

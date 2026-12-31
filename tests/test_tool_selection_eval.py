@@ -18,7 +18,7 @@ def test_standard_profile_beats_minimal_on_code_intelligence_tasks():
     assert (minimal.selected_tools, minimal.passed) == (8, 0)
     assert (standard.selected_tools, standard.passed) == (8, 0)
     assert (coded.selected_tools, coded.passed) == (12, 3)
-    assert (full.selected_tools, full.passed) == (32, 3)
+    assert (full.selected_tools, full.passed) == (33, 3)
     assert minimal.tool_errors == 3
     assert standard.tool_errors == 3
     assert coded.tool_errors == 0
