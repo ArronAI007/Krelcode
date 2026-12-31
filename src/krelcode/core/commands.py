@@ -28,10 +28,11 @@ REDIRECTS = {">", ">>", "<", "<<", "<<<", ">|", "&>", "&>>", ">&", "<&", "<>"}
 
 # 只读命令白名单（无副作用）
 SAFE_PROGRAMS = {
-    "ls", "cat", "pwd", "echo", "head", "tail", "wc", "find", "grep", "rg",
-    "which", "whoami", "date", "env", "printenv", "tree", "file", "stat",
-    "du", "df", "ps", "uname", "basename", "dirname", "sort", "uniq", "cut",
-    "tr", "diff", "md5", "shasum", "true", "false", "id", "hostname",
+    "ls", "cat", "pwd", "echo", "printf", "head", "tail", "wc", "find",
+    "grep", "rg", "which", "whoami", "date", "env", "printenv", "tree",
+    "file", "stat", "du", "df", "ps", "uname", "basename", "dirname",
+    "sort", "uniq", "cut", "tr", "diff", "md5", "shasum", "true", "false",
+    "test", "[", "id", "hostname",
     # Windows cmd built-ins/read-only utilities
     "dir", "type", "where", "ver", "cls", "cd", "chdir",
 }
@@ -162,6 +163,7 @@ def classify_command(raw: str, *, shell_dialect: str = "posix") -> Tuple[str, st
             current.append(tok)
     if current:
         segments.append(current)
+    segments = _normalize_shell_segments(segments)
 
     # 4) 跨段规则：下载器 | 解释器 → DENY
     programs = [_basename(seg[0]) for seg in segments if seg]
@@ -269,6 +271,37 @@ def _basename(prog: str) -> str:
 def _is_denied_program(prog: str) -> bool:
     """mkfs.ext4 / dd.gz 之类带后缀变体也按前缀命中拒绝名单。"""
     return prog in DENY_PROGRAMS or prog.split(".")[0] in DENY_PROGRAMS
+
+
+_CONTROL_PREFIXES = frozenset({
+    "if", "then", "elif", "else", "while", "until", "do", "!",
+})
+_CONTROL_CLOSERS = frozenset({"fi", "done", "esac"})
+_LOOP_HEADERS = frozenset({"for", "select"})
+
+
+def _normalize_shell_segments(
+    segments: Sequence[Sequence[str]],
+) -> List[List[str]]:
+    """Strip POSIX shell control keywords so loop/if bodies are classified.
+
+    Loop headers (``for x in ...`` / ``select``) are declarations rather than
+    commands; their words are still audited by the Sandbox path layer.  The
+    body after ``do``/``then``/``else``/``elif``/``if``/``while``/``until``/``!``
+    is classified as a normal command, and standalone ``done``/``fi`` are
+    ignored.
+    """
+    normalized: List[List[str]] = []
+    for raw_segment in segments:
+        segment = list(raw_segment)
+        while segment and segment[0] in _CONTROL_PREFIXES:
+            segment = segment[1:]
+        if not segment:
+            continue
+        if segment[0] in _LOOP_HEADERS or segment[0] in _CONTROL_CLOSERS:
+            continue
+        normalized.append(segment)
+    return normalized
 
 
 def _classify_segment(seg: Sequence[str]) -> Tuple[str, str]:

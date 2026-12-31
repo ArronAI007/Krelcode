@@ -273,8 +273,17 @@ class ToolPermissionPolicy:
         risk, reason = classify_command(command, shell_dialect=shell_dialect)
         if risk == RISK_DENY:
             return deny(reason)
+        preflight = (
+            self._sandbox_preflight_denial(tool_call, command, ctx)
+            if tool_call.name in {"run_command", "job_start"} else ""
+        )
         if command_match is not None:
             if command_match.decision is RuleDecision.ASK:
+                if preflight:
+                    return deny(
+                        f"Sandbox 将拒绝该命令，无需审批: {preflight}",
+                        matched_rule_ids=matched_rule_ids,
+                    )
                 return await self._ask(
                     tool_call,
                     f"{command_match.reason}；风险：{reason}",
@@ -292,6 +301,11 @@ class ToolPermissionPolicy:
                     and command_match.rule.kind is RuleKind.COMMAND_PROGRAM
                 )
                 if broad_program_allow and risk != RISK_ALLOW:
+                    if preflight:
+                        return deny(
+                            f"Sandbox 将拒绝该命令，无需审批: {preflight}",
+                            matched_rule_ids=matched_rule_ids,
+                        )
                     return await self._ask(
                         tool_call,
                         f"程序级 allow 规则不能免审批高风险命令；风险：{reason}",
@@ -305,6 +319,8 @@ class ToolPermissionPolicy:
                     matched_rule_ids=matched_rule_ids)
         if risk == RISK_ALLOW:
             return ALLOW
+        if preflight:
+            return deny(f"Sandbox 将拒绝该命令，无需审批: {preflight}")
         return await self._ask(
             tool_call,
             reason,
@@ -312,6 +328,43 @@ class ToolPermissionPolicy:
             ctx=ctx,
             matched_rule_ids=matched_rule_ids,
         )
+
+    def _sandbox_preflight_denial(
+        self,
+        tool_call: ToolCall,
+        command: str,
+        ctx: ToolContext,
+    ) -> str:
+        sandbox = getattr(ctx, "sandbox", None)
+        audit = getattr(sandbox, "audit_command", None)
+        if not callable(audit):
+            return ""
+        raw_profile = str(
+            tool_call.arguments.get("sandbox_permission") or "auto"
+        ).strip().lower()
+        profile = None if raw_profile in {"", "auto"} else raw_profile
+        try:
+            violation = audit(
+                command,
+                ctx.workspace_root,
+                permission_profile=profile,
+                capability_grant=getattr(
+                    getattr(ctx, "runtime", None),
+                    "capability_grant",
+                    None,
+                ),
+            )
+        except Exception:
+            return ""
+        if not violation:
+            return ""
+        text = str(violation)
+        if any(marker in text for marker in (
+            "敏感路径", "路径越出 Sandbox 允许范围",
+            "glob 展开越出", "硬链接",
+        )):
+            return text
+        return ""
 
     async def _ask(
         self,

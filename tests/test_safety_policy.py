@@ -383,3 +383,32 @@ def test_allow_rules_are_saved_private(tmp_path):
     assert rules.add_program("pytest")
     assert path.is_file()
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_readonly_shell_loop_allowed_without_approval(ctx):
+    approver = ScriptedApprover()
+    policy = SandboxPolicy(approver=approver)
+    command = (
+        "echo counts; for d in a b; do printf '%s: ' \"$d\"; "
+        "find \"$d\" -type f | wc -l; done")
+    decision = run(policy.check(tc(command=command), ctx))
+    assert decision.allowed and approver.calls == []
+
+
+def test_sandbox_denial_is_rejected_before_approval(tmp_path):
+    from krelcode.execution.safety.sandbox import ExecutionSandbox
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".krelcode").mkdir()
+    sandbox = ExecutionSandbox(
+        workspace, backend="static", network=False)
+    context = ToolContext(workspace_root=workspace, sandbox=sandbox)
+    approver = ScriptedApprover("yes")
+    policy = SandboxPolicy(approver=approver)
+    decision = run(policy.check(tc(
+        command="python3 script.py .krelcode/state"), context))
+    assert not decision.allowed
+    assert "无需审批" in decision.reason
+    assert "敏感路径" in decision.reason
+    assert approver.calls == []

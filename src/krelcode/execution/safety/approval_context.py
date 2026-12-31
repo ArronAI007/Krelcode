@@ -11,6 +11,7 @@ from krelcode.contracts.approvals import ActionApprovalRequest, ActionPreview, A
 from krelcode.contracts.environment import EnvironmentContract
 from krelcode.contracts.tool import SideEffectKind, ToolContext, ToolDescriptor
 from krelcode.contracts.tool_execution import ActionRequest, ToolExecutionResult
+from krelcode.core.commands import RISK_ALLOW, classify_command
 from krelcode.core.fsutils import file_target_versions
 from krelcode.core.messages import ToolCall
 
@@ -46,6 +47,19 @@ def build_action_approval_request(
         else "irreversible"
     )
     risk = _risk_for_side_effect(side_effect, descriptor.read_only)
+    if risk == "high" and tool_call.name in {
+        "run_command", "bash", "shell", "exec",
+    }:
+        command = str(tool_call.arguments.get("command") or "")
+        if command.strip():
+            dialect = getattr(
+                getattr(ctx.sandbox, "process_platform", None),
+                "shell_dialect", "posix",
+            )
+            command_risk, _ = classify_command(
+                command, shell_dialect=str(dialect or "posix"))
+            if command_risk == RISK_ALLOW:
+                risk = "low"
     digest = arguments_digest(tool_call.arguments)
     preview = ActionPreview(
         preview_id=f"preview-{action_id.removeprefix('action-')}",
@@ -212,9 +226,9 @@ def _risk_for_side_effect(
 ) -> str:
     if read_only or side_effect is SideEffectKind.NONE:
         return "low"
-    if side_effect is SideEffectKind.EXTERNAL_STATE:
-        return "high"
-    return "medium"
+    if side_effect is SideEffectKind.FILE_MUTATION:
+        return "medium"
+    return "high"
 
 
 __all__ = [

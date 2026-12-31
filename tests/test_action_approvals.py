@@ -219,3 +219,33 @@ def test_human_review_signature_binds_evidence_and_response() -> None:
     assert signature.final_response_hash == "response-hash"
     assert signature.evidence_digest
     assert signature.scope == "task"
+
+
+def test_run_command_approval_preview_risk_matches_request_risk(
+    tmp_path,
+) -> None:
+    from krelcode.contracts.tool import ToolDescriptor
+    from krelcode.execution.tools.builtin.run_command import RunCommandTool
+
+    context = ToolContext(
+        workspace_root=tmp_path,
+        sandbox_enabled=False,
+        tool_descriptor=ToolDescriptor.from_tool(RunCommandTool()),
+    )
+    ask_request = build_action_approval_request(
+        ToolCall("c-ask", "run_command", {"command": "npm install"}),
+        context,
+        "approval",
+    )
+    assert ask_request.risk == "high"
+    assert ask_request.preview.risk == "high"
+    allow_request = build_action_approval_request(
+        ToolCall(
+            "c-allow", "run_command",
+            {"command": "find . -type f | wc -l"},
+        ),
+        context,
+        "approval",
+    )
+    assert allow_request.risk == "low"
+    assert allow_request.preview.risk == "low"
