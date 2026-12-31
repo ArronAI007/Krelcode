@@ -26,13 +26,14 @@ from .sandbox_environment import (
     sandbox_environment_contract,
 )
 from .sandbox_install import inferred_user_install_roots
+
 from .sandbox_runtime import SandboxRuntimePolicy
 from .bubblewrap_binds import bubblewrap_system_binds
 from .sandbox_audit import (
     _is_install_network_command, _validated_user_install_roots,
     audit_argv_paths, audit_command, detect_user_install_command,
 )
-from .sandbox_audit_paths import SYSTEM_READ_ROOTS, _inside
+from .sandbox_audit_paths import SYSTEM_READ_ROOTS, _inside, seatbelt_quote, seatbelt_sensitive_denies
 from krelcode.core.process import ProcessIsolationKwargs, ProcessPlatform, current_process_platform
 
 
@@ -40,12 +41,10 @@ class SandboxError(ValueError):
     """Sandbox 配置或准备失败。"""
 class SandboxPermissionProfile(str, Enum):
     """Per-command filesystem capability scope.
-
     ``WORKSPACE`` is the default. ``USER_INSTALL`` adds only selected
     user-owned installation directories; it is not equivalent to disabling the
     Sandbox and never permits system-wide writes or privilege escalation.
     """
-
     WORKSPACE = "workspace"
     USER_INSTALL = "user-install"
 
@@ -73,7 +72,6 @@ class SandboxedCommand:
 @dataclass(frozen=True)
 class SandboxCapabilities:
     """Content-free capability report shared by doctor, UI and tests."""
-
     backend: str
     platform: str
     shell_dialect: str
@@ -91,7 +89,6 @@ class SandboxCapabilities:
 
 class ExecutionSandbox:
     """为 shell/exec 子进程准备受限 argv、环境与网络策略。"""
-
     def __init__(
         self,
         workspace_root: Path,
@@ -136,7 +133,6 @@ class ExecutionSandbox:
             raise SandboxError(f"未知 sandbox backend: {backend!r}")
         self.requested_backend = requested
         self.backend = _detect_backend(requested)
-
     def rebind(self, workspace_root: Path) -> "ExecutionSandbox":
         """子代理 worktree 使用新根目录，保留后端与安装策略。"""
         return ExecutionSandbox(
@@ -152,7 +148,6 @@ class ExecutionSandbox:
             allowed_domains=self.allowed_domains,
             container_image=self.container_image,
         )
-
     @property
     def capabilities(self) -> SandboxCapabilities:
         isolated = self.backend in {"seatbelt", "bubblewrap", "container"}
@@ -178,17 +173,14 @@ class ExecutionSandbox:
             storage_limit=self.resource_limits.storage_mb is not None,
             process_limit=self.resource_limits.process_limit is not None,
         )
-
     @property
     def environment_capabilities(self) -> EnvironmentCapabilities:
         return sandbox_environment_capabilities(self)
-
     def environment_contract(
         self,
         workspace_root: Optional[Path] = None,
     ) -> EnvironmentContract:
         return sandbox_environment_contract(self, workspace_root)
-
     def resolve_permission_profile(
         self,
         command: str,
@@ -263,6 +255,7 @@ class ExecutionSandbox:
             shell_dialect=self.process_platform.shell_dialect,
             user_home=self.user_home if extra_roots else None,
             extra_write_roots=extra_roots,
+            os_enforced=self.backend != "static",
         )
 
     def audit_exec(
@@ -609,10 +602,14 @@ class ExecutionSandbox:
             "(allow file-read-metadata)",
         ]
         lines.append("(allow file-read* " + " ".join(
-            f'(subpath "{_seatbelt_quote(path)}")'
+            f'(subpath "{seatbelt_quote(path)}")'
             for path in read_roots) + ")")
+        internal_state = self.workspace_root / ".krelcode"
+        lines.append(f'(deny file-read* (subpath "{seatbelt_quote(str(internal_state))}"))')
+        lines.extend(seatbelt_sensitive_denies(self.workspace_root))
+        lines.append(f'(allow file-read* (subpath "{seatbelt_quote(str(runtime))}"))')
         lines.append("(allow file-write* " + " ".join(
-            f'(subpath "{_seatbelt_quote(path)}")'
+            f'(subpath "{seatbelt_quote(path)}")'
             for path in (
                 str(self.workspace_root),
                 str(runtime),
@@ -658,6 +655,12 @@ class ExecutionSandbox:
             out += ["--ro-bind", str(prefix), str(prefix)]
         out += [
             "--bind", str(self.workspace_root), str(self.workspace_root)]
+        internal_state = self.workspace_root / ".krelcode"
+        runtime = WorkspaceLayout.for_workspace(self.workspace_root).sandbox
+        if internal_state.exists():
+            out += ["--tmpfs", str(internal_state)]
+            if runtime.is_dir():
+                out += ["--dir", str(runtime), "--bind", str(runtime), str(runtime)]
         if install_roots is None:
             install_roots = (
                 self.user_install_roots
@@ -762,9 +765,6 @@ def _probe_bubblewrap(executable: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
 
-
-def _seatbelt_quote(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _capability_grant_violation(

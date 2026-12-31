@@ -471,3 +471,14 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   对只读命令默认使用更长超时，并在提示中要求优先 `workspace_stats`/`glob`、禁止扫描 `.krelcode`。
 - `interfaces/ui/terminal_markdown.py::MarkdownStream` 对跨 chunk 拆分的 `**bold**`、
   inline code、表格与列表做缓冲/续接，避免流式 TUI 泄漏原始 Markdown 标记。
+
+
+### Sandbox hardening
+
+- OS 后端现在在沙箱视图内遮蔽工作区 `.krelcode`：Seatbelt 在 workspace 读取允许后追加
+  `deny file-read* (subpath .krelcode)` 并单独 allow `.krelcode/sandbox`；Bubblewrap/Container
+  用 tmpfs 遮蔽 `.krelcode` 并重新挂载 sandbox runtime；同时 Seatbelt 追加敏感目录/凭据
+  文件 regex deny（`.env*`、`krelcode.toml`、`*.pem`、`*.key`、`.ssh/.aws/...`）。
+- 静态审计在 OS 后端启用时允许 `echo/printf` 等只读输出命令内嵌命令替换
+  （`$(...)`/反引号），但会递归审计内层命令并校验其只读风险；`static` 降级后端继续
+  禁止命令替换。`core/commands.py::classify_command` 同步检查命令替换与前置环境赋值。

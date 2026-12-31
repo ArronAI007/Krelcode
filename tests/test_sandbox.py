@@ -125,6 +125,90 @@ def test_static_audit_allows_find_and_grep_pattern_arguments(tmp_path):
         assert sandbox.audit_command(command, workspace), command
 
 
+def test_os_enforced_audit_allows_only_readonly_command_substitution(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".env").write_text("SECRET=1", encoding="utf-8")
+    static = static_sandbox(workspace)
+    assert static.audit_command('echo "$(ls | wc -l)"', workspace)
+    assert static.audit_command('echo "$(find . -type f | wc -l)"', workspace)
+
+    os_mode = static_sandbox(workspace)
+    os_mode.backend = "seatbelt"
+    assert os_mode.audit_command('echo "$(ls | wc -l)"', workspace) is None
+    assert os_mode.audit_command(
+        'echo "$(find . -type f | wc -l)"', workspace) is None
+    assert os_mode.audit_command("echo `ls`", workspace) is None
+    assert os_mode.audit_command('echo "$(cat .env)"', workspace)
+    assert os_mode.audit_command('echo "$(rm -rf /)"', workspace)
+    assert os_mode.audit_command(
+        'cat "$(printf ".%s" env)"', workspace)
+
+
+def test_seatbelt_profile_masks_internal_state_and_sensitive_files(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".krelcode" / "sandbox").mkdir(parents=True)
+    sandbox = ExecutionSandbox(workspace, backend="static")
+    sandbox.backend = "seatbelt"
+    profile = sandbox._seatbelt_profile([])
+    internal = workspace.resolve() / ".krelcode"
+    runtime = workspace.resolve() / ".krelcode" / "sandbox"
+    deny = f'(deny file-read* (subpath "{internal}"))'
+    allow = f'(allow file-read* (subpath "{runtime}"))'
+    assert deny in profile and allow in profile
+    assert profile.index(deny) < profile.index(allow)
+    assert '(deny file-read* (regex #"(?i)' in profile
+    assert r"\.env" in profile and r"krelcode\.toml" in profile
+
+
+def test_bubblewrap_masks_internal_state_while_preserving_runtime(tmp_path):
+    workspace = tmp_path / "workspace"
+    runtime = workspace / ".krelcode" / "sandbox"
+    runtime.mkdir(parents=True)
+    sandbox = static_sandbox(workspace)
+    argv = sandbox._bubblewrap_argv(["/bin/true"], workspace, [])
+    tmpfs_paths = [
+        argv[index + 1] for index in range(len(argv) - 1)
+        if argv[index] == "--tmpfs"
+    ]
+    assert str(workspace / ".krelcode") in tmpfs_paths
+    runtime_bind = ["--bind", str(runtime), str(runtime)]
+    bind_index = next(
+        index for index in range(len(argv) - 2)
+        if argv[index:index + 3] == runtime_bind
+    )
+    hidden_index = argv.index(str(workspace / ".krelcode"))
+    assert hidden_index < bind_index
+    assert "--dir" in argv
+
+
+def test_container_argv_masks_internal_state_and_keeps_runtime(tmp_path):
+    workspace = tmp_path / "workspace"
+    runtime = workspace / ".krelcode" / "sandbox"
+    runtime.mkdir(parents=True)
+    sandbox = static_sandbox(workspace)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            "krelcode.execution.safety.sandbox_runtime.shutil.which",
+            lambda name: "/usr/bin/docker" if name == "docker" else None,
+        )
+        argv = sandbox.runtime_policy.container_argv(
+            ["/bin/true"],
+            workspace,
+            workspace_root=workspace,
+            permission_profile="workspace",
+            network_allowed=False,
+            platform=sandbox.process_platform,
+        )
+    tmpfs_paths = [
+        argv[index + 1] for index in range(len(argv) - 1)
+        if argv[index] == "--tmpfs"
+    ]
+    assert str(workspace / ".krelcode") in tmpfs_paths
+    assert f"{runtime}:{runtime}:rw" in argv
+
+
 def test_static_audit_rejects_workspace_hardlink_to_external_inode(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

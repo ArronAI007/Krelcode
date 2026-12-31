@@ -15,7 +15,7 @@ from __future__ import annotations
 import ntpath
 import re
 import shlex
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 RISK_ALLOW = "allow"
 RISK_ASK = "ask"
@@ -60,13 +60,11 @@ GIT_TAG_VALUE_FLAGS = {
     "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
     "--sort", "--format",
 }
-
 # git 只读子命令
 SAFE_GIT_SUBCOMMANDS = {
     "status", "log", "diff", "show", "branch", "rev-parse", "describe",
     "ls-files", "cat-file", "shortlog", "tag", "remote", "blame",
 }
-
 # 无条件拒绝的程序
 DENY_PROGRAMS = {
     "sudo", "su", "doas",           # 提权
@@ -119,6 +117,106 @@ CATASTROPHIC_TARGETS = {
 }
 
 
+def command_substitutions(raw: str) -> List[str]:
+    """Extract ``$(...)`` and backtick command substitutions outside single quotes."""
+    results: List[str] = []
+    body: List[str] = []
+    index = 0
+    length = len(raw)
+    quote: Optional[str] = None
+    def append_inner() -> None:
+        inner = "".join(body)
+        if inner.strip():
+            results.append(inner)
+        body.clear()
+    while index < length:
+        char = raw[index]
+        if quote == "'":
+            quote = None if char == "'" else quote
+            index += 1
+            continue
+        if char == "\\" and index + 1 < length:
+            index += 2
+            continue
+        if quote is None and char in {"'", '"'}:
+            quote = char
+            index += 1
+            continue
+        if quote == '"' and char == '"':
+            quote = None
+            index += 1
+            continue
+        if char == "`":
+            end = index + 1
+            body.clear()
+            while end < length:
+                if raw[end] == "\\" and end + 1 < length:
+                    body.append(raw[end:end + 2])
+                    end += 2
+                    continue
+                if raw[end] == "`":
+                    break
+                body.append(raw[end])
+                end += 1
+            append_inner()
+            index = end + 1
+            continue
+        if char == "$" and index + 1 < length and raw[index + 1] == "(":
+            if index + 2 < length and raw[index + 2] == "(":
+                index += 2
+                continue
+            end = index + 2
+            depth = 1
+            body.clear()
+            inner_quote: Optional[str] = None
+            while end < length and depth > 0:
+                current = raw[end]
+                if inner_quote == "'":
+                    if current == "'":
+                        inner_quote = None
+                    body.append(current)
+                    end += 1
+                    continue
+                if inner_quote == '"':
+                    if current == "\\" and end + 1 < length:
+                        body.append(raw[end:end + 2])
+                        end += 2
+                        continue
+                    if current == '"':
+                        inner_quote = None
+                    body.append(current)
+                    end += 1
+                    continue
+                if current == "\\" and end + 1 < length:
+                    body.append(raw[end:end + 2])
+                    end += 2
+                    continue
+                if current in {"'", '"'}:
+                    inner_quote = current
+                    body.append(current)
+                    end += 1
+                    continue
+                if current == "(":
+                    depth += 1
+                    body.append(current)
+                    end += 1
+                    continue
+                if current == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                    body.append(current)
+                    end += 1
+                    continue
+                body.append(current)
+                end += 1
+            append_inner()
+            index = end + 1
+            continue
+        index += 1
+    return results
+
+
 def classify_command(raw: str, *, shell_dialect: str = "posix") -> Tuple[str, str]:
     """返回 (risk, reason)。risk ∈ allow/ask/deny。"""
     if not raw or not raw.strip():
@@ -165,6 +263,14 @@ def classify_command(raw: str, *, shell_dialect: str = "posix") -> Tuple[str, st
         segments.append(current)
     segments = _normalize_shell_segments(segments)
 
+    # 3.1) 命令替换 `$(...)` / 反引号按内层命令递归分级，避免只看外层程序。
+    substitution_risks: List[Tuple[str, str]] = []
+    if shell_dialect != "cmd":
+        for inner in command_substitutions(raw):
+            sub_risk, sub_reason = classify_command(
+                inner, shell_dialect=shell_dialect)
+            substitution_risks.append((sub_risk, sub_reason))
+
     # 4) 跨段规则：下载器 | 解释器 → DENY
     programs = [_basename(seg[0]) for seg in segments if seg]
     for i, prog in enumerate(programs[:-1]):
@@ -174,6 +280,13 @@ def classify_command(raw: str, *, shell_dialect: str = "posix") -> Tuple[str, st
     # 5) 逐段分级，取最严格
     worst = RISK_ALLOW
     reasons: List[str] = []
+    for sub_risk, sub_reason in substitution_risks:
+        if _RISK_ORDER[sub_risk] > _RISK_ORDER[worst]:
+            worst = sub_risk
+        if sub_reason:
+            label = f"命令替换: {sub_reason}"
+            if label not in reasons:
+                reasons.append(label)
     for seg in segments:
         risk, reason = _classify_segment(seg)
         if _RISK_ORDER[risk] > _RISK_ORDER[worst]:
@@ -307,8 +420,13 @@ def _normalize_shell_segments(
 def _classify_segment(seg: Sequence[str]) -> Tuple[str, str]:
     if not seg:
         return RISK_ALLOW, ""
-    prog = _basename(seg[0])
-    args = list(seg[1:])
+    index = 0
+    while index < len(seg) and re_full_assignment(seg[index]):
+        index += 1
+    if index >= len(seg):
+        return RISK_ALLOW, ""
+    prog = _basename(seg[index])
+    args = list(seg[index + 1:])
 
     if _is_denied_program(prog):
         return RISK_DENY, f"禁止执行 {prog}"

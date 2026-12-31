@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence
 
-from krelcode.core.commands import REDIRECTS, SEPARATORS, _tokenize, _tokenize_cmd
+from krelcode.core.commands import REDIRECTS, RISK_ALLOW, SEPARATORS, _tokenize, _tokenize_cmd, classify_command, command_substitutions
 from .sandbox_audit_paths import (
     SYSTEM_READ_ROOTS,
     _SAFE_DEVICE_PATHS,
@@ -266,6 +266,20 @@ def _expand_home_path_token(
     return token
 
 
+_SUBSTITUTION_OUTPUT_PROGRAMS = frozenset({
+    "echo", "printf", "test", "[", "true", "false",
+})
+
+
+def _first_segment_program(tokens: Sequence[str]) -> str:
+    for segment in _split_segments(tokens):
+        if not segment:
+            continue
+        index = _effective_program_index(segment)
+        return _program_name(segment[index])
+    return ""
+
+
 def audit_command(
     command: str,
     cwd: Path,
@@ -275,6 +289,7 @@ def audit_command(
     shell_dialect: str = "posix",
     user_home: Optional[Path] = None,
     extra_write_roots: Sequence[Path] = (),
+    os_enforced: bool = False,
 ) -> Optional[str]:
     """Static command audit; returns a hard-deny reason or ``None``."""
     if "\x00" in command:
@@ -305,8 +320,37 @@ def audit_command(
 
     if user_home is None and ("$HOME" in command or "${HOME}" in command):
         return "禁止通过 HOME 展开访问用户主目录"
+    substitutions = (
+        command_substitutions(command)
+        if shell_dialect != "cmd" else []
+    )
     if "`" in command or "$(" in command:
-        return "禁止命令替换/反引号（可绕过路径审计；请拆分为明确命令）"
+        if not os_enforced:
+            return "禁止命令替换/反引号（可绕过路径审计；请拆分为明确命令）"
+        if substitutions:
+            program = _first_segment_program(tokens)
+            if program not in _SUBSTITUTION_OUTPUT_PROGRAMS:
+                return (
+                    "命令替换仅允许用于 echo/printf 等只读输出命令")
+            for inner in substitutions:
+                inner_risk, inner_reason = classify_command(
+                    inner, shell_dialect=shell_dialect)
+                if inner_risk != RISK_ALLOW:
+                    return (
+                        "命令替换包含非只读命令: "
+                        + (inner_reason or inner_risk))
+                inner_violation = audit_command(
+                    inner,
+                    cwd,
+                    workspace_root,
+                    network_allowed=network_allowed,
+                    shell_dialect=shell_dialect,
+                    user_home=user_home,
+                    extra_write_roots=extra_write_roots,
+                    os_enforced=os_enforced,
+                )
+                if inner_violation:
+                    return f"命令替换违规: {inner_violation}"
 
     for nested in _embedded_commands(tokens):
         nested_command = (
@@ -321,6 +365,7 @@ def audit_command(
             shell_dialect=shell_dialect,
             user_home=user_home,
             extra_write_roots=extra_write_roots,
+            os_enforced=os_enforced,
         )
         if nested_violation:
             return f"嵌套命令违规: {nested_violation}"

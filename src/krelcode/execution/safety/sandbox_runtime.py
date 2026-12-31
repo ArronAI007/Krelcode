@@ -285,6 +285,11 @@ class SandboxRuntimePolicy:
             "--volume",
             f"{workspace_root}:{workspace_root}:rw",
         ]
+        internal_state = Path(workspace_root) / ".krelcode"
+        runtime = _layout(Path(workspace_root)).sandbox
+        out += ["--tmpfs", str(internal_state)]
+        if runtime.is_dir():
+            out += ["--volume", f"{runtime}:{runtime}:rw"]
         if not platform.windows:
             out += ["--user", f"{os.getuid()}:{os.getgid()}"]
         if limits.memory_mb is not None:

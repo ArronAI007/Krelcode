@@ -12,7 +12,14 @@ import stat
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-from krelcode.core.secret_guard import classify_secret_path
+from krelcode.core.secret_guard import (
+    BLOCK_DIRS,
+    BLOCK_GLOBS,
+    BLOCK_PATH_PREFIXES,
+    REDACT_ENV_GLOBS,
+    REDACT_TOML_GLOBS,
+    classify_secret_path,
+)
 
 
 SYSTEM_READ_ROOTS = (
@@ -140,3 +147,42 @@ def _inside(path: Path, root: Path) -> bool:
     except OSError:
         return False
     return path == root or root in path.parents
+
+
+def seatbelt_quote(value: str) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def seatbelt_glob_regex(pattern: str, workspace_root: Path) -> str:
+    pieces: List[str] = []
+    for char in pattern:
+        if char == "*":
+            pieces.append(".*")
+        elif char == "?":
+            pieces.append(".")
+        else:
+            pieces.append(re.escape(char))
+    root = Path(workspace_root).resolve()
+    anchor = re.escape(root.name) if root.name else ""
+    prefix = f".*/{anchor}/.*" if anchor else ".*/"
+    return "(?i)" + prefix + "".join(pieces) + "$"
+
+
+def seatbelt_sensitive_denies(workspace_root: Path) -> List[str]:
+    root = Path(workspace_root).resolve()
+    lines: List[str] = []
+    for name in sorted(BLOCK_DIRS):
+        if name in {".krelcode", ".git"}:
+            continue
+        lines.append(
+            f'(deny file-read* (subpath "{seatbelt_quote(str(root / name))}"))')
+    for prefix in sorted(BLOCK_PATH_PREFIXES):
+        lines.append(
+            f'(deny file-read* (subpath "{seatbelt_quote(str(root / prefix))}"))')
+    patterns = (*BLOCK_GLOBS, *REDACT_ENV_GLOBS, *REDACT_TOML_GLOBS)
+    for pattern in sorted(set(patterns)):
+        lines.append(
+            '(deny file-read* (regex #"'
+            + seatbelt_glob_regex(pattern, root)
+            + '"))')
+    return lines

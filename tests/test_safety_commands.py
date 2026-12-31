@@ -136,3 +136,11 @@ def test_unparsable_wrapped_command_is_ask(command):
 
 def test_empty_command_is_ask():
     assert classify_command("   ")[0] == RISK_ASK
+
+
+def test_shell_command_substitution_and_assignments_are_classified():
+    assert classify_command('echo "$(ls | wc -l)"')[0] == RISK_ALLOW
+    assert classify_command("echo `ls`")[0] == RISK_ALLOW
+    assert classify_command("FOO=bar ls")[0] == RISK_ALLOW
+    assert classify_command('echo "$(rm -rf /)"')[0] == RISK_DENY
+    assert classify_command('echo "$(npm install)"')[0] == RISK_ASK
