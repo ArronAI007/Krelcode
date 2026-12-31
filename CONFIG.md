@@ -47,6 +47,7 @@ krelcode [子命令] [选项]
 | `telemetry status|enable [local\|remote]|disable|summary|export|clear|send` | 隐私优先的显式 opt-in 遥测；默认 off，项目配置不能静默开启 | `--telemetry-output`、`--telemetry-endpoint`、`--telemetry-sample-rate` |
 | `channel feishu serve` | 启动飞书 Webhook Gateway；自动提交 Daemon Task、轮询事件并回传消息 | `--channel-host`、`--channel-port`、`--channel-path`、`--channel-state-path`、`--feishu-app-id`、`--feishu-app-secret`、`--feishu-verification-token`、`--feishu-encrypt-key`、`--feishu-allowed-user`、`--feishu-allowed-chat` |
 | `channel agui serve` | 启动 AG-UI SSE Gateway 与受信 A2UI 客户端；支持双向交互、审批和恢复 Cursor | `--agui-host`、`--agui-port`、`--agui-path`、`--agui-token`、`--agui-bindings-path` |
+| `update [源码目录]` | 从源码仓库重新安装最新版本的 `krelcode`，并停止旧的 `krelcode` 进程（默认读取 `install.env` 记录的源码路径） | `--source PATH` |
 
 ### 通用旗标
 

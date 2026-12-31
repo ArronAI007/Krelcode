@@ -602,6 +602,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from krelcode.scheduling.benchmarks.cli_dispatch import dispatch
 
         return dispatch(effective[1:])
+    if effective and effective[0] == "update":
+        from krelcode.scaffold import run_update
+
+        return run_update(effective[1:])
 
     args = build_parser().parse_args(raw_args)
     if args.command == "doctor":

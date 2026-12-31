@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import List, Tuple
 
@@ -300,3 +310,356 @@ def scaffold_workspace(root: Path, force: bool = False) -> List[str]:
         path.write_text(template, encoding="utf-8")
         actions.append(f"{'已覆盖' if existed else '已创建'}: {path}")
     return actions
+_UPDATE_USAGE = (
+    "用法: krelcode update [源码目录] [--source PATH]\n"
+    "更新已安装的 krelcode（从源码仓库复制最新代码）并停止旧进程。\n"
+)
+
+_UPDATE_NAME_RE = re.compile(
+    r'^\s*name\s*=\s*["\']krelcode["\']', re.MULTILINE)
+
+
+def _default_install_root() -> Path:
+    explicit = os.environ.get("KRELCODE_INSTALL_ROOT", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    prefix_parent = Path(sys.prefix).resolve().parent
+    if (prefix_parent / "install.env").is_file():
+        return prefix_parent
+    data_home = os.environ.get("XDG_DATA_HOME", "").strip()
+    base = (Path(data_home).expanduser() if data_home
+            else Path.home() / ".local" / "share")
+    return base / "krelcode"
+
+
+def _default_bin_dir() -> Path:
+    explicit = os.environ.get("KRELCODE_BIN_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    found = shutil.which("krelcode")
+    if found:
+        return Path(found).absolute().parent
+    return Path.home() / ".local" / "bin"
+
+
+def _read_install_env(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+def _is_krelcode_checkout(path: Path) -> bool:
+    try:
+        pyproject = path / "pyproject.toml"
+        if not pyproject.is_file() or not (path / "src" / "krelcode").is_dir():
+            return False
+        return bool(_UPDATE_NAME_RE.search(
+            pyproject.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return False
+
+
+def _resolve_update_source(
+    install_root: Path,
+    explicit: str | None = None,
+) -> str:
+    explicit = (explicit or "").strip()
+    env_source = os.environ.get("KRELCODE_UPDATE_SOURCE", "").strip()
+    saved = _read_install_env(install_root / "install.env").get("source", "")
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(explicit)
+    if env_source:
+        candidates.append(env_source)
+    if saved:
+        candidates.append(saved)
+    cwd = Path.cwd()
+    if _is_krelcode_checkout(cwd):
+        candidates.append(str(cwd))
+    seen: set[str] = set()
+    for raw in candidates:
+        if raw in seen:
+            continue
+        seen.add(raw)
+        if raw.startswith(("git+", "http://", "https://")):
+            return raw
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if _is_krelcode_checkout(path):
+            return str(path.resolve())
+        if explicit and raw == explicit:
+            break
+    if explicit:
+        raise RuntimeError(
+            f"源码目录无效（需要 pyproject.toml 与 src/krelcode）: {explicit}")
+    raise RuntimeError(
+        "找不到 Krelcode 源码目录；请在源码仓库内运行，"
+        "或使用 `krelcode update <源码目录>`")
+
+
+def _resolve_install_script(source: str, install_root: Path) -> Path:
+    candidates: list[Path] = []
+    explicit = os.environ.get("KRELCODE_INSTALL_SCRIPT", "").strip()
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    source_path = Path(source).expanduser()
+    if source_path.is_dir():
+        candidates.append(source_path / "install.sh")
+    candidates.extend((
+        Path.cwd() / "install.sh",
+        install_root / "source" / "install.sh",
+    ))
+    for path in candidates:
+        if path.is_file():
+            return path.resolve()
+    raise RuntimeError(
+        "找不到 install.sh；请在源码仓库内运行，"
+        "或使用 `krelcode update <源码目录>`")
+
+
+def _run_installer(
+    install_root: Path,
+    bin_dir: Path,
+    source: str,
+    script: Path,
+) -> int:
+    print(f"[krelcode update] 源码: {source}")
+    print(f"[krelcode update] 安装脚本: {script}")
+    env = dict(os.environ)
+    env["KRELCODE_INSTALL_ROOT"] = str(install_root)
+    env["KRELCODE_BIN_DIR"] = str(bin_dir)
+    try:
+        with tempfile.TemporaryDirectory(prefix="krelcode-update-") as tmp:
+            staged = Path(tmp) / "install.sh"
+            shutil.copyfile(script, staged)
+            staged.chmod(0o700)
+            completed = subprocess.run(
+                ["bash", str(staged), "--upgrade", "--source", source],
+                env=env,
+                check=False,
+            )
+    except OSError as exc:
+        print(f"[krelcode update] 安装失败: {exc}", file=sys.stderr)
+        return 1
+    return int(completed.returncode or 0)
+
+
+def _process_table() -> list[tuple[int, int, str]]:
+    for flags in (
+        ["ps", "-axo", "pid=,ppid=,command="],
+        ["ps", "-eo", "pid=,ppid=,args="],
+    ):
+        try:
+            result = subprocess.run(
+                flags,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                check=False,
+            )
+        except OSError:
+            continue
+        if result.returncode != 0:
+            continue
+        rows: list[tuple[int, int, str]] = []
+        for line in result.stdout.splitlines():
+            parts = line.strip().split(None, 2)
+            if len(parts) < 3:
+                continue
+            try:
+                pid, ppid = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            rows.append((pid, ppid, parts[2]))
+        return rows
+    return []
+
+
+def _is_krelcode_command(command: str) -> bool:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    if not tokens:
+        return False
+    if Path(tokens[0]).name == "krelcode":
+        return True
+    for index in range(min(len(tokens), 4)):
+        name = Path(tokens[index]).name
+        if name.startswith("python"):
+            for offset in range(index + 1, len(tokens) - 1):
+                target = tokens[offset + 1]
+                if tokens[offset] == "-m" and (
+                    target == "krelcode" or target.startswith("krelcode.")
+                ):
+                    return True
+            return False
+        if name != "env":
+            return False
+    return False
+
+
+def _find_krelcode_processes(
+    table: Sequence[tuple[int, int, str]] | None = None,
+    *,
+    exclude: set[int] | None = None,
+) -> list[tuple[int, str]]:
+    rows = list(_process_table() if table is None else table)
+    parent_by_pid = {pid: ppid for pid, ppid, _command in rows}
+    excluded = set(exclude or ())
+    excluded.add(os.getpid())
+    current = os.getppid()
+    seen: set[int] = set()
+    while current > 1 and current not in seen:
+        excluded.add(current)
+        seen.add(current)
+        current = parent_by_pid.get(current, 0)
+    matches: list[tuple[int, str]] = []
+    for pid, _ppid, command in rows:
+        if pid in excluded or pid <= 1:
+            continue
+        if _is_krelcode_command(command):
+            matches.append((pid, command))
+    return matches
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return True
+    if result.returncode != 0:
+        return False
+    stat = result.stdout.strip()
+    return bool(stat) and not stat.startswith("Z")
+
+
+def _stop_old_processes(
+    processes: Sequence[tuple[int, str]],
+    *,
+    timeout: float = 3.0,
+) -> int:
+    if not processes:
+        print("[krelcode update] 没有发现旧的 krelcode 进程")
+        return 0
+    pids = [pid for pid, _command in processes]
+    print(
+        "[krelcode update] 正在停止旧进程: "
+        + ", ".join(str(pid) for pid in pids))
+    errors = False
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            errors = True
+            print(
+                f"[krelcode update] 无法通知进程 {pid}: {exc}",
+                file=sys.stderr,
+            )
+    deadline = time.monotonic() + max(0.2, float(timeout))
+    remaining = {pid for pid in pids if _pid_alive(pid)}
+    while remaining and time.monotonic() < deadline:
+        time.sleep(0.05)
+        remaining = {pid for pid in remaining if _pid_alive(pid)}
+    for pid in sorted(remaining):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            remaining.discard(pid)
+        except OSError as exc:
+            errors = True
+            print(
+                f"[krelcode update] 无法强制结束进程 {pid}: {exc}",
+                file=sys.stderr,
+            )
+    if remaining:
+        time.sleep(0.1)
+        remaining = {pid for pid in remaining if _pid_alive(pid)}
+    if remaining:
+        print(
+            "[krelcode update] 以下旧进程未能结束: "
+            + ", ".join(str(pid) for pid in sorted(remaining)),
+            file=sys.stderr,
+        )
+        return 1
+    print("[krelcode update] 旧进程已停止")
+    return 1 if errors else 0
+
+
+def run_update(argv: Sequence[str] | None = None) -> int:
+    args = list(argv or ())
+    source_override: str | None = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in {"-h", "--help"}:
+            print(_UPDATE_USAGE, end="")
+            return 0
+        if arg == "--source":
+            if index + 1 >= len(args) or not args[index + 1].strip():
+                print("用法错误: --source 缺少路径", file=sys.stderr)
+                print(_UPDATE_USAGE, end="", file=sys.stderr)
+                return 2
+            source_override = args[index + 1].strip()
+            index += 2
+            continue
+        if arg.startswith("--source="):
+            source_override = arg.split("=", 1)[1].strip()
+            if not source_override:
+                print("用法错误: --source 缺少路径", file=sys.stderr)
+                return 2
+            index += 1
+            continue
+        if arg.startswith("-"):
+            print(f"用法错误: 未知参数 {arg}", file=sys.stderr)
+            print(_UPDATE_USAGE, end="", file=sys.stderr)
+            return 2
+        if source_override is not None:
+            print("用法错误: 只能指定一个源码目录", file=sys.stderr)
+            return 2
+        source_override = arg.strip()
+        index += 1
+    install_root = _default_install_root()
+    bin_dir = _default_bin_dir()
+    try:
+        source = _resolve_update_source(install_root, source_override)
+        script = _resolve_install_script(source, install_root)
+    except RuntimeError as exc:
+        print(f"[krelcode update] {exc}", file=sys.stderr)
+        return 1
+    code = _run_installer(install_root, bin_dir, source, script)
+    if code != 0:
+        print(
+            f"[krelcode update] 安装失败（退出码 {code}）",
+            file=sys.stderr,
+        )
+        return code or 1
+    stop_code = _stop_old_processes(_find_krelcode_processes())
+    if stop_code != 0:
+        return stop_code
+    print("[krelcode update] 更新完成；重新运行 `krelcode` 即可使用最新版本。")
+    return 0

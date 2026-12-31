@@ -21,14 +21,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("command", nargs="?",
                    choices=("doctor", "init", "review", "security-review", "benchmark",
                             "daemon", "jobs", "agents", "audit",
-                            "telemetry", "channel"),
+                            "telemetry", "channel", "update"),
                    default=None,
                    help="子命令：doctor=环境自检；init=生成配置/规则模板；"
                         "review=评审当前 git 变更；security-review=只读安全审查；"
                         "benchmark=真实模型 Prompt 行为评测；daemon/jobs/agents="
                         "持久化后台任务与子代理；audit=本地审计；"
                         "telemetry=匿名遥测状态与显式启停；channel=外部消息渠道网关；"
-                        "缺省进入对话")
+                        "update=从源码重新安装并停止旧进程；缺省进入对话")
     p.add_argument("action", nargs="?", default=None,
                    help="daemon/jobs/agents 子操作（start/status/stop/list/output/...）")
     p.add_argument("target", nargs="?", default=None,

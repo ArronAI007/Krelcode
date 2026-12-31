@@ -818,7 +818,7 @@ PYTHONPATH=src python -m krelcode --mock
 ```
 
 **改了源码但 `krelcode` 行为没变？** 说明当前跑的是 `~/.local/share/krelcode/venv`
-里的**已安装快照**，不是本仓库。两种做法：
+里的**已安装快照**，不是本仓库。三种做法：
 
 ```bash
 # A. 开发期用可编辑安装：之后改源码只需重启进程，无需重装
@@ -826,6 +826,11 @@ PYTHONPATH=src python -m krelcode --mock
 
 # B. 保持快照式安装：每次改完重新安装
 bash install.sh --upgrade --source "$(pwd)"
+
+# C. 已安装版本提供更新命令：重新安装当前源码并停止旧的 krelcode 进程
+krelcode update
+# 或显式指定源码目录
+krelcode update "$(pwd)"
 ```
 
 ## 项目状态

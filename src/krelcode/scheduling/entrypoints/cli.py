@@ -36,6 +36,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
 
+    if args and args[0] == "update":
+        from krelcode.scaffold import run_update
+
+        return run_update(args[1:])
+
     # Lazy import is intentional: ordinary command help and non-Agent
     # subcommands should not pull in the composition root before they exist.
     full_main = import_module("krelcode.scheduling.entrypoints.main").main
