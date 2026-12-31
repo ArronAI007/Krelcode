@@ -494,6 +494,7 @@ class AltScreenSurface(
 
     def hide_input(self) -> None:
         self.input_visible = False
+        self.input_text = ""
         self.render()
 
     def scroll_by(self, lines: int) -> None:

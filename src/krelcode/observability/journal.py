@@ -10,12 +10,16 @@ import os
 import stat
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Protocol, Sequence
 
 from krelcode.core.events import EventBus
-from krelcode.core.events import AgentEvent
+from krelcode.core.events import (
+    AgentEvent,
+    LLMResponseReceived,
+    ToolCallCompleted,
+)
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.content_capture import ContentCapturePolicy
 from krelcode.contracts.trace import TraceContext
@@ -29,6 +33,7 @@ from krelcode.contracts.observability_metrics import (
 )
 
 from .models import (
+    LOG_EVENT_NAMES,
     EventEnvelope,
     RunManifest,
     interaction_log_records,
@@ -236,6 +241,14 @@ class StructuredLogHandler(logging.Handler):
             self.handleError(record)
 
 
+@dataclass(frozen=True)
+class _InteractionLogTask:
+    event: AgentEvent
+    run_id: str
+    trace_id: str
+    span_id: str = ""
+
+
 class _JournalWriter:
     def __init__(
         self,
@@ -250,8 +263,9 @@ class _JournalWriter:
         self.events_path = self.run_dir / "events.jsonl"
         self.manifest_path = self.run_dir / "manifest.json"
         self.manifest = manifest
-        self.queue: asyncio.Queue[EventEnvelope | LogRecord] = asyncio.Queue(
-            maxsize=max(1, int(queue_size)))
+        self.queue: asyncio.Queue[
+            EventEnvelope | LogRecord | _InteractionLogTask
+        ] = asyncio.Queue(maxsize=max(1, int(queue_size)))
         self._worker: Optional[asyncio.Task[None]] = None
         self._closed = False
         self.write_failures = 0
@@ -297,6 +311,16 @@ class _JournalWriter:
                             self.last_log_error = (
                                 f"{type(exc).__name__}: {exc}")
                     continue
+                if isinstance(item, _InteractionLogTask):
+                    if self.log_sink is not None:
+                        try:
+                            await asyncio.to_thread(
+                                self._append_interaction_logs, item)
+                        except Exception as exc:
+                            self.log_write_failures += 1
+                            self.last_log_error = (
+                                f"{type(exc).__name__}: {exc}")
+                    continue
                 envelope = item
                 if envelope.session_id and not self.manifest.session_id:
                     self.manifest = replace(
@@ -315,8 +339,10 @@ class _JournalWriter:
                     except Exception:
                         pass
             else:
-                if self.log_sink is not None and not isinstance(
-                    item, LogRecord
+                if (
+                    self.log_sink is not None
+                    and not isinstance(item, LogRecord)
+                    and item.name in LOG_EVENT_NAMES
                 ):
                     try:
                         await asyncio.to_thread(
@@ -326,6 +352,19 @@ class _JournalWriter:
                         self.last_log_error = f"{type(exc).__name__}: {exc}"
             finally:
                 self.queue.task_done()
+
+    def _append_interaction_logs(self, task: _InteractionLogTask) -> None:
+        sink = self.log_sink
+        if sink is None:
+            return
+        records = interaction_log_records(
+            task.event,
+            run_id=task.run_id,
+            trace_id=task.trace_id,
+            span_id=task.span_id,
+        )
+        for record in records:
+            sink.append(record)
 
     async def close(self) -> None:
         if self._closed:
@@ -504,22 +543,16 @@ class ObservabilitySink:
     def _capture_interaction_logs(self, event: AgentEvent) -> None:
         if self.log_sink is None or self._closed:
             return
+        if not isinstance(event, (LLMResponseReceived, ToolCallCompleted)):
+            return
         try:
-            records = interaction_log_records(
-                event,
+            self._writer.queue.put_nowait(_InteractionLogTask(
+                event=event,
                 run_id=self.manifest.run_id,
                 trace_id=self.manifest.trace_id,
-                span_id="",
-            )
-        except Exception as exc:
-            self.last_error = (
-                f"interaction logs: {type(exc).__name__}: {exc}")
-            return
-        for record in records:
-            try:
-                self._writer.queue.put_nowait(record)
-            except asyncio.QueueFull:
-                self._record_drop("queue_full")
+            ))
+        except asyncio.QueueFull:
+            self._record_drop("queue_full")
 
     def _retained_envelopes(
         self,

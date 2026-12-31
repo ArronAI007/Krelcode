@@ -106,13 +106,15 @@ class AltScreenPrompt(InputClickMixin, PromptWriter):
 
     def submitted(self, *, raw: bool = True) -> None:
         submitted = self._alt_text.rstrip()
+        self._alt_text = ""
+        # Clear/hide the dock before writing the user line so a throttled frame
+        # cannot paint both the transcript line and the stale submitted draft.
+        self.hide()
         if raw and submitted:
             self.surface.set_transcript_role(ROLE_USER)
             self.surface.write_transcript(submitted + "\n")
             self.surface.set_transcript_role("")
             self.surface.mark_prompt()
-        self._alt_text = ""
-        self.hide()
 
     def finish(self) -> None:
         self.hide()

@@ -472,6 +472,9 @@ _LOG_EVENTS = frozenset({
 })
 
 
+LOG_EVENT_NAMES = _LOG_EVENTS
+
+
 def log_records_from_event(envelope: EventEnvelope) -> tuple[LogRecord, ...]:
     """Project significant execution events into content-light logs."""
     name = envelope.name
@@ -761,6 +764,7 @@ __all__ = [
     "LogRecord",
     "LogSeverity",
     "RunManifest",
+    "LOG_EVENT_NAMES",
     "interaction_log_records",
     "log_records_from_event",
     "RuntimeReleaseManifest",
