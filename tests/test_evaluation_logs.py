@@ -435,7 +435,7 @@ def test_acceptance_logs_only_failures_use_status_not_missing_passed_field() -> 
     records = log_records_from_event(failed)
     assert len(records) == 1
     record = records[0]
-    assert record.severity.value == "error"
+    assert record.severity.value == "warning"
     assert "acceptance failed" in record.message
     assert "deliverable missing" in record.message
     assert "deliverable:report" in record.message

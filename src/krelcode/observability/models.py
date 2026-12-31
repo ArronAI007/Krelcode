@@ -572,11 +572,7 @@ def _event_log_severity(
     if name == "run_cancelled":
         return LogSeverity.WARNING
     if name == "acceptance_evaluated":
-        status = _acceptance_status(payload)
-        return (
-            LogSeverity.ERROR if status == "failed"
-            else LogSeverity.WARNING
-        )
+        return LogSeverity.WARNING
     if name == "task_state_changed":
         state = str(payload.get("state") or "").lower()
         return (
