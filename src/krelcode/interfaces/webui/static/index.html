@@ -262,13 +262,20 @@
               <option value="error">error+</option>
               <option value="critical">critical</option>
             </select>
+            <select id="log-source-filter" title="日志来源">
+              <option value="">全部来源</option>
+              <option value="llm_interaction">LLM 交互</option>
+              <option value="tool_execution">工具执行</option>
+              <option value="observability_event">事件日志</option>
+              <option value="python_logging">Python Logging</option>
+            </select>
             <input id="log-run-filter" type="search" placeholder="run_id">
             <input id="log-search" type="search" placeholder="搜索 message/attributes…">
           </div>
           <button id="refresh-logs" class="ghost">刷新</button>
         </div>
-        <div id="logs-summary" class="kv empty">暂无日志</div>
-        <div id="logs-list" class="mini-events empty">暂无日志</div>
+        <div id="logs-summary" class="log-summary-grid empty">暂无日志</div>
+        <div id="logs-list" class="log-list empty">暂无日志</div>
       </section>
 
       <section id="panel-tools" class="panel">

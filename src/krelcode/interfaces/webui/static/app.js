@@ -487,15 +487,177 @@ async function loadReliability() {
   }
 }
 
+function prettyJsonValue(value) {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch (error) {
+    return String(value ?? "");
+  }
+}
+
+function logChip(text, extraClass = "") {
+  return make("span", `log-chip ${extraClass}`.trim(), text);
+}
+
+function logPre(text) {
+  const pre = document.createElement("pre");
+  pre.textContent = String(text ?? "");
+  return pre;
+}
+
+function logSection(title, badge = "") {
+  const section = make("section", "log-section");
+  const head = make("div", "log-section-title");
+  head.append(make("span", "", title));
+  if (badge) head.append(make("span", "log-section-badge", badge));
+  section.append(head);
+  return section;
+}
+
+function appendLogSessionContext(root, item) {
+  const meta = make("div", "log-meta");
+  for (const [label, value] of [
+    ["run", item.run_id], ["task", item.task_id], ["agent", item.agent_id],
+    ["trace", item.trace_id], ["span", item.span_id],
+  ]) {
+    if (value) meta.append(logChip(`${label}=${label === "trace" || label === "span" ? shortId(value, 10) : value}`));
+  }
+  if (meta.childNodes.length) root.append(meta);
+}
+
+function renderLlmInteractionBody(item) {
+  const attrs = item.attributes || {};
+  const wrap = make("div", "log-sections");
+  const messages = attrs.prompt_messages || [];
+  const promptSection = logSection(
+    "Prompt",
+    `${formatNumber(messages.length)} messages · ${formatNumber(attrs.prompt_chars)} chars`,
+  );
+  for (const message of messages) {
+    const block = make("div", "log-message-block");
+    const head = make("div", "log-message-head");
+    head.append(make(
+      "span",
+      `log-role role-${String(message.role || "unknown").toLowerCase()}`,
+      message.role || "unknown",
+    ));
+    if (message.tool_name) head.append(make("span", "log-meta-text", `tool=${message.tool_name}`));
+    if (message.tool_call_id) head.append(make("span", "log-meta-text", `call=${message.tool_call_id}`));
+    if (message.tool_calls && message.tool_calls.length) {
+      head.append(make("span", "log-meta-text", `${message.tool_calls.length} tool call(s)`));
+    }
+    block.append(head);
+    if (message.content !== null && message.content !== undefined) {
+      block.append(logPre(message.content));
+    }
+    if (message.tool_calls && message.tool_calls.length) {
+      const callsSection = logSection("Tool calls");
+      callsSection.append(logPre(prettyJsonValue(message.tool_calls)));
+      block.append(callsSection);
+    }
+    if (message.tool_blocks && message.tool_blocks.length) {
+      const blocksSection = logSection("Tool result blocks");
+      blocksSection.append(logPre(prettyJsonValue(message.tool_blocks)));
+      block.append(blocksSection);
+    }
+    promptSection.append(block);
+  }
+  if (!messages.length) promptSection.append(make("div", "muted", "无 prompt messages"));
+  wrap.append(promptSection);
+
+  const tools = attrs.prompt_tools || [];
+  if (tools.length) {
+    const toolsSection = logSection("Prompt tools", `${tools.length} schema(s)`);
+    toolsSection.append(logPre(prettyJsonValue(tools)));
+    wrap.append(toolsSection);
+  }
+
+  const completionSection = logSection("Completion", "assistant output");
+  completionSection.append(make("div", "log-subtitle", "completion_text"));
+  completionSection.append(logPre(attrs.completion_text || ""));
+  if (attrs.completion_message) {
+    completionSection.append(make("div", "log-subtitle", "completion_message"));
+    completionSection.append(logPre(prettyJsonValue(attrs.completion_message)));
+  }
+  if (attrs.usage && Object.keys(attrs.usage).length) {
+    const usageMeta = make("div", "log-meta");
+    for (const [key, value] of Object.entries(attrs.usage)) {
+      usageMeta.append(logChip(`${key}=${value}`));
+    }
+    completionSection.append(usageMeta);
+  }
+  wrap.append(completionSection);
+  return wrap;
+}
+
+function renderToolExecutionBody(item) {
+  const attrs = item.attributes || {};
+  const wrap = make("div", "log-sections");
+  const inputSection = logSection(
+    "Input", `${formatNumber(attrs.input_chars)} chars`,
+  );
+  inputSection.append(logPre(prettyJsonValue(attrs.input || attrs.arguments || {})));
+  wrap.append(inputSection);
+
+  const outputSection = logSection(
+    "Output", `${formatNumber(attrs.output_chars)} chars`,
+  );
+  outputSection.append(logPre(attrs.output || ""));
+  if (attrs.output_blocks && attrs.output_blocks.length) {
+    outputSection.append(make("div", "log-subtitle", "output_blocks"));
+    outputSection.append(logPre(prettyJsonValue(attrs.output_blocks)));
+  }
+  wrap.append(outputSection);
+
+  const sideEffects = attrs.side_effects || {};
+  const changes = sideEffects.data || attrs.data || {};
+  const sideSection = logSection(
+    "Side effects / state changes",
+    `observed=${String(attrs.side_effect_observed ?? false)}`,
+  );
+  const sideSummary = make("div", "log-meta");
+  if (sideEffects.environment) sideSummary.append(logChip("environment"));
+  if (sideEffects.artifact_refs && sideEffects.artifact_refs.length) {
+    sideSummary.append(logChip(`${sideEffects.artifact_refs.length} artifact(s)`));
+  }
+  if (sideEffects.raw_result_ref) sideSummary.append(logChip(`raw=${sideEffects.raw_result_ref}`));
+  if (sideEffects.logs_ref) sideSummary.append(logChip(`logs=${sideEffects.logs_ref}`));
+  if (sideEffects.evidence_digest) sideSummary.append(logChip(`evidence=${shortId(sideEffects.evidence_digest, 12)}`));
+  if (sideSummary.childNodes.length) sideSection.append(sideSummary);
+  sideSection.append(make("div", "log-subtitle", "state_change_data"));
+  sideSection.append(logPre(prettyJsonValue(changes)));
+  if (sideEffects.environment) {
+    sideSection.append(make("div", "log-subtitle", "environment"));
+    sideSection.append(logPre(prettyJsonValue(sideEffects.environment)));
+  }
+  if (sideEffects.artifact_refs && sideEffects.artifact_refs.length) {
+    sideSection.append(make("div", "log-subtitle", "artifact_refs"));
+    sideSection.append(logPre(prettyJsonValue(sideEffects.artifact_refs)));
+  }
+  sideSection.append(make("div", "log-subtitle", "evidence_keys"));
+  sideSection.append(logPre(prettyJsonValue(sideEffects.evidence_keys || [])));
+  wrap.append(sideSection);
+
+  const executionSection = logSection("Execution & diagnostics", attrs.status || "");
+  executionSection.append(make("div", "log-subtitle", "execution"));
+  executionSection.append(logPre(prettyJsonValue(attrs.execution || {})));
+  executionSection.append(make("div", "log-subtitle", "diagnostics"));
+  executionSection.append(logPre(prettyJsonValue(attrs.diagnostics || {})));
+  wrap.append(executionSection);
+  return wrap;
+}
+
 async function loadLogs() {
   const summaryRoot = $("logs-summary");
   const listRoot = $("logs-list");
   if (!summaryRoot || !listRoot) return;
   const params = new URLSearchParams({limit: "500"});
   const severity = $("log-severity-filter")?.value || "";
+  const source = $("log-source-filter")?.value || "";
   const runId = $("log-run-filter")?.value.trim() || "";
   const search = $("log-search")?.value.trim() || "";
   if (severity) params.set("severity", severity);
+  if (source) params.set("source", source);
   if (runId) params.set("run_id", runId);
   if (search) params.set("q", search);
   try {
@@ -507,98 +669,68 @@ async function loadLogs() {
       counts[key] = (counts[key] || 0) + 1;
     }
     summaryRoot.replaceChildren();
-    summaryRoot.className = "kv";
-    for (const [label, value] of [
-      ["Logs", formatNumber(logs.length)],
-      ["Critical", formatNumber(counts.critical || 0)],
-      ["Error", formatNumber(counts.error || 0)],
-      ["Warning", formatNumber(counts.warning || 0)],
-      ["Info", formatNumber(counts.info || 0)],
+    summaryRoot.className = "log-summary-grid";
+    for (const [label, value, tone] of [
+      ["Logs", formatNumber(logs.length), ""],
+      ["Critical", formatNumber(counts.critical || 0), "critical"],
+      ["Error", formatNumber(counts.error || 0), "error"],
+      ["Warning", formatNumber(counts.warning || 0), "warning"],
+      ["Info", formatNumber(counts.info || 0), "info"],
     ]) {
-      summaryRoot.append(
-        make("span", "key", label),
-        make("strong", "value", value),
-      );
+      const card = make("div", `log-summary-item ${tone}`.trim());
+      card.append(make("span", "log-summary-label", label));
+      card.append(make("strong", "log-summary-value", value));
+      summaryRoot.append(card);
     }
     listRoot.replaceChildren();
-    listRoot.className = logs.length ? "mini-events" : "mini-events empty";
+    listRoot.className = logs.length ? "log-list" : "log-list empty";
     for (const item of logs) {
       const itemAttrs = item.attributes || {};
       const isLlm = item.source === "llm_interaction";
       const isTool = item.source === "tool_execution";
-      const attrs = (isLlm || isTool) ? "" : Object.entries(itemAttrs)
-        .filter(([key]) => !["event_name", "event_kind"].includes(key))
-        .map(([key, value]) => `${key}=${value}`)
-        .join(" · ");
-      const context = [
-        item.run_id ? `run=${item.run_id}` : "",
-        item.task_id ? `task=${item.task_id}` : "",
-        item.agent_id ? `agent=${item.agent_id}` : "",
-        item.trace_id ? `trace=${shortId(item.trace_id, 8)}` : "",
-        item.span_id ? `span=${shortId(item.span_id, 8)}` : "",
-      ].filter(Boolean).join(" · ");
-      const row = make(
-        "div",
-        "mini-event",
-        `${formatTime(item.timestamp)} · ${String(item.severity || "info").toUpperCase()} · ` +
-        `[${item.source || "log"}]${item.logger ? ` ${item.logger}` : ""} · ${item.message}` +
-        (context ? ` · ${context}` : "") +
-        (attrs ? ` · ${attrs}` : ""),
-      );
+      const entry = make("article", `log-entry severity-${item.severity || "info"} source-${item.source || "log"}`);
+      const head = make("div", "log-entry-head");
+      head.append(make("span", "log-time", formatTime(item.timestamp)));
+      const severityNode = make("span", `log-severity severity-${item.severity || "info"}`, String(item.severity || "info").toUpperCase());
+      head.append(severityNode);
+      const main = make("div", "log-entry-main");
+      const titleLine = make("div", "log-entry-title");
+      titleLine.append(make("span", "log-source-badge", item.source || "log"));
+      if (item.logger) titleLine.append(make("span", "log-logger", item.logger));
+      titleLine.append(make("span", "log-message", item.message || ""));
+      main.append(titleLine);
+      appendLogSessionContext(main, item);
+      if (!isLlm && !isTool) {
+        const entries = Object.entries(itemAttrs)
+          .filter(([key]) => !["event_name", "event_kind"].includes(key));
+        if (entries.length) {
+          const attrMeta = make("div", "log-meta");
+          for (const [key, value] of entries) {
+            attrMeta.append(logChip(`${key}=${typeof value === "object" ? prettyJsonValue(value) : value}`));
+          }
+          main.append(attrMeta);
+        }
+      }
+      head.append(main);
+      entry.append(head);
       if (isLlm || isTool) {
         const details = document.createElement("details");
+        details.className = "log-expand";
         details.append(make(
           "summary",
           "",
-          isLlm ? "查看完整 Prompt / 完成文本" : "查看完整工具输入输出与副作用",
+          isLlm ? "展开完整 Prompt 与完成文本" : "展开完整工具输入输出与副作用",
         ));
-        const pre = document.createElement("pre");
-        pre.className = "log-detail-pre";
-        if (isLlm) {
-          pre.textContent = [
-            "PROMPT MESSAGES",
-            JSON.stringify(itemAttrs.prompt_messages || [], null, 2),
-            "",
-            "PROMPT TOOLS",
-            JSON.stringify(itemAttrs.prompt_tools || [], null, 2),
-            "",
-            "COMPLETION TEXT",
-            String(itemAttrs.completion_text || ""),
-            "",
-            "COMPLETION MESSAGE",
-            JSON.stringify(itemAttrs.completion_message || {}, null, 2),
-          ].join("\n");
-        } else {
-          pre.textContent = [
-            "INPUT",
-            JSON.stringify(itemAttrs.input || itemAttrs.arguments || {}, null, 2),
-            "",
-            "OUTPUT",
-            String(itemAttrs.output || ""),
-            "",
-            "OUTPUT BLOCKS",
-            JSON.stringify(itemAttrs.output_blocks || [], null, 2),
-            "",
-            "SIDE EFFECTS / STATE CHANGES",
-            JSON.stringify(itemAttrs.side_effects || {}, null, 2),
-            "",
-            "EXECUTION",
-            JSON.stringify(itemAttrs.execution || {}, null, 2),
-            "",
-            "DIAGNOSTICS",
-            JSON.stringify(itemAttrs.diagnostics || {}, null, 2),
-          ].join("\n");
-        }
-        details.append(pre);
-        row.append(details);
+        details.append(isLlm ? renderLlmInteractionBody(item) : renderToolExecutionBody(item));
+        entry.append(details);
       }
-      listRoot.append(row);
+      listRoot.append(entry);
     }
     if (!logs.length) listRoot.textContent = "暂无日志";
   } catch (error) {
-    summaryRoot.className = "kv empty";
+    summaryRoot.className = "log-summary-grid empty";
     summaryRoot.textContent = "日志加载失败";
-    listRoot.className = "mini-events empty";
+    listRoot.className = "log-list empty";
     listRoot.textContent = error.message;
   }
 }
@@ -1957,6 +2089,7 @@ function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
   $("refresh-logs")?.addEventListener("click", loadLogs);
   $("log-severity-filter")?.addEventListener("change", loadLogs);
+  $("log-source-filter")?.addEventListener("change", loadLogs);
   $("log-run-filter")?.addEventListener("change", loadLogs);
   $("log-search")?.addEventListener("input", loadLogs);
   $("save-profile").addEventListener("click", saveProfile);
