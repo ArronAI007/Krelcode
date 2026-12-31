@@ -97,6 +97,34 @@ def test_static_audit_allows_workspace_commands_and_slash_arguments(tmp_path):
     assert sandbox.audit_command(r"grep -E 'foo/bar' README.md", tmp_path) is None
 
 
+def test_static_audit_allows_find_and_grep_pattern_arguments(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".krelcode").mkdir()
+    (workspace / "README.md").write_text("demo", encoding="utf-8")
+    sandbox = static_sandbox(workspace)
+    allowed = [
+        "find . -maxdepth 1 -type f ! -name '.*' | wc -l",
+        "find . -type f -not -path './.krelcode/*' | wc -l",
+        "ls -p | grep -v / | wc -l",
+        "grep -E 'foo/bar' README.md",
+        "sed -n 's/x/y/' README.md",
+        "awk '{print}' README.md",
+        "find . -exec grep -v / {} \\;",
+    ]
+    for command in allowed:
+        assert sandbox.audit_command(command, workspace) is None, command
+    blocked = [
+        "grep foo /etc/passwd",
+        "find / -name README.md",
+        "find . -name .krelcode",
+        "grep /etc/* README.md",
+        "sed -n 's/x/y/' /etc/passwd",
+    ]
+    for command in blocked:
+        assert sandbox.audit_command(command, workspace), command
+
+
 def test_static_audit_rejects_workspace_hardlink_to_external_inode(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

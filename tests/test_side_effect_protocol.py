@@ -791,3 +791,99 @@ def test_pending_or_unknown_side_effect_blocks_duplicate_logical_call() -> None:
         assert task_runtime.effects[0].status is SideEffectStatus.PENDING
 
     asyncio.run(scenario())
+
+
+def test_sandbox_denied_tool_is_not_applied_not_unknown_side_effect() -> None:
+    from krelcode.execution.tools.builtin.run_command import RunCommandTool
+    from krelcode.core.events import SideEffectConfirmationRequired
+
+    class Registry:
+        def descriptor(self, name: str) -> ToolDescriptor | None:
+            if name != "run_command":
+                return None
+            return ToolDescriptor.from_tool(RunCommandTool())
+
+    class TaskRuntime:
+        def __init__(self) -> None:
+            self.effects: list[TaskSideEffectRecord] = []
+            self.checkpoints = 0
+
+        def inspect(self, task_id: str) -> object:
+            return SimpleNamespace(side_effects=tuple(self.effects))
+
+        def record_side_effect(
+            self, task_id: str, effect: TaskSideEffectRecord,
+        ) -> None:
+            self.effects.append(effect)
+
+        def update_side_effect(
+            self, task_id: str, effect_id: str,
+            status: SideEffectStatus | str, **updates: object,
+        ) -> None:
+            index = next(
+                i for i, item in enumerate(self.effects)
+                if item.effect_id == effect_id)
+            self.effects[index] = replace(
+                self.effects[index],
+                status=SideEffectStatus(status),
+                **updates,
+            )
+
+        def request_checkpoint(
+            self, task_id: str, trigger: object, **kwargs: object,
+        ) -> RuntimeCheckpointRef:
+            self.checkpoints += 1
+            return RuntimeCheckpointRef(
+                checkpoint_id=f"checkpoint-{self.checkpoints}",
+                kind="runtime",
+                task_id=task_id,
+            )
+
+    class Bus:
+        def __init__(self) -> None:
+            self.events: list[object] = []
+
+        async def emit(self, event: object) -> None:
+            self.events.append(event)
+
+    async def scenario() -> None:
+        for data, diagnostics in (
+            ({"sandbox_denied": True}, {}),
+            ({}, {"error_kind": "sandbox_denied"}),
+        ):
+            task_runtime = TaskRuntime()
+            bus = Bus()
+            runtime = SimpleNamespace(
+                _query=SimpleNamespace(task_id="task-1", turn_id="turn-1"),
+                task_runtime=task_runtime,
+                bus=bus,
+            )
+            loop = SimpleNamespace(
+                services=SimpleNamespace(
+                    core=SimpleNamespace(registry=Registry())))
+            call = ToolCall(
+                id="call-run-command",
+                name="run_command",
+                arguments={"command": "find . -name '.*'"},
+            )
+            await record_side_effect_event(
+                runtime, ToolCallStarted(call), loop)
+            await record_side_effect_event(
+                runtime,
+                ToolCallCompleted(
+                    tool_call=call,
+                    content="Sandbox 拒绝命令: 路径越出 Sandbox 允许范围",
+                    is_error=True,
+                    data=dict(data),
+                    diagnostics=dict(diagnostics),
+                ),
+                loop,
+            )
+            assert task_runtime.effects[0].status is (
+                SideEffectStatus.NOT_APPLIED)
+            assert not any(
+                isinstance(event, SideEffectConfirmationRequired)
+                for event in bus.events
+            )
+
+    asyncio.run(scenario())

@@ -272,6 +272,15 @@ async def _complete_side_effect_attempt(
     identity = _side_effect_identity(
         runtime, tool_call, contract, loop=loop)
     error_kind = str(event.diagnostics.get("error_kind") or "")
+    pre_execution_denied = any(
+        bool(event.data.get(flag))
+        for flag in (
+            "sandbox_denied",
+            "capability_grant_denied",
+            "credential_broker_missing",
+            "credential_broker_error",
+        )
+    ) or bool(event.diagnostics.get("sandbox_denied"))
     not_applied = {
         "tool_unavailable",
         "unknown_tool",
@@ -283,10 +292,15 @@ async def _complete_side_effect_attempt(
         "contract_approval_missing",
         "permission_denied",
         "policy_exception",
+        "sandbox_denied",
+        "capability_grant_denied",
+        "credential_broker_missing",
+        "credential_broker_error",
     }
     status = (
         SideEffectStatus.NOT_APPLIED
-        if event.is_error and error_kind in not_applied
+        if event.is_error and (
+            error_kind in not_applied or pre_execution_denied)
         else SideEffectStatus.UNKNOWN
         if event.is_error
         else SideEffectStatus.COMMITTED

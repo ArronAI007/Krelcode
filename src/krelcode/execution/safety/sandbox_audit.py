@@ -70,6 +70,20 @@ _SHELL_VARIABLE = re.compile(r"\$(?:\{)?[A-Za-z_][A-Za-z0-9_]*")
 _CMD_VARIABLE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*%")
 _CMD_DELAYED_VARIABLE = re.compile(r"![A-Za-z_][A-Za-z0-9_]*!")
 _WINDOWS_OPTION = re.compile(r"^/[A-Za-z][A-Za-z0-9_-]*$")
+_FIND_PATTERN_OPTIONS = frozenset({
+    "-path", "-ipath", "-wholename", "-iwholename",
+    "-name", "-iname", "-lname", "-ilname", "-regex", "-iregex",
+})
+_FIND_EXEC_OPTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_GREP_PROGRAMS = frozenset({"grep", "egrep", "fgrep", "rg"})
+_GREP_LONG_VALUE_OPTIONS = frozenset({
+    "--max-count", "--after-context", "--before-context", "--context",
+    "--label", "--include", "--exclude", "--exclude-dir", "--exclude-from",
+    "--binary-files", "--devices", "--directories", "--group-separator",
+    "--glob", "--iglob", "--type", "--type-not",
+})
+_SCRIPT_PROGRAMS = frozenset({"sed", "awk", "gawk", "mawk", "nawk"})
+_AWK_PROGRAMS = frozenset({"awk", "gawk", "mawk", "nawk"})
 
 
 def _validated_user_install_roots(
@@ -284,7 +298,8 @@ def audit_command(
     violation = audit_argv_paths(
         tokens, cwd, roots, skip_program=False,
         network_allowed=network_allowed, shell_context=True,
-        windows_paths=windows_paths, user_home=user_home)
+        windows_paths=windows_paths, user_home=user_home,
+        raw_command=command)
     if violation:
         return violation
 
@@ -344,6 +359,205 @@ def _powershell_encoded_command(command: str) -> bool:
     ))
 
 
+def _token_is_quoted(raw_command: str, token: str) -> bool:
+    if not raw_command or not token:
+        return False
+    return (
+        f"'{token}'" in raw_command
+        or f'"{token}"' in raw_command
+    )
+
+
+def _can_skip_pattern(
+    token: str,
+    *,
+    raw_command: str,
+    shell_context: bool,
+    require_quoted: bool,
+) -> bool:
+    if not shell_context:
+        return True
+    if require_quoted:
+        return _token_is_quoted(raw_command, token)
+    if any(char in token for char in "*?["):
+        return _token_is_quoted(raw_command, token)
+    return True
+
+
+def _mark_pattern_segment(
+    segment: Sequence[tuple[int, str]],
+    skipped: set[int],
+    *,
+    raw_command: str,
+    shell_context: bool,
+) -> None:
+    if not segment:
+        return
+    raw_tokens = [token for _index, token in segment]
+    program_index = _effective_program_index(raw_tokens)
+    program = _program_name(raw_tokens[program_index])
+    args = list(segment[program_index + 1:])
+
+    def mark(index: int, token: str, *, require_quoted: bool = False) -> None:
+        if _can_skip_pattern(
+            token,
+            raw_command=raw_command,
+            shell_context=shell_context,
+            require_quoted=require_quoted,
+        ):
+            skipped.add(index)
+
+    if program == "find":
+        index = 0
+        while index < len(args):
+            arg_index, token = args[index]
+            if token in _FIND_PATTERN_OPTIONS:
+                if index + 1 < len(args):
+                    value_index, value = args[index + 1]
+                    mark(value_index, value, require_quoted=True)
+                index += 2
+                continue
+            if token in _FIND_EXEC_OPTIONS:
+                _mark_pattern_segment(
+                    args[index + 1:],
+                    skipped,
+                    raw_command=raw_command,
+                    shell_context=shell_context,
+                )
+                break
+            index += 1
+        return
+
+    if program in _GREP_PROGRAMS:
+        pattern_seen = False
+        index = 0
+        while index < len(args):
+            arg_index, token = args[index]
+            if token == "--":
+                if not pattern_seen and index + 1 < len(args):
+                    mark(args[index + 1][0], args[index + 1][1])
+                    pattern_seen = True
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if token in {"-e", "--regexp"}:
+                if index + 1 < len(args):
+                    mark(args[index + 1][0], args[index + 1][1])
+                pattern_seen = True
+                index += 2
+                continue
+            if token.startswith("--regexp="):
+                pattern_seen = True
+                index += 1
+                continue
+            if token in {"-f", "--file"}:
+                pattern_seen = True
+                index += 2
+                continue
+            if token.startswith("--"):
+                if token in _GREP_LONG_VALUE_OPTIONS and index + 1 < len(args):
+                    index += 2
+                    continue
+                index += 1
+                continue
+            if token.startswith("-") and token != "-":
+                flags = token[1:]
+                consumed_next = False
+                position = 0
+                while position < len(flags):
+                    flag = flags[position]
+                    rest = flags[position + 1:]
+                    if flag == "e":
+                        pattern_seen = True
+                        if rest:
+                            mark(arg_index, token)
+                        elif index + 1 < len(args):
+                            mark(args[index + 1][0], args[index + 1][1])
+                            consumed_next = True
+                        break
+                    if flag == "f":
+                        pattern_seen = True
+                        if not rest:
+                            consumed_next = True
+                        break
+                    if flag in {"m", "A", "B", "C"} and not rest:
+                        consumed_next = True
+                        break
+                    position += 1
+                index += 2 if consumed_next else 1
+                continue
+            if not pattern_seen:
+                mark(arg_index, token)
+                pattern_seen = True
+            index += 1
+        return
+
+    if program in _SCRIPT_PROGRAMS:
+        is_awk = program in _AWK_PROGRAMS
+        pattern_options = {"-e", "--source"} if is_awk else {
+            "-e", "--expression"}
+        pattern_seen = False
+        index = 0
+        while index < len(args):
+            arg_index, token = args[index]
+            if token in pattern_options:
+                if index + 1 < len(args):
+                    mark(args[index + 1][0], args[index + 1][1])
+                pattern_seen = True
+                index += 2
+                continue
+            if token in {"-f", "--file"}:
+                pattern_seen = True
+                index += 2
+                continue
+            if is_awk and token in {"-F", "-v"}:
+                index += 2
+                continue
+            if token.startswith("-") and token != "-":
+                if is_awk and (
+                    token.startswith("-F") or token.startswith("-v")
+                ):
+                    mark(arg_index, token)
+                elif token in {"-l", "--line-length"}:
+                    index += 2
+                    continue
+                index += 1
+                continue
+            if not pattern_seen:
+                mark(arg_index, token)
+                pattern_seen = True
+            index += 1
+
+
+def _pattern_skip_indices(
+    tokens: Sequence[str],
+    raw_command: str,
+    *,
+    shell_context: bool,
+) -> set[int]:
+    skipped: set[int] = set()
+    segment: list[tuple[int, str]] = []
+    for index, token in enumerate(tokens):
+        if token in SEPARATORS or token in REDIRECTS:
+            _mark_pattern_segment(
+                segment,
+                skipped,
+                raw_command=raw_command,
+                shell_context=shell_context,
+            )
+            segment = []
+            continue
+        segment.append((index, token))
+    _mark_pattern_segment(
+        segment,
+        skipped,
+        raw_command=raw_command,
+        shell_context=shell_context,
+    )
+    return skipped
+
+
 def audit_argv_paths(
     tokens: Sequence[str],
     cwd: Path,
@@ -354,9 +568,12 @@ def audit_argv_paths(
     shell_context: bool = False,
     windows_paths: bool = False,
     user_home: Optional[Path] = None,
+    raw_command: str = "",
 ) -> Optional[str]:
     roots = [Path(root).resolve() for root in allowed_roots]
     cwd = Path(cwd).resolve()
+    skipped_patterns = _pattern_skip_indices(
+        tokens, raw_command, shell_context=shell_context)
     if not network_allowed:
         network = _network_violation(tokens)
         if network:
@@ -365,6 +582,8 @@ def audit_argv_paths(
         if not raw or raw in SEPARATORS or raw in REDIRECTS:
             continue
         if skip_program and index == 0:
+            continue
+        if index in skipped_patterns:
             continue
         candidates = [raw]
         assigned = _PATH_ASSIGNMENT.match(raw)

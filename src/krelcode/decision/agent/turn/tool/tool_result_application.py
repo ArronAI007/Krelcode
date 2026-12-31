@@ -7,7 +7,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 import asyncio
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Mapping, Optional, cast
 from krelcode.core.events import ErrorOccurred, ToolCallCompleted, ToolCallStarted
 from krelcode.core.messages import Message, ToolCall, ToolResultBlock
 from krelcode.decision.agent.turn.replay.observation import tool_observation
@@ -147,6 +147,7 @@ class ToolResultApplicationMixin:
                     self._redact_tool_block(block) for block in legacy.blocks)
                 legacy.data = cast(
                     Dict[str, Any], redact_json(legacy.data, redactor.redact))
+            diagnostics = _result_diagnostics(result, legacy.data)
             await self.host._emit(
                 ToolCallCompleted(
                     tool_call,
@@ -154,7 +155,7 @@ class ToolResultApplicationMixin:
                     legacy.is_error,
                     legacy.blocks,
                     dict(legacy.data),
-                    dict(result.diagnostics),
+                    diagnostics,
                     execution=build_tool_execution_facts(
                         result,
                         redactor.redact if redactor is not None else None,
@@ -186,6 +187,7 @@ class ToolResultApplicationMixin:
                 is_error=legacy.is_error,
                 blocks=legacy.blocks,
                 data=dict(legacy.data),
+                diagnostics=diagnostics,
             )
 
 
@@ -219,3 +221,21 @@ def _execution_error_result(exc: Exception) -> ToolExecutionResult:
             "exception_type": type(exc).__name__,
         },
     )
+
+
+def _result_diagnostics(
+    result: object,
+    data: Mapping[str, object],
+) -> Dict[str, Any]:
+    diagnostics = dict(getattr(result, "diagnostics", {}) or {})
+    if getattr(result, "is_error", False) and not diagnostics.get("error_kind"):
+        for flag, kind in (
+            ("sandbox_denied", "sandbox_denied"),
+            ("capability_grant_denied", "capability_grant_denied"),
+            ("credential_broker_missing", "credential_broker_missing"),
+            ("credential_broker_error", "credential_broker_error"),
+        ):
+            if data.get(flag):
+                diagnostics["error_kind"] = kind
+                break
+    return diagnostics
