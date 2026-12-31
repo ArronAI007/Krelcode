@@ -690,3 +690,21 @@ def test_prompt_history_path_sanitizes_session_key(tmp_path) -> None:
     path = prompt_history_path("../../etc/passwd", layout=layout)
     assert path.parent == layout.root / "history"
     assert "/" not in path.name and ".." not in path.name
+
+
+def test_prompt_start_failure_is_visible_and_keeps_repl_alive(
+    tmp_path, monkeypatch, capsys,
+):
+    from krelcode.state.session.controller import SessionController
+
+    async def fail_start(self, *args, **kwargs):
+        raise RuntimeError("workspace lease conflict")
+
+    monkeypatch.setattr(
+        SessionController, "start_query_async", fail_start)
+    loop = make_loop(tmp_path)
+    rc = drive(loop, ["hello", "/exit"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "无法启动任务" in out
+    assert "workspace lease conflict" in out

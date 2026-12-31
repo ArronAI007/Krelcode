@@ -78,12 +78,21 @@ class EnvironmentQueryHost(Protocol):
         self,
         lease: EnvironmentLease,
         success: bool,
+        *,
+        capture_snapshot: bool | None = None,
     ) -> None: ...
 
     async def _finish_environment_for_task(
         self,
         task_id: str,
         success: bool,
+        *,
+        capture_snapshot: bool | None = None,
+    ) -> None: ...
+
+    def _clear_workspace_lease(
+        self,
+        lease: EnvironmentLease,
     ) -> None: ...
 
     def _record_workspace_completion(

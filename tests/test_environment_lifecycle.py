@@ -388,3 +388,51 @@ def test_failure_retains_workspace_and_failure_snapshot_by_default(
     assert (
         Path(completion.snapshot_ref.path) / "debug.txt"
     ).read_text() == "crash evidence"
+
+
+def test_snapshot_excludes_ignored_workspace_state(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "app.py").write_text("ok")
+    provisioner = LocalEnvironmentProvisioner(
+        workspace,
+        sandbox=ExecutionSandbox(
+            workspace,
+            backend="static",
+            network=False,
+            resource_limits=SandboxResourceLimits(
+                cpu_seconds=30,
+                memory_mb=512,
+                storage_mb=100,
+                process_limit=32,
+            ),
+        ),
+        state_root=tmp_path / ".krelcode" / "environments",
+    )
+    lifecycle = EnvironmentLifecycleDriver(
+        provisioner,
+        artifact_store=LocalArtifactStore(
+            tmp_path / ".krelcode" / "artifacts"),
+        workspace_root=workspace,
+    )
+
+    async def scenario():
+        lease = await lifecycle.start(
+            isolated_contract(snapshot_on_complete=False),
+            task_id="task-snapshot",
+            session_id="session-snapshot",
+        )
+        root = Path(lease.instance.workspace_root)
+        (root / ".krelcode").mkdir()
+        (root / ".krelcode" / "huge.bin").write_bytes(b"x" * 4096)
+        snapshot = await provisioner.snapshot(
+            lease.instance.instance_id,
+            purpose="test_filtered",
+        )
+        return snapshot
+
+    snapshot = asyncio.run(scenario())
+    snapshot_workspace = Path(snapshot.path)
+    assert (snapshot_workspace / "app.py").read_text() == "ok"
+    assert not (snapshot_workspace / ".krelcode").exists()
+    assert snapshot.size_bytes == len("ok")

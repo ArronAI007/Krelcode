@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from krelcode.decision.agent.turn.assemble.runtime_environment_query import EnvironmentQueryMixin
+from krelcode.decision.agent.turn.assemble.runtime_environment_finish import EnvironmentFinishMixin
 from krelcode.decision.agent.turn.assemble.runtime_environment_start import EnvironmentStartMixin
 from krelcode.decision.agent.turn.assemble.runtime_environment_support import _restore_expectation
 from krelcode.contracts.environment import (
@@ -479,3 +480,101 @@ def test_new_session_preempts_orphaned_workspace_lease(tmp_path: Path) -> None:
             principal_id="user-1",
             environment_lease=env_lease,
         ))
+
+
+def test_missing_or_terminal_task_state_preempts_stale_workspace_lease(
+    tmp_path: Path,
+) -> None:
+    for index, old_state in enumerate((
+        None,
+        SimpleNamespace(lease=object(), status="completed"),
+    )):
+        store = LocalPartitionedProjectWorkspaceStore(
+            tmp_path / f"workspaces-{index}")
+        store.get_or_create("workspace-stale", principal_id="user-1")
+        expires = 10**12
+        store.acquire_lease(WorkspaceLease(
+            lease_id="lease-old",
+            workspace_id="workspace-stale",
+            task_id="task-old",
+            session_id="session-old",
+            principal_id="user-1",
+            environment_id="env-old",
+            expires_at=expires,
+        ))
+        workspace = store.get("workspace-stale")
+        assert workspace is not None
+        host = SimpleNamespace(
+            workspace_store=store,
+            task_runtime=SimpleNamespace(inspect=lambda _task_id: old_state),
+            environment_pool=SimpleNamespace(),
+        )
+        env_lease = SimpleNamespace(
+            instance=SimpleNamespace(instance_id="env-new"),
+            expires_at=expires,
+        )
+        acquisition = asyncio.run(
+            EnvironmentStartMixin._acquire_workspace_lease(
+                host,
+                workspace,
+                task_id="task-new",
+                session_id="session-new",
+                principal_id="user-1",
+                environment_lease=env_lease,
+            )
+        )
+        assert acquisition.lease.acquire_mode is WorkspaceLeaseAcquireMode.FORCE_PREEMPT
+        assert acquisition.workspace.lease_task_id == "task-new"
+
+
+def test_release_failure_clears_stale_workspace_lease(tmp_path: Path) -> None:
+    store = LocalPartitionedProjectWorkspaceStore(tmp_path / "workspaces")
+    store.get_or_create("workspace-release", principal_id="user-1")
+    store.acquire_lease(WorkspaceLease(
+        lease_id="lease-release",
+        workspace_id="workspace-release",
+        task_id="task-release",
+        session_id="session-release",
+        principal_id="user-1",
+        environment_id="env-release",
+        expires_at=10**12,
+    ))
+    workspace = store.get("workspace-release")
+    assert workspace is not None
+
+    async def fail_release(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("boom")
+
+    class Host(EnvironmentFinishMixin):
+        environment_lifecycle = SimpleNamespace()
+        environment_pool = SimpleNamespace(release=fail_release)
+        workspace_store = store
+        last_close_errors: tuple[str, ...] = ()
+
+    lease = SimpleNamespace(
+        contract=SimpleNamespace(
+            persistence=SimpleNamespace(retain_workspace=True)),
+        metadata={
+            "workspace_id": workspace.workspace_id,
+            "workspace_lease_id": "lease-release",
+            "workspace_generation": workspace.generation,
+            "execution_epoch": 0,
+            "fence_token": "",
+        },
+        task_id="task-release",
+        session_id="session-release",
+        instance=SimpleNamespace(
+            instance_id="env-release",
+            contract_digest="digest",
+            backend="seatbelt",
+        ),
+    )
+    host = Host()
+    asyncio.run(EnvironmentFinishMixin._finish_environment_lease(
+        host, lease, False))
+    updated = store.get(workspace.workspace_id)
+    assert updated is not None
+    assert updated.lease_id == ""
+    assert updated.status.value == "idle"
+    assert any("environment lifecycle: RuntimeError: boom" in item
+               for item in host.last_close_errors)

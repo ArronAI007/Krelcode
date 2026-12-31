@@ -572,7 +572,11 @@ class ReplSessionRunner:
         if run_queued and should_auto_send_queued(
                 completed=completed, has_queue=bool(self.queue)):
             self.mark_follow_ups_scheduled()
-            await self.start_queued_async()
+            try:
+                await self.start_queued_async()
+            except Exception as exc:
+                self._on_notice(
+                    f"启动下一条消息失败: {type(exc).__name__}: {exc}")
         elif run_queued and self.queue:
             # failed / cancelled：不自动重放用户意图，留在队列等确认（FR-010a）。
             self._pending_confirmation = True

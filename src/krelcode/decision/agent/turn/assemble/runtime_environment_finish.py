@@ -29,6 +29,8 @@ class EnvironmentFinishMixin:
             self: EnvironmentQueryHost,
             task_id: str,
             success: bool,
+            *,
+            capture_snapshot: bool | None = None,
         ) -> None:
             lease = self._environment_leases.pop(task_id, None)
             if lease is None:
@@ -52,16 +54,21 @@ class EnvironmentFinishMixin:
                                 suspended.metadata.get("fence_token") or ""),
                         )
                 return
-            await self._finish_environment_lease(lease, success=success)
+            await self._finish_environment_lease(
+                lease, success=success, capture_snapshot=capture_snapshot)
 
 
         async def _finish_environment_lease(
             self: EnvironmentQueryHost,
             lease: EnvironmentLease,
             success: bool,
+            *,
+            capture_snapshot: bool | None = None,
         ) -> None:
             if self.environment_lifecycle is None:
                 return
+            has_workspace_lease = bool(
+                str(lease.metadata.get("workspace_lease_id") or ""))
             try:
                 release = getattr(self.environment_pool, "release", None)
                 if callable(release):
@@ -70,18 +77,51 @@ class EnvironmentFinishMixin:
                         success=success,
                         actor="runtime",
                         keep_for_reuse=lease.contract.persistence.retain_workspace,
+                        capture_snapshot=capture_snapshot,
                     )
                 else:
                     completion = await self.environment_lifecycle.finish(
                         lease,
                         success=success,
                         actor="runtime",
+                        capture_snapshot=capture_snapshot,
                     )
-                self._record_workspace_completion(lease, completion)
+                if has_workspace_lease:
+                    self._record_workspace_completion(lease, completion)
             except Exception as exc:
                 self.last_close_errors = (
                     *self.last_close_errors,
                     f"environment lifecycle: {type(exc).__name__}: {exc}",
+                )
+                if has_workspace_lease:
+                    self._clear_workspace_lease(lease)
+
+
+        def _clear_workspace_lease(
+            self: EnvironmentQueryHost,
+            lease: EnvironmentLease,
+        ) -> None:
+            if self.workspace_store is None:
+                return
+            workspace_id = str(lease.metadata.get("workspace_id") or "")
+            clear = getattr(self.workspace_store, "clear_lease", None)
+            if not workspace_id or not callable(clear):
+                return
+            try:
+                clear(
+                    workspace_id,
+                    expected_lease_id=str(
+                        lease.metadata.get("workspace_lease_id") or ""),
+                    expected_generation=int(str(
+                        lease.metadata.get("workspace_generation") or 0)),
+                    execution_epoch=int(str(
+                        lease.metadata.get("execution_epoch") or 0)),
+                    fence_token=str(lease.metadata.get("fence_token") or ""),
+                )
+            except Exception as exc:
+                self.last_close_errors = (
+                    *self.last_close_errors,
+                    f"workspace lease cleanup: {type(exc).__name__}: {exc}",
                 )
 
 

@@ -343,6 +343,18 @@ class ConversationHost:
                 application_request=application_request,
             )
 
+        async def start_prompt(prompt: SessionPrompt) -> None:
+            try:
+                await runner.start_async(prompt)
+            except Exception as exc:
+                notice(f"无法启动任务: {type(exc).__name__}: {exc}")
+
+        async def start_queued() -> None:
+            try:
+                await runner.start_queued_async()
+            except Exception as exc:
+                notice(f"无法启动队列消息: {type(exc).__name__}: {exc}")
+
         async def cancel_quick_task(
             message: str = "⎿ Shell 快捷命令已中止",
             *,
@@ -511,7 +523,7 @@ class ConversationHost:
                     elif runner.is_running:
                         print("  （当前仍在运行；结束后再发送）")
                     else:
-                        await runner.start_queued_async()
+                        await start_queued()
                     restore_prompt()
                     continue
 
@@ -719,9 +731,9 @@ class ConversationHost:
                         print(f"  ⎿ 下一条已排队（队列 #{position}，"
                               f"当前任务已结束，立即发送）: "
                               f"{_queue_label(action, 60)}")
-                        await runner.start_queued_async()
+                        await start_queued()
                     else:
-                        await runner.start_async(to_session_prompt(action))
+                        await start_prompt(to_session_prompt(action))
                     restore_prompt()
                     continue
 
@@ -747,7 +759,7 @@ class ConversationHost:
                         source=action.source,
                         application_request=application_request,
                     )
-                    await runner.start_async(skill_prompt)
+                    await start_prompt(skill_prompt)
                 restore_prompt()
         finally:
             status_task.cancel()

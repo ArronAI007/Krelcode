@@ -181,123 +181,125 @@ class EnvironmentStartMixin:
                         ),
                     },
                 )
-            self._record_ready_stage(
-                resolved_task_id,
-                TaskReadyStage.ENVIRONMENT_ALLOCATED,
-                pool_reuse=bool(lease.metadata.get("pool_reuse")),
-                prewarmed=bool(lease.metadata.get("prewarmed")),
-            )
-            if not lease.metadata.get("pool_reuse"):
+            self._environment_leases[resolved_task_id] = lease
+            try:
                 self._record_ready_stage(
                     resolved_task_id,
-                    TaskReadyStage.COLD_START_COMPLETED,
+                    TaskReadyStage.ENVIRONMENT_ALLOCATED,
+                    pool_reuse=bool(lease.metadata.get("pool_reuse")),
+                    prewarmed=bool(lease.metadata.get("prewarmed")),
                 )
-            workspace_lease = None
-            if self.workspace_store is not None and workspace is not None:
-                acquisition = await self._acquire_workspace_lease(
-                    workspace,
-                    task_id=resolved_task_id,
-                    session_id=resolved_session_id,
-                    principal_id=principal_id,
-                    environment_lease=lease,
-                )
-                workspace = acquisition.workspace
-                workspace_lease = acquisition.lease
-                lease = replace(
-                    lease,
-                    metadata={
-                        **dict(lease.metadata),
-                        "workspace_id": workspace.workspace_id,
-                        "workspace_lease_id": workspace_lease.lease_id,
-                        "workspace_generation": workspace.generation,
-                        "execution_epoch": workspace_lease.execution_epoch,
-                        "fence_token": workspace_lease.fence_token,
-                        "principal_id": principal_id,
-                        "project_id": project_id,
-                        "dependency_layer_id": str(
-                            metadata.get("dependency_layer_id")
-                            or (
-                                dependency_snapshot.layer_id
-                                if dependency_snapshot is not None else ""
-                            )
-                        ),
-                        "image_digest": str(
-                            metadata.get("image_digest")
-                            or (
-                                dependency_snapshot.image_digest
-                                if dependency_snapshot is not None else ""
-                            )
-                        ),
-                        "dependency_snapshot": (
-                            dependency_snapshot.to_dict()
-                            if dependency_snapshot is not None else {}
-                        ),
-                    },
-                )
-                mount_policies = _workspace_mount_policies(metadata)
-                if mount_policies:
-                    mount = getattr(self.workspace_mount_port, "apply", None)
-                    if not callable(mount):
-                        raise RuntimeError("WorkspaceMountPort 未配置")
-                    mount_results = mount(
-                        lease.instance,
-                        mount_policies,
-                        principal_id=principal_id,
-                        project_id=project_id,
+                if not lease.metadata.get("pool_reuse"):
+                    self._record_ready_stage(
+                        resolved_task_id,
+                        TaskReadyStage.COLD_START_COMPLETED,
                     )
+                workspace_lease = None
+                if self.workspace_store is not None and workspace is not None:
+                    acquisition = await self._acquire_workspace_lease(
+                        workspace,
+                        task_id=resolved_task_id,
+                        session_id=resolved_session_id,
+                        principal_id=principal_id,
+                        environment_lease=lease,
+                    )
+                    workspace = acquisition.workspace
+                    workspace_lease = acquisition.lease
                     lease = replace(
                         lease,
                         metadata={
                             **dict(lease.metadata),
-                            "workspace_mounts": [
-                                result.to_dict() for result in mount_results
-                            ],
+                            "workspace_id": workspace.workspace_id,
+                            "workspace_lease_id": workspace_lease.lease_id,
+                            "workspace_generation": workspace.generation,
+                            "execution_epoch": workspace_lease.execution_epoch,
+                            "fence_token": workspace_lease.fence_token,
+                            "principal_id": principal_id,
+                            "project_id": project_id,
+                            "dependency_layer_id": str(
+                                metadata.get("dependency_layer_id")
+                                or (
+                                    dependency_snapshot.layer_id
+                                    if dependency_snapshot is not None else ""
+                                )
+                            ),
+                            "image_digest": str(
+                                metadata.get("image_digest")
+                                or (
+                                    dependency_snapshot.image_digest
+                                    if dependency_snapshot is not None else ""
+                                )
+                            ),
+                            "dependency_snapshot": (
+                                dependency_snapshot.to_dict()
+                                if dependency_snapshot is not None else {}
+                            ),
                         },
                     )
-                self._upsert_affinity(
-                    workspace,
-                    session_id=resolved_session_id,
-                    principal_id=principal_id,
-                    active_environment_id=lease.instance.instance_id,
-                    active_environment_lease_id=lease.lease_id,
-                    active_workspace_lease_id=workspace_lease.lease_id,
-                )
-            if restore_expectation is not None:
+                    self._environment_leases[resolved_task_id] = lease
+                    mount_policies = _workspace_mount_policies(metadata)
+                    if mount_policies:
+                        mount = getattr(self.workspace_mount_port, "apply", None)
+                        if not callable(mount):
+                            raise RuntimeError("WorkspaceMountPort 未配置")
+                        mount_results = mount(
+                            lease.instance,
+                            mount_policies,
+                            principal_id=principal_id,
+                            project_id=project_id,
+                        )
+                        lease = replace(
+                            lease,
+                            metadata={
+                                **dict(lease.metadata),
+                                "workspace_mounts": [
+                                    result.to_dict() for result in mount_results
+                                ],
+                            },
+                        )
+                    self._upsert_affinity(
+                        workspace,
+                        session_id=resolved_session_id,
+                        principal_id=principal_id,
+                        active_environment_id=lease.instance.instance_id,
+                        active_environment_lease_id=lease.lease_id,
+                        active_workspace_lease_id=workspace_lease.lease_id,
+                    )
+                if restore_expectation is not None:
+                    lease = replace(
+                        lease,
+                        metadata={
+                            **dict(lease.metadata),
+                            "restore_expectation": restore_expectation.to_dict(),
+                        },
+                    )
+                if restore_expectation is not None:
+                    _validate_restore_expectation(
+                        restore_expectation,
+                        lease.instance,
+                        lease.metadata,
+                    )
                 lease = replace(
                     lease,
-                    metadata={
-                        **dict(lease.metadata),
-                        "restore_expectation": restore_expectation.to_dict(),
-                    },
+                    instance=replace(
+                        lease.instance,
+                        metadata={
+                            **dict(lease.instance.metadata),
+                            "workspace_id": str(
+                                lease.metadata.get("workspace_id") or ""),
+                        },
+                    ),
                 )
-            if restore_expectation is not None:
-                _validate_restore_expectation(
-                    restore_expectation,
-                    lease.instance,
-                    lease.metadata,
-                )
-            lease = replace(
-                lease,
-                instance=replace(
-                    lease.instance,
-                    metadata={
-                        **dict(lease.instance.metadata),
-                        "workspace_id": str(
-                            lease.metadata.get("workspace_id") or ""),
-                    },
-                ),
-            )
-            for stage in (
-                TaskReadyStage.WORKSPACE_READY,
-                TaskReadyStage.DEPENDENCIES_READY,
-                TaskReadyStage.SERVICES_READY,
-                TaskReadyStage.CREDENTIALS_READY,
-                TaskReadyStage.COMMAND_CHANNEL_READY,
-                TaskReadyStage.FIRST_TOOL_EXECUTABLE,
-            ):
-                self._record_ready_stage(resolved_task_id, stage)
-            self._environment_leases[resolved_task_id] = lease
-            try:
+                for stage in (
+                    TaskReadyStage.WORKSPACE_READY,
+                    TaskReadyStage.DEPENDENCIES_READY,
+                    TaskReadyStage.SERVICES_READY,
+                    TaskReadyStage.CREDENTIALS_READY,
+                    TaskReadyStage.COMMAND_CHANNEL_READY,
+                    TaskReadyStage.FIRST_TOOL_EXECUTABLE,
+                ):
+                    self._record_ready_stage(resolved_task_id, stage)
+                self._environment_leases[resolved_task_id] = lease
                 query = self.start_query(
                     message,
                     images=images,
@@ -316,7 +318,7 @@ class EnvironmentStartMixin:
                 )
             except Exception:
                 await self._finish_environment_for_task(
-                    resolved_task_id, success=False)
+                    resolved_task_id, success=False, capture_snapshot=False)
                 raise
 
             def finish_environment(finished: asyncio.Task[str]) -> None:
@@ -382,19 +384,30 @@ class EnvironmentStartMixin:
                 getattr(workspace, "lease_task_id", "") or "")
             if (
                 mode is WorkspaceLeaseAcquireMode.HANDOFF
-                and previous_task_id
                 and previous_task_id != task_id
             ):
-                # 上一个本地进程被中断/崩溃后，任务状态已终态且 lease 已释放，
-                # 但 workspace.json 里的 ProjectWorkspace lease 可能残留；
-                # 此时新会话应能强制接管，而不是直接报 Handoff 冲突。
+                # 上一个本地进程被中断/崩溃后，任务状态已终态、缺失或 lease
+                # 已释放，但 workspace.json 里的 ProjectWorkspace lease 可能
+                # 残留；此时新会话应能强制接管，而不是直接报 Handoff 冲突。
                 old_state = None
-                if callable(inspect):
+                if previous_task_id and callable(inspect):
                     try:
                         old_state = inspect(previous_task_id)
                     except (KeyError, RuntimeError):
                         old_state = None
-                if old_state is not None and getattr(old_state, "lease", None) is None:
+                old_status = getattr(old_state, "status", None)
+                terminal = bool(getattr(old_status, "terminal", False)) or str(
+                    getattr(old_status, "value", old_status) or ""
+                ).lower() in {
+                    "completed", "failed", "cancelled",
+                    "timed_out", "interrupted",
+                }
+                if (
+                    not previous_task_id
+                    or old_state is None
+                    or getattr(old_state, "lease", None) is None
+                    or terminal
+                ):
                     mode = WorkspaceLeaseAcquireMode.FORCE_PREEMPT
             state_lease = getattr(state, "lease", None)
             state_expires_at = float(

@@ -163,6 +163,94 @@ def build_workspace_snapshot_manifest(
     )
 
 
+def iter_tree_entries(
+    root: Path,
+    *,
+    ignore_names: tuple[str, ...] = (),
+    ignore_path: Callable[[Path], bool] | None = None,
+) -> list[Path]:
+    """列出树内条目并剪掉被忽略的目录（避免扫描 .krelcode/node_modules 等）。"""
+    root = Path(root)
+    if not root.is_dir():
+        return [root] if root.exists() else []
+    entries: list[Path] = []
+    ignored_names = set(ignore_names)
+
+    def ignored(path: Path) -> bool:
+        return (
+            path.name in ignored_names
+            or (ignore_path is not None and ignore_path(path))
+        )
+
+    for directory, dirnames, filenames in os.walk(
+        root, topdown=True, followlinks=False
+    ):
+        base = Path(directory)
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            path = base / name
+            if ignored(path):
+                continue
+            entries.append(path)
+            if not path.is_symlink():
+                kept.append(name)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            path = base / name
+            if not ignored(path):
+                entries.append(path)
+    entries.sort(key=lambda item: item.as_posix())
+    return entries
+
+
+def workspace_tree_digest(
+    root: Path,
+    *,
+    ignore_names: tuple[str, ...] = (),
+    ignore_path: Callable[[Path], bool] | None = None,
+) -> str:
+    root = Path(root)
+    digest = hashlib.sha256()
+    if not root.is_dir():
+        return digest.hexdigest()
+    for path in iter_tree_entries(
+        root, ignore_names=ignore_names, ignore_path=ignore_path
+    ):
+        if path.is_symlink():
+            digest.update(f"L:{path.relative_to(root)}\n".encode())
+            digest.update(os.readlink(path).encode())
+        elif path.is_file():
+            digest.update(f"F:{path.relative_to(root)}\n".encode())
+            with path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+    return digest.hexdigest()
+
+
+def workspace_tree_stats(
+    root: Path,
+    *,
+    ignore_names: tuple[str, ...] = (),
+    ignore_path: Callable[[Path], bool] | None = None,
+) -> tuple[int, int]:
+    size_bytes = 0
+    object_count = 0
+    root = Path(root)
+    if not root.is_dir():
+        return 0, 0
+    for path in iter_tree_entries(
+        root, ignore_names=ignore_names, ignore_path=ignore_path
+    ):
+        if not path.is_file() or path.is_symlink():
+            continue
+        object_count += 1
+        try:
+            size_bytes += path.stat().st_size
+        except OSError:
+            continue
+    return size_bytes, object_count
+
+
 def clone_tree(
     source: Path,
     target: Path,
@@ -176,7 +264,8 @@ def clone_tree(
     resolved = WorkspaceCopyStrategy(strategy)
     if target.exists():
         raise FileExistsError(target)
-    total_bytes = _tree_size(source)
+    total_bytes = _tree_size(
+        source, ignore_names=ignore_names, ignore_path=ignore_path)
     if resolved is WorkspaceCopyStrategy.GIT_WORKTREE:
         _create_git_worktree(source, target)
         return resolved, 0, total_bytes
@@ -259,12 +348,10 @@ def _reflink_tree(
         target.parent.mkdir(parents=True, exist_ok=True)
         _reflink_file(source, target)
         return
-    for path in sorted(source.rglob("*")):
+    for path in iter_tree_entries(
+        source, ignore_names=ignore_names, ignore_path=ignore_path
+    ):
         relative = path.relative_to(source)
-        if ignore_path is not None and ignore_path(path):
-            continue
-        if any(part in ignore_names for part in relative.parts):
-            continue
         destination = target / relative
         if path.is_symlink():
             raise OSError("symlink not supported by reflink clone")
@@ -334,19 +421,32 @@ def _git_commit(path: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def _tree_size(path: Path) -> int:
+def _tree_size(
+    path: Path,
+    *,
+    ignore_names: tuple[str, ...] = (),
+    ignore_path: Callable[[Path], bool] | None = None,
+) -> int:
+    path = Path(path)
     if path.is_file():
         return path.stat().st_size
-    return sum(
-        item.stat().st_size for item in path.rglob("*")
-        if item.is_file() and not item.is_symlink()
-    )
+    total = 0
+    for item in iter_tree_entries(
+        path, ignore_names=ignore_names, ignore_path=ignore_path
+    ):
+        if not item.is_file() or item.is_symlink():
+            continue
+        try:
+            total += item.stat().st_size
+        except OSError:
+            continue
+    return total
 
 
 def _tree_digest(path: Path) -> str:
+    path = Path(path)
     digest = hashlib.sha256()
-    paths = (path,) if path.is_file() else sorted(path.rglob("*"))
-    for item in paths:
+    for item in iter_tree_entries(path):
         if item.is_symlink():
             continue
         if item.is_dir():
@@ -363,7 +463,10 @@ def _tree_digest(path: Path) -> str:
 __all__ = [
     "build_workspace_snapshot_manifest",
     "clone_tree",
+    "iter_tree_entries",
     "local_workspace_capabilities",
     "verify_snapshot_layers",
     "workspace_layer_metadata",
+    "workspace_tree_digest",
+    "workspace_tree_stats",
 ]

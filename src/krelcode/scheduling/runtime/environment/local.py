@@ -26,6 +26,8 @@ from .workspace_layers import (
     local_workspace_capabilities,
     verify_snapshot_layers,
     workspace_layer_metadata,
+    workspace_tree_digest,
+    workspace_tree_stats,
 )
 from krelcode.contracts.workspace_layers import WorkspaceCopyStrategy, WorkspaceSnapshotManifest
 from krelcode.contracts.storage_lifecycle import StorageRetentionClass
@@ -365,8 +367,14 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         started = time.perf_counter()
         instance = self.inspect(instance_id)
         workspace = Path(instance.workspace_root)
-        digest = await _workspace_digest(workspace)
-        size_bytes, object_count = _workspace_stats(workspace)
+        ignore_names = self.copy_ignore_patterns
+        ignore_path = lambda path: (
+            self.state_root not in (path, *path.parents)
+            and classify_secret_path(path, self.workspace_root) is not None)
+        digest = await _workspace_digest(
+            workspace, ignore_names=ignore_names, ignore_path=ignore_path)
+        size_bytes, object_count = _workspace_stats(
+            workspace, ignore_names=ignore_names, ignore_path=ignore_path)
         snapshot_id = f"snap-{uuid.uuid4().hex[:16]}"
         snapshot_root = (
             self.state_root / "_snapshots" / instance_id / snapshot_id)
@@ -379,6 +387,8 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             workspace,
             snapshot_workspace,
             strategy=requested_strategy,
+            ignore_names=ignore_names,
+            ignore_path=ignore_path,
         )
         layer_manifest = build_workspace_snapshot_manifest(
             instance,
@@ -1031,38 +1041,28 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         temporary.replace(path)
 
 
-async def _workspace_digest(root: Path) -> str:
-    digest = hashlib.sha256()
-    if not root.is_dir():
-        return digest.hexdigest()
-    for path in sorted(root.rglob("*")):
-        if path.is_dir() or path.is_symlink():
-            if path.is_symlink():
-                digest.update(f"L:{path.relative_to(root)}\n".encode())
-                digest.update(os.readlink(path).encode())
-            continue
-        if not path.is_file():
-            continue
-        digest.update(f"F:{path.relative_to(root)}\n".encode())
-        with path.open("rb") as handle:
-            while chunk := handle.read(1024 * 1024):
-                digest.update(chunk)
-    return digest.hexdigest()
+async def _workspace_digest(
+    root: Path,
+    *,
+    ignore_names: tuple[str, ...] = (),
+    ignore_path: Callable[[Path], bool] | None = None,
+) -> str:
+    return await asyncio.to_thread(
+        workspace_tree_digest,
+        root,
+        ignore_names=ignore_names,
+        ignore_path=ignore_path,
+    )
 
 
-def _workspace_stats(root: Path) -> tuple[int, int]:
-    size_bytes = 0
-    object_count = 0
-    if not root.is_dir():
-        return 0, 0
-    for path in root.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            object_count += 1
-            try:
-                size_bytes += path.stat().st_size
-            except OSError:
-                continue
-    return size_bytes, object_count
+def _workspace_stats(
+    root: Path,
+    *,
+    ignore_names: tuple[str, ...] = (),
+    ignore_path: Callable[[Path], bool] | None = None,
+) -> tuple[int, int]:
+    return workspace_tree_stats(
+        root, ignore_names=ignore_names, ignore_path=ignore_path)
 
 
 def _shared_layer_paths(contract: EnvironmentContract) -> tuple[str, ...]:
