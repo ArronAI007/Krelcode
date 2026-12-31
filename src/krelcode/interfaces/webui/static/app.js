@@ -122,18 +122,25 @@ async function checkServer() {
 
 async function loadTraceTree() {
   const runId = state.currentRunId;
+  const root = $("trace-tree");
   if (!runId) {
     // 作为独立标签页打开时还没有选中 run：给出与 Live Timeline 一致的说明。
     state.traceTree = null;
     renderTraceTree(null);
     return;
   }
+  if (root) {
+    root.replaceChildren(make(
+      "div", "empty", `正在加载 ${shortId(runId, 18)} 的 Trace 链路…`));
+  }
   try {
     const payload = await fetchJSON(
       `/api/v1/runs/${encodeURIComponent(runId)}/trace-tree`);
+    if (state.currentRunId !== runId) return;
     state.traceTree = payload;
     renderTraceTree(payload);
   } catch (error) {
+    if (state.currentRunId !== runId) return;
     state.lastError = `Trace 树加载失败：${error.message}`;
     showError(state.lastError);
     renderTraceTree(null);
@@ -1101,6 +1108,7 @@ function renderRuns() {
 async function selectRun(runId, target = {}) {
   if (!runId) return;
   state.currentRunId = runId;
+  state.traceTree = null;
   state.lastError = "";
   state.runStatus = "";
   state.runHasEvents = null;
@@ -2151,21 +2159,22 @@ function bindUI() {
 async function init() {
   bindUI();
   await checkServer();
-  await Promise.all([
-    loadRuns(), loadExperiments(), loadSLO(), loadLLMLatency(),
-    loadReliability(), loadTokenBudget(), loadErrorRates(), loadRetryRates(),
-    loadLoopDepth(), loadCircuitBreakers(),
-  ]);
+  await Promise.all([loadRuns(), loadExperiments()]);
   applyLocationState(true);
   window.addEventListener("hashchange", () => { applyLocationState(); });
   window.setInterval(loadRuns, 5000);
-  window.setInterval(loadTokenBudget, 15000);
-  window.setInterval(loadErrorRates, 15000);
-  window.setInterval(loadRetryRates, 15000);
-  window.setInterval(loadLoopDepth, 15000);
-  window.setInterval(loadCircuitBreakers, 15000);
   window.setInterval(checkServer, 15000);
   window.setInterval(() => {
+    if ($("panel-slo")?.classList.contains("active")) {
+      loadSLO();
+      loadLLMLatency();
+      loadReliability();
+      loadTokenBudget();
+      loadErrorRates();
+      loadRetryRates();
+      loadLoopDepth();
+      loadCircuitBreakers();
+    }
     if ($("panel-logs")?.classList.contains("active")) loadLogs();
   }, 15000);
 }
