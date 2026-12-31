@@ -376,3 +376,27 @@ def test_transcript_role_blocks_are_separated_by_blank_rows() -> None:
     assert [strip_ansi(row) for row in surface.transcript] == [
         "❯ 问题", "", "✻ Thinking", "", "回答",
     ]
+
+
+def test_submitted_prompt_clears_draft_and_restores_prompt_box(monkeypatch):
+    output: list[str] = []
+    monkeypatch.setattr(
+        "shutil.get_terminal_size",
+        lambda *_args, **_kwargs: os.terminal_size((50, 12)),
+    )
+    surface = AltScreenSurface(write=output.append, color=False)
+    surface.start()
+    try:
+        prompt = AltScreenPrompt(surface, color=False)
+        prompt.update("❯ query", [], cursor_row=0, cursor_column=7)
+        prompt.submitted(raw=True)
+        assert surface.input_visible is False
+        assert surface.input_text == ""
+        assert surface.transcript == ["❯ query"]
+
+        prompt.resume_or_show("↳ ")
+        assert surface.input_visible is True
+        assert surface.input_text == "↳ "
+        assert "query" not in surface.input_text
+    finally:
+        surface.stop(print_final=False)

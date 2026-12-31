@@ -157,15 +157,7 @@ class TerminalPresenter(StatusPresenterMixin, TranscriptMouseMixin):
         self._ephemeral_panels: tuple[str, ...] = ()  # 原生模式的命令输出
         self._tool_click_anchors: dict[int, int] = {}
         self._thinking_click_anchor: Optional[int] = None
-        stream_start: Optional[Callable[[], int]]
-        if self.alt_screen is not None:
-            surface = self.alt_screen
-
-            def stream_start() -> int:
-                self.prompt.suspend()
-                return surface.begin_stream_reconcile()
-        else:
-            stream_start = None
+        stream_start = self.alt_screen.begin_stream_reconcile if self.alt_screen else None
         stream_replace = self.alt_screen.replace_streamed_since if self.alt_screen else None
         on_role: Callable[[str], None]
         render_write: Callable[[str], None]
