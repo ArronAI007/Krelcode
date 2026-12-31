@@ -80,7 +80,12 @@ enabled = false
       manifest.json             # 运行前冻结的 RunManifest
       events.jsonl              # 带 sequence 的 EventEnvelope
       visible-output.jsonl      # 浏览器实际渲染首个进度/实质输出的确认
+  logs.jsonl                  # 结构化评测 Logs（run/trace/severity/attributes）
 ```
+
+评测 Logs 与事件日志分离：`events.jsonl` 是事实源，`logs.jsonl` 是内容轻量的诊断日志，
+记录关键失败/治理/生命周期事件以及 `StructuredLogHandler` 捕获的 Python logging；
+Web UI 的 `Logs` 标签页可按严重级别、run_id、全文查询，并通过 `GET /api/v1/logs` 读取。
 
 目录权限目标为 `0700`，文件为 `0600`。事件采用 append-only JSONL；队列满时发生丢事件，
 消费者通过 `sequence` 缺口识别不完整 trace，而不是静默假设数据连续。

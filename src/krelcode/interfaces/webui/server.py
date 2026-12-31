@@ -394,6 +394,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/loop-depth":
                 self._send_json(self.dashboard.store.loop_depth())
                 return
+            if path == "/api/v1/logs":
+                self._send_json({"logs": self.dashboard.store.logs(
+                    limit=_query_int(query, "limit", 500, 1, 2000),
+                    run_id=_query_string(query, "run_id"),
+                    trace_id=_query_string(query, "trace_id"),
+                    severity_min=_query_string(query, "severity"),
+                    source=_query_string(query, "source"),
+                    query_text=_query_string(query, "q"),
+                )})
+                return
             if path == "/api/v1/circuit-breakers":
                 live = self._live()
                 self._send_json({"live": bool(live), "updated_at": live.get("updated_at", 0), "circuit_breakers": live.get("circuit_breakers", [])})
@@ -705,7 +715,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(content)
-
     def _send_download(
         self,
         payload: bytes,
@@ -722,7 +731,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(payload)
-
     def _send_json(
         self,
         value: Mapping[str, object],
@@ -739,8 +747,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
-
-
 def _export_name(run_id: str, qualifier: str, kind: str) -> str:
     """导出文件名：只保留安全字符（run/trace id 会进 Content-Disposition）。"""
     def safe(text: object) -> str:
@@ -748,8 +754,6 @@ def _export_name(run_id: str, qualifier: str, kind: str) -> str:
             char for char in str(text) if char.isalnum() or char in "-_")
     parts = ["krelcode", safe(run_id)[:24], safe(qualifier)[:16], kind]
     return "-".join(part for part in parts if part) + ".json"
-
-
 def _as_float(value: object) -> float:
     if isinstance(value, bool):
         return float(value)
@@ -761,8 +765,6 @@ def _as_float(value: object) -> float:
         except ValueError:
             return 0.0
     return 0.0
-
-
 def _as_int(value: object) -> int:
     """把事件/内存里的数字安全转成 int（None/字符串/float 都容忍）。"""
     if isinstance(value, bool):
@@ -775,8 +777,6 @@ def _as_int(value: object) -> int:
         except ValueError:
             return 0
     return 0
-
-
 def _query_int(
     query: Mapping[str, Sequence[str]],
     key: str,

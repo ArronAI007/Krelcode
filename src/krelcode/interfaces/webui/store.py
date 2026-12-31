@@ -27,6 +27,9 @@ from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,
+    filter_log_records,
+    log_records_from_event,
+    read_log_records,
 )
 from krelcode.observability.semantic_trace import build_semantic_trace
 from krelcode.observability.execution_health import (
@@ -54,6 +57,7 @@ from krelcode.observability.outcomes import (
 )
 from krelcode.observability.projection import build_retry_rate_report
 from krelcode.contracts.cost_governance import TokenUsageRecord
+from krelcode.contracts.observability_metrics import LogRecord
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.audit import AuditEntityQuery
 
@@ -85,8 +89,6 @@ def safe_run_id(value: str) -> str:
 
 #: 没有事件时，"还在启动"与"进程已经没了"的分界（秒）。
 IDLE_GRACE_SECONDS = 300.0
-
-
 class DashboardStore:
     def __init__(
         self,
@@ -126,7 +128,6 @@ class DashboardStore:
         self.token_budget_config = (
             token_budget_config or TokenBudgetConfig())
         self._visible_output_lock = threading.Lock()
-
     def list_runs(self, *, limit: int = 200) -> list[dict[str, object]]:
         if not self.runs_root.is_dir():
             return []
@@ -144,7 +145,6 @@ class DashboardStore:
             self._run_summary(manifest)
             for manifest in manifests[:max(1, min(int(limit), 1_000))]
         ]
-
     def get_run(self, run_id: str) -> dict[str, object]:
         run_id = safe_run_id(run_id)
         manifest = self._manifest(run_id)
@@ -158,7 +158,6 @@ class DashboardStore:
                 contract.to_dict() if contract is not None else {}),
             "channel": self.channel(run_id),
         }
-
     def channel(self, run_id: str) -> dict[str, object]:
         """Return Channel binding metadata associated with one run."""
         run_id = safe_run_id(run_id)
@@ -225,7 +224,6 @@ class DashboardStore:
             "input_kind": str(metadata.get("input_kind") or ""),
             "trigger": application.trigger.value,
         }
-
     def agent_contract(self, run_id: str) -> Optional[AgentContract]:
         """Read the frozen task contract from a run's start event."""
         run_id = safe_run_id(run_id)
@@ -240,7 +238,6 @@ class DashboardStore:
             except (TypeError, ValueError):
                 return None
         return None
-
     def application(self, run_id: str) -> ApplicationRequest:
         """Read a run's application contract or build a legacy WebUI view."""
         run_id = safe_run_id(run_id)
@@ -270,22 +267,18 @@ class DashboardStore:
             goal="[run has no application event]",
             metadata={"run_id": run_id, "legacy": True},
         )
-
     def runtime_release(self, run_id: str) -> RuntimeReleaseManifest:
         release = self._manifest(safe_run_id(run_id)).runtime_release
         if not isinstance(release, RuntimeReleaseManifest):
             raise ValueError(f"run 未记录 RuntimeReleaseManifest: {run_id}")
         return release
-
     def outcomes(self, *, limit: int = 10_000) -> tuple[BusinessOutcome, ...]:
         return self.outcome_store.list(limit=limit)
-
     def record_outcome(
         self,
         raw: Mapping[str, object],
     ) -> BusinessOutcome:
         return self.outcome_store.record(BusinessOutcome.from_mapping(raw))
-
     def _events_by_trace(self) -> dict[str, list[EventEnvelope]]:
         events_by_trace: dict[str, list[EventEnvelope]] = {}
         for summary in self.list_runs(limit=1_000):
@@ -297,7 +290,6 @@ class DashboardStore:
                     events_by_trace.setdefault(
                         event.trace_id, []).append(event)
         return events_by_trace
-
     def slo(self) -> dict[str, object]:
         outcomes = self.outcomes()
         snapshot = self.slo_monitor.evaluate_all(
@@ -305,7 +297,6 @@ class DashboardStore:
         payload = snapshot.to_dict()
         payload["alert_state"] = load_slo_alert_state(self.layout)
         return payload
-
     def reliability(self) -> dict[str, object]:
         """Unified reliability scorecard over production outcomes and traces."""
         outcomes = self.outcomes()
@@ -318,7 +309,43 @@ class DashboardStore:
             report,
             thresholds=self.slo_config.thresholds,
         ).to_dict()
-
+    def logs(
+        self,
+        *,
+        limit: int = 500,
+        run_id: str = "",
+        trace_id: str = "",
+        severity_min: str = "",
+        source: str = "",
+        query_text: str = "",
+    ) -> list[dict[str, object]]:
+        """Query structured evaluation logs, with legacy events fallback."""
+        path = self.layout.observability_logs
+        records = (
+            read_log_records(
+                path, limit=limit, run_id=run_id, trace_id=trace_id,
+                severity_min=severity_min, source=source,
+                query_text=query_text,
+            )
+            if path.is_file() else ()
+        )
+        if not records:
+            events: list[EventEnvelope] = []
+            for summary in self.list_runs(limit=1_000):
+                rid = str(summary.get("run_id") or "")
+                if not rid:
+                    continue
+                events.extend(self.events_after(rid, 0, limit=50_000))
+            derived: list[LogRecord] = []
+            for event in events:
+                derived.extend(log_records_from_event(event))
+            derived.sort(key=lambda item: item.timestamp, reverse=True)
+            records = filter_log_records(
+                derived, limit=limit, run_id=run_id, trace_id=trace_id,
+                severity_min=severity_min, source=source,
+                query_text=query_text,
+            )
+        return [item.to_dict() for item in records]
     def loop_depth(self) -> dict[str, object]:
         """Aggregate agent loop step depth and phase transitions."""
         events: list[EventEnvelope] = []
@@ -328,7 +355,6 @@ class DashboardStore:
                 continue
             events.extend(self.events_after(run_id, 0, limit=50_000))
         return build_loop_depth_report(events).to_dict()
-
     def retry_rates(self) -> dict[str, object]:
         """Compute LLM/tool retry rate and retry success rate."""
         events: list[EventEnvelope] = []
@@ -338,7 +364,6 @@ class DashboardStore:
                 continue
             events.extend(self.events_after(run_id, 0, limit=50_000))
         return build_retry_rate_report(events).to_dict()
-
     def error_rates(self) -> dict[str, object]:
         """Classify timeout/rate-limit/validation/tool/format error rates."""
         events: list[EventEnvelope] = []
@@ -348,7 +373,6 @@ class DashboardStore:
                 continue
             events.extend(self.events_after(run_id, 0, limit=50_000))
         return build_error_rate_report(events).to_dict()
-
     def token_budget(self, *, now: float | None = None) -> dict[str, object]:
         """Aggregate token consumption and evaluate budget/rate alerts."""
         records: list[TokenUsageRecord] = []
@@ -362,7 +386,6 @@ class DashboardStore:
             ))
         return build_token_budget_report(
             records, self.token_budget_config, now=now).to_dict()
-
     def llm_latency(self, *, limit_runs: int = 1_000) -> dict[str, object]:
         """Aggregate per-attempt LLM latency percentiles from persisted runs."""
         latencies: list[float] = []
@@ -424,7 +447,6 @@ class DashboardStore:
             "ttft_p99_ms": ttft_distribution["p99_ms"],
             "routes": routes,
         }
-
     def diff_runtime_releases(
         self,
         left_run_id: str,
@@ -432,7 +454,6 @@ class DashboardStore:
     ) -> dict[str, object]:
         return self.runtime_release(left_run_id).diff(
             self.runtime_release(right_run_id))
-
     def read_events(
         self,
         run_id: str,
@@ -466,7 +487,6 @@ class DashboardStore:
         except OSError:
             return output
         return output
-
     def events_after(
         self,
         run_id: str,
@@ -478,7 +498,6 @@ class DashboardStore:
             EventEnvelope.from_dict(raw)
             for raw in self.read_events(run_id, after=after, limit=limit)
         ]
-
     def metrics(self, run_id: str) -> dict[str, object]:
         manifest = self._manifest(run_id)
         events = self.events_after(run_id, 0, limit=50_000)
@@ -538,15 +557,12 @@ class DashboardStore:
             "errors": errors,
             "event_kinds": counts,
         }
-
     def semantic_trace(self, run_id: str) -> dict[str, object]:
         run_id = safe_run_id(run_id)
         events = self.events_after(run_id, 0, limit=50_000)
         return build_semantic_trace(events).to_dict()
-
     def execution_health(self, run_id: str) -> dict[str, object]:
         """Build a read-only health and efficiency projection for one run."""
-
         run_id = safe_run_id(run_id)
         manifest = self._manifest(run_id)
         events = self.events_after(run_id, 0, limit=50_000)
@@ -568,13 +584,11 @@ class DashboardStore:
             session_usage=session_usage,
             request_started_at=manifest.started_at,
         ).to_dict()
-
     def tool_execution_diagnosis(
         self,
         run_id: str,
     ) -> dict[str, object]:
         """Project one run's Tool execution evidence without changing it."""
-
         run_id = safe_run_id(run_id)
         events = self.events_after(run_id, 0, limit=50_000)
         audit_records: tuple[Mapping[str, object], ...] = ()
@@ -598,13 +612,11 @@ class DashboardStore:
             audit_chain_valid=audit_chain_valid,
             audit_error=audit_error,
         ).to_dict()
-
     def visible_output_observations(
         self,
         run_id: str,
     ) -> tuple[VisibleOutputObservation, ...]:
         """Read content-free user-visibility acknowledgements."""
-
         path = self._visible_output_path(safe_run_id(run_id))
         if not path.is_file():
             return ()
@@ -634,14 +646,12 @@ class DashboardStore:
         except OSError:
             return ()
         return tuple(output)
-
     def record_visible_output(
         self,
         run_id: str,
         raw: Mapping[str, object],
     ) -> dict[str, object]:
         """Persist one browser visibility acknowledgement outside the journal."""
-
         run_id = safe_run_id(run_id)
         manifest = self._manifest(run_id)
         observed_at = _float(raw.get("observed_at"))
@@ -680,13 +690,11 @@ class DashboardStore:
                     row, ensure_ascii=False, separators=(",", ":")))
                 handle.write("\n")
         return row
-
     def _run_summary(self, manifest: RunManifest) -> dict[str, object]:
         return {
             **manifest.to_dict(),
             "has_events": self._events_path(manifest.run_id).is_file(),
         }
-
     def _manifest(self, run_id: str) -> RunManifest:
         path = self.runs_root / run_id / "manifest.json"
         try:
@@ -698,13 +706,10 @@ class DashboardStore:
         if not isinstance(raw, Mapping):
             raise ValueError("run manifest 顶层必须是 object")
         return RunManifest.from_dict(raw)
-
     def _events_path(self, run_id: str) -> Path:
         return self.runs_root / run_id / "events.jsonl"
-
     def _visible_output_path(self, run_id: str) -> Path:
         return self.runs_root / run_id / "visible-output.jsonl"
-
     def _latest_outcome(
         self,
         *,
@@ -722,7 +727,6 @@ class DashboardStore:
             return None
         return max(matches, key=lambda item: (
             item.recorded_at, item.outcome_id))
-
     def _session_usage(
         self,
         session_id: str,
@@ -748,16 +752,12 @@ class DashboardStore:
         if not any(item.trace_id == current_trace.trace_id for item in traces):
             traces.append(current_trace)
         return build_session_usage(traces, session_id=session_id)
-
-
 def _int(value: object) -> int:
     if isinstance(value, bool):
         return 0
     if isinstance(value, (int, float)):
         return int(value)
     return 0
-
-
 def _float(value: object) -> float:
     if isinstance(value, bool):
         return 0.0

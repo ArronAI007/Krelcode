@@ -59,6 +59,7 @@
         <button class="tab" data-tab="channel">Channel</button>
         <button class="tab" data-tab="context">Context</button>
         <button class="tab" data-tab="slo">SLO</button>
+        <button class="tab" data-tab="logs">Logs</button>
         <button class="tab" data-tab="experiments">Experiments</button>
         <button class="tab" data-tab="tools">Tools</button>
       </nav>
@@ -249,6 +250,25 @@
             </div>
           </div>
         </article>
+      </section>
+
+      <section id="panel-logs" class="panel">
+        <div class="panel-toolbar">
+          <div class="trace-filters">
+            <select id="log-severity-filter" title="最低严重级别">
+              <option value="">全部级别</option>
+              <option value="info">info+</option>
+              <option value="warning">warning+</option>
+              <option value="error">error+</option>
+              <option value="critical">critical</option>
+            </select>
+            <input id="log-run-filter" type="search" placeholder="run_id">
+            <input id="log-search" type="search" placeholder="搜索 message/attributes…">
+          </div>
+          <button id="refresh-logs" class="ghost">刷新</button>
+        </div>
+        <div id="logs-summary" class="kv empty">暂无日志</div>
+        <div id="logs-list" class="mini-events empty">暂无日志</div>
       </section>
 
       <section id="panel-tools" class="panel">

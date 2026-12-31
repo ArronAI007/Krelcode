@@ -403,6 +403,16 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   “LLM Call Latency · P50 / P95 / P99” 卡片，Execution Health 的 Span Health 也展示
   P50/P95/P99。
 
+- 结构化评测 Logs：
+  - `contracts/observability_metrics.py::LogRecord / LogSeverity`（含 severity_number 与过滤排序）；
+  - `observability/models.py::LocalLogSink` 写入 `.krelcode/observability/logs.jsonl`，
+    支持 `SecretRedactor` 脱敏、`StructuredLogHandler` 接管 Python logging、`read/filter_log_records`；
+  - `ObservabilitySink` 通过 `log_sink` 在 journal worker 中把关键事件
+    （run lifecycle / error / tool failure / LLM failure / permission / budget /
+    recovery / acceptance / task failed 等）投影为内容轻量 LogRecord；
+  - `DashboardStore.logs()` 支持 run/trace/severity/source/全文过滤；旧 run 无 logs 文件时
+    自动从 events.jsonl 回退派生；
+  - `GET /api/v1/logs` 与 Web UI 新增 `Logs` 标签页（级别/run/搜索过滤，15s 刷新）；
 - Agent 循环深度与熔断器状态：
   - `contracts/task_observability.py::LoopDepthReport`；
   - `observability/tool_diagnostics.py::build_loop_depth_report()` 按 run 统计

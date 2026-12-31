@@ -21,7 +21,14 @@ from krelcode.contracts.observability_metrics import (
     MetricObservation,
 )
 
-from .models import EventEnvelope, RunManifest
+from .models import (
+    EventEnvelope,
+    LocalLogSink,
+    RunManifest,
+    StructuredLogHandler,
+    log_records_from_event,
+    read_log_records,
+)
 from .projection import EventProjector
 from .retention import TraceRetentionPolicy
 from .tool_sandbox_metrics import ToolSandboxMetricRecorder
@@ -106,6 +113,7 @@ class _JournalWriter:
         *,
         queue_size: int,
         on_write_failure: Optional[Callable[[], None]] = None,
+        log_sink: Optional[LocalLogSink] = None,
     ) -> None:
         self.run_dir = Path(run_dir)
         self.events_path = self.run_dir / "events.jsonl"
@@ -116,8 +124,11 @@ class _JournalWriter:
         self._worker: Optional[asyncio.Task[None]] = None
         self._closed = False
         self.write_failures = 0
+        self.log_write_failures = 0
         self.last_error = ""
+        self.last_log_error = ""
         self.on_write_failure = on_write_failure
+        self.log_sink = log_sink
 
     async def start(self) -> None:
         if self._worker is not None:
@@ -161,6 +172,14 @@ class _JournalWriter:
                         self.on_write_failure()
                     except Exception:
                         pass
+            else:
+                if self.log_sink is not None:
+                    try:
+                        await asyncio.to_thread(
+                            self.log_sink.append_event, envelope)
+                    except Exception as exc:
+                        self.log_write_failures += 1
+                        self.last_log_error = f"{type(exc).__name__}: {exc}"
             finally:
                 self.queue.task_done()
 
@@ -201,6 +220,7 @@ class ObservabilitySink:
         on_drop: Optional[Callable[[str], None]] = None,
         metric_exporter: Optional[MetricExporterPort] = None,
         trace_exporter: Optional[TraceRunExporterPort] = None,
+        log_sink: Optional[LocalLogSink] = None,
     ) -> None:
         safe_run_id = "".join(
             char for char in manifest.run_id
@@ -229,6 +249,7 @@ class ObservabilitySink:
         )
         self.metric_exporter = metric_exporter
         self.trace_exporter = trace_exporter
+        self.log_sink = log_sink
         self.tool_sandbox_metrics = (
             ToolSandboxMetricRecorder(metric_exporter)
             if metric_exporter is not None else None
@@ -241,6 +262,7 @@ class ObservabilitySink:
                 "krelcode.observability.write_failures",
                 {"kind": "journal"},
             ),
+            log_sink=log_sink,
         )
         self.retention_policy = retention_policy
         self._unsubscribe: Optional[Callable[[], None]] = None
@@ -433,7 +455,11 @@ class ObservabilitySink:
 
 
 __all__ = [
+    "LocalLogSink",
     "ObservabilitySink",
+    "StructuredLogHandler",
     "append_jsonl",
     "atomic_write_json",
+    "log_records_from_event",
+    "read_log_records",
 ]

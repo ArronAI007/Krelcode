@@ -595,6 +595,132 @@ def histogram_quantile(
     return None
 
 
+class LogSeverity(str, Enum):
+    DEBUG = "debug"
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+    CRITICAL = "critical"
+
+
+_SEVERITY_RANK = {
+    LogSeverity.DEBUG: 0,
+    LogSeverity.INFO: 1,
+    LogSeverity.WARNING: 2,
+    LogSeverity.ERROR: 3,
+    LogSeverity.CRITICAL: 4,
+}
+_SEVERITY_NUMBER = {
+    LogSeverity.DEBUG: 5,
+    LogSeverity.INFO: 9,
+    LogSeverity.WARNING: 13,
+    LogSeverity.ERROR: 17,
+    LogSeverity.CRITICAL: 21,
+}
+
+
+def parse_log_severity(value: object, default: LogSeverity = LogSeverity.INFO) -> LogSeverity:
+    if isinstance(value, LogSeverity):
+        return value
+    text = str(value or "").strip().lower()
+    aliases = {
+        "debug": LogSeverity.DEBUG,
+        "info": LogSeverity.INFO,
+        "warning": LogSeverity.WARNING,
+        "warn": LogSeverity.WARNING,
+        "error": LogSeverity.ERROR,
+        "critical": LogSeverity.CRITICAL,
+        "fatal": LogSeverity.CRITICAL,
+    }
+    return aliases.get(text, default)
+
+
+def severity_rank(value: LogSeverity | str) -> int:
+    return _SEVERITY_RANK[parse_log_severity(value)]
+
+
+@dataclass(frozen=True)
+class LogRecord:
+    timestamp: float
+    severity: LogSeverity | str
+    message: str
+    logger: str = ""
+    source: str = ""
+    run_id: str = ""
+    trace_id: str = ""
+    span_id: str = ""
+    task_id: str = ""
+    agent_id: str = ""
+    step: int = 0
+    attributes: Mapping[str, object] = field(default_factory=dict)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "severity", parse_log_severity(self.severity))
+        for name in (
+            "message", "logger", "source", "run_id", "trace_id",
+            "span_id", "task_id", "agent_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "timestamp", max(0.0, float(self.timestamp or 0.0)))
+        object.__setattr__(self, "step", max(0, int(self.step or 0)))
+        object.__setattr__(
+            self, "attributes", MappingProxyType(dict(self.attributes)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def severity_number(self) -> int:
+        return _SEVERITY_NUMBER[LogSeverity(self.severity)]
+
+    @property
+    def rank(self) -> int:
+        return _SEVERITY_RANK[LogSeverity(self.severity)]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "timestamp": self.timestamp,
+            "severity": LogSeverity(self.severity).value,
+            "severity_number": self.severity_number,
+            "message": self.message,
+            "logger": self.logger,
+            "source": self.source,
+            "run_id": self.run_id,
+            "trace_id": self.trace_id,
+            "span_id": self.span_id,
+            "task_id": self.task_id,
+            "agent_id": self.agent_id,
+            "step": self.step,
+            "attributes": dict(self.attributes),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "LogRecord":
+        attributes = raw.get("attributes")
+        metadata = raw.get("metadata")
+        return cls(
+            timestamp=float(str(raw.get("timestamp") or 0.0)),
+            severity=str(raw.get("severity") or "info"),
+            message=str(raw.get("message") or ""),
+            logger=str(raw.get("logger") or ""),
+            source=str(raw.get("source") or ""),
+            run_id=str(raw.get("run_id") or ""),
+            trace_id=str(raw.get("trace_id") or ""),
+            span_id=str(raw.get("span_id") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            agent_id=str(raw.get("agent_id") or ""),
+            step=int(str(raw.get("step") or 0)),
+            attributes=(
+                dict(attributes) if isinstance(attributes, Mapping) else {}),
+            metadata=(
+                dict(metadata) if isinstance(metadata, Mapping) else {}),
+        )
+
+
 def validate_metric_label_names(labels: Sequence[str]) -> None:
     invalid = sorted(
         set(labels).intersection(HIGH_CARDINALITY_LABELS))
@@ -609,6 +735,8 @@ __all__ = [
     "DEFAULT_OUTPUT_RATE_BUCKETS",
     "HIGH_CARDINALITY_LABELS",
     "HistogramSnapshot",
+    "LogRecord",
+    "LogSeverity",
     "METRIC_DEFINITIONS",
     "MetricDefinition",
     "MetricExporterPort",
@@ -616,5 +744,7 @@ __all__ = [
     "MetricObservation",
     "MetricValidationError",
     "histogram_quantile",
+    "parse_log_severity",
+    "severity_rank",
     "validate_metric_label_names",
 ]

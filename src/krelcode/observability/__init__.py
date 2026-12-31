@@ -5,6 +5,12 @@ it, and failures in its journal/gateway cannot propagate into an Agent turn.
 """
 
 from .journal import ObservabilitySink
+from .models import (
+    LocalLogSink,
+    StructuredLogHandler,
+    log_records_from_event,
+    read_log_records,
+)
 from .cost_governance import LocalCostLedger
 from .metrics import (
     BurnRateSnapshot,
@@ -61,7 +67,9 @@ __all__ = [
     "ErrorBudgetSnapshot",
     "EventEnvelope",
     "LocalCostLedger",
+    "LocalLogSink",
     "ObservabilitySink",
+    "StructuredLogHandler",
     "InMemoryMetricExporter",
     "OTEL_GENAI_MAPPING_VERSION",
     "OTelExportConfig",
@@ -97,6 +105,8 @@ __all__ = [
     "build_retry_rate_report",
     "build_execution_health",
     "load_slo_alert_state",
+    "log_records_from_event",
+    "read_log_records",
     "build_session_usage",
     "build_semantic_trace",
     "build_tool_execution_diagnosis",

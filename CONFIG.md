@@ -1317,6 +1317,9 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 ├── tool_outputs/      超长工具输出全文（历史里留截断+路径引用）
 ├── memory/            # entries.jsonl + candidates.jsonl + MEMORY.md + topics/ + sessions/
 ├── jobs/              后台 Shell 任务脱敏日志（每任务 output.log，默认 10 MiB 上限）
+├── observability/
+│   ├── runs/          RunManifest + events.jsonl + visible-output.jsonl
+│   └── logs.jsonl     结构化评测 Logs（severity/message/run/trace/agent/attributes）
 ├── daemon/            workspace 单实例状态（见 [daemon]）
 │   ├── daemon.json    pid/instance/endpoint，不含 token
 │   ├── auth.token     本机客户端 bearer token（POSIX 0600）

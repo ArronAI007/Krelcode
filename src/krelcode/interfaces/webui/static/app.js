@@ -487,6 +487,71 @@ async function loadReliability() {
   }
 }
 
+async function loadLogs() {
+  const summaryRoot = $("logs-summary");
+  const listRoot = $("logs-list");
+  if (!summaryRoot || !listRoot) return;
+  const params = new URLSearchParams({limit: "500"});
+  const severity = $("log-severity-filter")?.value || "";
+  const runId = $("log-run-filter")?.value.trim() || "";
+  const search = $("log-search")?.value.trim() || "";
+  if (severity) params.set("severity", severity);
+  if (runId) params.set("run_id", runId);
+  if (search) params.set("q", search);
+  try {
+    const payload = await fetchJSON(`/api/v1/logs?${params.toString()}`);
+    const logs = payload.logs || [];
+    const counts = {};
+    for (const item of logs) {
+      const key = item.severity || "info";
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    summaryRoot.replaceChildren();
+    summaryRoot.className = "kv";
+    for (const [label, value] of [
+      ["Logs", formatNumber(logs.length)],
+      ["Critical", formatNumber(counts.critical || 0)],
+      ["Error", formatNumber(counts.error || 0)],
+      ["Warning", formatNumber(counts.warning || 0)],
+      ["Info", formatNumber(counts.info || 0)],
+    ]) {
+      summaryRoot.append(
+        make("span", "key", label),
+        make("strong", "value", value),
+      );
+    }
+    listRoot.replaceChildren();
+    listRoot.className = logs.length ? "mini-events" : "mini-events empty";
+    for (const item of logs) {
+      const attrs = Object.entries(item.attributes || {})
+        .filter(([key]) => !["event_name", "event_kind"].includes(key))
+        .map(([key, value]) => `${key}=${value}`)
+        .join(" · ");
+      const context = [
+        item.run_id ? `run=${item.run_id}` : "",
+        item.task_id ? `task=${item.task_id}` : "",
+        item.agent_id ? `agent=${item.agent_id}` : "",
+        item.trace_id ? `trace=${shortId(item.trace_id, 8)}` : "",
+        item.span_id ? `span=${shortId(item.span_id, 8)}` : "",
+      ].filter(Boolean).join(" · ");
+      listRoot.append(make(
+        "div",
+        "mini-event",
+        `${formatTime(item.timestamp)} · ${String(item.severity || "info").toUpperCase()} · ` +
+        `[${item.source || "log"}]${item.logger ? ` ${item.logger}` : ""} · ${item.message}` +
+        (context ? ` · ${context}` : "") +
+        (attrs ? ` · ${attrs}` : ""),
+      ));
+    }
+    if (!logs.length) listRoot.textContent = "暂无日志";
+  } catch (error) {
+    summaryRoot.className = "kv empty";
+    summaryRoot.textContent = "日志加载失败";
+    listRoot.className = "mini-events empty";
+    listRoot.textContent = error.message;
+  }
+}
+
 async function loadLoopDepth() {
   const summaryRoot = $("loop-depth-summary");
   const phasesRoot = $("loop-depth-phases");
@@ -1828,6 +1893,9 @@ function switchTab(name) {
     loadLoopDepth();
     loadCircuitBreakers();
   }
+  if (name === "logs") {
+    loadLogs();
+  }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
   }
@@ -1836,6 +1904,10 @@ function switchTab(name) {
 
 function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
+  $("refresh-logs")?.addEventListener("click", loadLogs);
+  $("log-severity-filter")?.addEventListener("change", loadLogs);
+  $("log-run-filter")?.addEventListener("change", loadLogs);
+  $("log-search")?.addEventListener("input", loadLogs);
   $("save-profile").addEventListener("click", saveProfile);
   $("save-tool-policy").addEventListener("click", saveToolPolicy);
   $("rotate-role").addEventListener("click", rotateRole);
@@ -1909,6 +1981,9 @@ async function init() {
   window.setInterval(loadLoopDepth, 15000);
   window.setInterval(loadCircuitBreakers, 15000);
   window.setInterval(checkServer, 15000);
+  window.setInterval(() => {
+    if ($("panel-logs")?.classList.contains("active")) loadLogs();
+  }, 15000);
 }
 
 init().catch((error) => showError(error.message));

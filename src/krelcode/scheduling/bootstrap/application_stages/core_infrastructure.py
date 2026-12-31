@@ -24,7 +24,11 @@ from krelcode.core.redact import SecretRedactor
 from krelcode.observability.models import stable_hash
 from krelcode.observability.metric_export import CompositeMetricExporter, InMemoryMetricExporter
 from krelcode.observability.otel_export import OTelExportConfig, OTelExportConfigError, OTelExportError, OTelExporter, OTelMetricExporter
-from krelcode.observability import ObservabilitySink, RunManifest
+from krelcode.observability import (
+    LocalLogSink,
+    ObservabilitySink,
+    RunManifest,
+)
 from krelcode.contracts.trace import TraceContext
 from krelcode.observability.retention import TraceRetentionPolicy
 from krelcode.observability.settings import ObservabilityOptions
@@ -215,6 +219,12 @@ async def build_observability_sink(
             if len(metric_exporters) == 1
             else CompositeMetricExporter(metric_exporters)
         )
+        layout = WorkspaceLayout.for_workspace(
+            loop.tool_context.workspace_root)
+        log_sink = LocalLogSink(
+            layout.observability_logs,
+            redactor=redactor,
+        )
         observability = ObservabilitySink(
             loop.tool_context.workspace_root,
             manifest,
@@ -237,6 +247,7 @@ async def build_observability_sink(
                 "详情见 .krelcode/observability/runs/<run>/manifest.json"),
             metric_exporter=metric_exporter,
             trace_exporter=trace_exporter,
+            log_sink=log_sink,
         )
         await observability.start()
         observability.attach(loop.bus)

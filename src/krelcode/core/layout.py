@@ -443,6 +443,10 @@ class WorkspaceLayout:
         return self.observability / "runs"
 
     @property
+    def observability_logs(self) -> Path:
+        return self.observability / "logs.jsonl"
+
+    @property
     def active_experiment(self) -> Path:
         return self.observability / "active-experiment.json"
 
