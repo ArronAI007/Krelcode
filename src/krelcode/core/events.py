@@ -772,7 +772,6 @@ class EventBus:
                     failure.subscriber).failure_count,
             },
         )
-
     def _slow_notice(self, failure: DeliveryFailure) -> ErrorClassified:
         return ErrorClassified(
             category="performance",
@@ -782,13 +781,14 @@ class EventBus:
                 "同步 handler 无法被抢占，请改为 async 或 executor='thread'"
             )[:500],
             source="event_bus",
-            details={"subscriber": failure.subscriber},
+            details={
+            "subscriber": failure.subscriber,
+            "detail": failure.detail,
+        },
         )
-
     @property
     def handler_count(self) -> int:
         return len(self._handlers)
-
     @property
     def strict(self) -> bool:
         return self._strict

@@ -531,6 +531,10 @@ def _event_log_severity(
     if name in {"run_failed", "error_occurred", "side_effect_confirmation_required"}:
         return LogSeverity.ERROR
     if name == "error_classified":
+        category = str(payload.get("category") or "").lower()
+        code = str(payload.get("code") or "").lower()
+        if category == "performance" or code == "subscriber_slow":
+            return LogSeverity.WARNING
         return (
             LogSeverity.WARNING
             if bool(payload.get("retryable")) else LogSeverity.ERROR
@@ -567,11 +571,20 @@ def _event_log_message(envelope: EventEnvelope) -> str:
     payload = envelope.payload
     name = envelope.name
     if name in {"error_occurred", "error_classified"}:
-        return " · ".join(item for item in (
+        details = payload.get("details")
+        details = details if isinstance(details, Mapping) else {}
+        parts = [
             str(payload.get("category") or ""),
             str(payload.get("code") or ""),
             str(payload.get("error") or payload.get("message") or ""),
-        ) if item) or name
+        ]
+        subscriber = str(details.get("subscriber") or "")
+        if subscriber:
+            parts.append(f"subscriber={subscriber}")
+        detail = str(details.get("detail") or "")
+        if detail:
+            parts.append(detail)
+        return " · ".join(item for item in parts if item) or name
     if name == "tool_call_completed":
         tool_call = payload.get("tool_call")
         tool_name = (
@@ -650,6 +663,12 @@ def _event_log_attributes(
         value = payload.get(key)
         if isinstance(value, (str, int, float, bool)) and str(value) != "":
             attributes[key] = value
+    details = payload.get("details")
+    if isinstance(details, Mapping):
+        for key in ("subscriber", "event_type", "failure_kind", "failure_count", "detail"):
+            value = details.get(key)
+            if isinstance(value, (str, int, float, bool)) and str(value) != "":
+                attributes[f"details_{key}"] = value
     tool_call = payload.get("tool_call")
     if isinstance(tool_call, Mapping):
         attributes["tool_name"] = str(tool_call.get("name") or "")

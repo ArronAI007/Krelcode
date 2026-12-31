@@ -362,3 +362,31 @@ def test_observability_sink_persists_full_llm_interaction_log(
     assert attrs["prompt_messages"][1]["content"] == "user full"
     assert attrs["prompt_tools"][0]["name"] == "write_file"
     assert attrs["completion_text"] == "done"
+
+
+def test_performance_subscriber_slow_is_warning_with_subscriber_detail() -> None:
+    event = EventEnvelope(
+        run_id="run-slow",
+        sequence=1,
+        timestamp=100.0,
+        kind="error",
+        name="error_classified",
+        payload={
+            "category": "performance",
+            "code": "subscriber_slow",
+            "message": "sync subscriber slow",
+            "retryable": False,
+            "details": {
+                "subscriber": "observability",
+                "detail": "5.120s > 5.000s",
+            },
+        },
+    )
+    records = log_records_from_event(event)
+    assert len(records) == 1
+    record = records[0]
+    assert record.severity.value == "warning"
+    assert "subscriber=observability" in record.message
+    assert "5.120s > 5.000s" in record.message
+    assert record.attributes["details_subscriber"] == "observability"
+    assert record.attributes["details_detail"] == "5.120s > 5.000s"
