@@ -39,7 +39,6 @@ COOKIE_NAME = "krelcode_observe"
 MAX_BODY_BYTES = 1024 * 1024
 STATIC_ROOT = Path(__file__).with_name("static")
 
-
 class DashboardHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -399,6 +398,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     limit=_query_int(query, "limit", 500, 1, 2000),
                     run_id=_query_string(query, "run_id"),
                     trace_id=_query_string(query, "trace_id"),
+                    session_id=_query_string(query, "session_id"),
                     severity_min=_query_string(query, "severity"),
                     source=_query_string(query, "source"),
                     query_text=_query_string(query, "q"),

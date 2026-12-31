@@ -417,7 +417,7 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
     与 `ToolCallCompleted.full_content` 为原始事件字段，不进入 content-light 事件投影；
   - `DashboardStore.logs()` 支持 run/trace/severity/source/全文过滤；旧 run 无 logs 文件时
     自动从 events.jsonl 回退派生；
-  - `GET /api/v1/logs` 与 Web UI 新增 `Logs` 标签页（级别/run/搜索过滤，15s 刷新）；
+  - `GET /api/v1/logs` 与 Web UI `Logs` 标签页（默认按当前选中 Run 过滤，可切换当前会话/全部；支持 `session_id`、级别/来源/run/搜索过滤，15s 刷新）；
 - Agent 循环深度与熔断器状态：
   - `contracts/task_observability.py::LoopDepthReport`；
   - `observability/tool_diagnostics.py::build_loop_depth_report()` 按 run 统计

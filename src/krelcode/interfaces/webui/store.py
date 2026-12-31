@@ -310,41 +310,36 @@ class DashboardStore:
             thresholds=self.slo_config.thresholds,
         ).to_dict()
     def logs(
-        self,
-        *,
-        limit: int = 500,
-        run_id: str = "",
-        trace_id: str = "",
-        severity_min: str = "",
-        source: str = "",
-        query_text: str = "",
+        self, *, limit: int = 500, run_id: str = "", trace_id: str = "",
+        severity_min: str = "", source: str = "", query_text: str = "",
+        session_id: str = "",
     ) -> list[dict[str, object]]:
         """Query structured evaluation logs, with legacy events fallback."""
         path = self.layout.observability_logs
+        session_runs = [str(item.get("run_id") or "")
+            for item in self.list_runs(limit=1_000)
+            if item.get("run_id") and (
+                not session_id
+                or str(item.get("session_id") or "") == session_id)]
+        run_ids = frozenset(session_runs) if session_id else None
         records = (
             read_log_records(
                 path, limit=limit, run_id=run_id, trace_id=trace_id,
                 severity_min=severity_min, source=source,
-                query_text=query_text,
-            )
+                query_text=query_text, run_ids=run_ids)
             if path.is_file() else ()
         )
         if not records:
             events: list[EventEnvelope] = []
-            for summary in self.list_runs(limit=1_000):
-                rid = str(summary.get("run_id") or "")
-                if not rid:
-                    continue
+            for rid in session_runs:
                 events.extend(self.events_after(rid, 0, limit=50_000))
-            derived: list[LogRecord] = []
-            for event in events:
-                derived.extend(log_records_from_event(event))
+            derived = [record for event in events
+                for record in log_records_from_event(event)]
             derived.sort(key=lambda item: item.timestamp, reverse=True)
             records = filter_log_records(
                 derived, limit=limit, run_id=run_id, trace_id=trace_id,
                 severity_min=severity_min, source=source,
-                query_text=query_text,
-            )
+                query_text=query_text, run_ids=run_ids)
         return [item.to_dict() for item in records]
     def loop_depth(self) -> dict[str, object]:
         """Aggregate agent loop step depth and phase transitions."""

@@ -255,6 +255,11 @@
       <section id="panel-logs" class="panel">
         <div class="panel-toolbar">
           <div class="trace-filters">
+            <select id="log-scope-filter" title="日志范围">
+              <option value="run">当前选中 Run</option>
+              <option value="session">当前会话</option>
+              <option value="all">全部日志</option>
+            </select>
             <select id="log-severity-filter" title="最低严重级别">
               <option value="">全部级别</option>
               <option value="info">info+</option>
@@ -269,7 +274,7 @@
               <option value="observability_event">事件日志</option>
               <option value="python_logging">Python Logging</option>
             </select>
-            <input id="log-run-filter" type="search" placeholder="run_id">
+            <input id="log-run-filter" type="search" placeholder="run_id（默认跟随选中 Run）">
             <input id="log-search" type="search" placeholder="搜索 message/attributes…">
           </div>
           <button id="refresh-logs" class="ghost">刷新</button>

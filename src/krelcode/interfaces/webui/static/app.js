@@ -3,6 +3,7 @@
 const state = {
   runs: [],
   currentRunId: "",
+  currentSessionId: "",
   events: [],
   eventSource: null,
   filter: "all",
@@ -661,11 +662,22 @@ async function loadLogs() {
   const params = new URLSearchParams({limit: "500"});
   const severity = $("log-severity-filter")?.value || "";
   const source = $("log-source-filter")?.value || "";
-  const runId = $("log-run-filter")?.value.trim() || "";
+  const manualRunId = $("log-run-filter")?.value.trim() || "";
+  const scope = $("log-scope-filter")?.value || "run";
+  let runId = "";
+  let sessionId = "";
+  if (scope === "run") {
+    runId = manualRunId || state.currentRunId || "";
+    if (!runId) sessionId = state.currentSessionId || "";
+  } else if (scope === "session") {
+    sessionId = state.currentSessionId || "";
+    if (!sessionId) runId = manualRunId || state.currentRunId || "";
+  }
   const search = $("log-search")?.value.trim() || "";
   if (severity) params.set("severity", severity);
   if (source) params.set("source", source);
   if (runId) params.set("run_id", runId);
+  if (sessionId) params.set("session_id", sessionId);
   if (search) params.set("q", search);
   try {
     const payload = await fetchJSON(`/api/v1/logs?${params.toString()}`);
@@ -1108,6 +1120,12 @@ function renderRuns() {
 async function selectRun(runId, target = {}) {
   if (!runId) return;
   state.currentRunId = runId;
+  const selected = state.runs.find((item) => item.run_id === runId);
+  state.currentSessionId = String(selected?.session_id || "");
+  const logRunInput = $("log-run-filter");
+  if (logRunInput) {
+    logRunInput.placeholder = `run_id（默认: ${shortId(runId, 18)}）`;
+  }
   state.traceTree = null;
   state.lastError = "";
   state.runStatus = "";
@@ -1141,8 +1159,13 @@ async function selectRun(runId, target = {}) {
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/health`),
     ]);
     renderRunHeader(runPayload);
+    state.currentSessionId = String(
+      runPayload.manifest?.session_id || state.currentSessionId || "");
     if (document.getElementById("panel-trace-tree").classList.contains("active")) {
       await loadTraceTree();
+    }
+    if (document.getElementById("panel-logs")?.classList.contains("active")) {
+      loadLogs();
     }
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
@@ -2096,6 +2119,7 @@ function switchTab(name) {
 function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
   $("refresh-logs")?.addEventListener("click", loadLogs);
+  $("log-scope-filter")?.addEventListener("change", loadLogs);
   $("log-severity-filter")?.addEventListener("change", loadLogs);
   $("log-source-filter")?.addEventListener("change", loadLogs);
   $("log-run-filter")?.addEventListener("change", loadLogs);

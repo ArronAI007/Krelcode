@@ -85,7 +85,9 @@ enabled = false
 
 评测 Logs 与事件日志分离：`events.jsonl` 是事实源，`logs.jsonl` 是内容轻量的诊断日志，
 记录关键失败/治理/生命周期事件以及 `StructuredLogHandler` 捕获的 Python logging；
-Web UI 的 `Logs` 标签页可按严重级别、run_id、全文查询，并通过 `GET /api/v1/logs` 读取。
+Web UI 的 `Logs` 标签页默认只展示当前选中 Run 的日志；可在日志范围中切换为当前会话
+（同 `session_id` 的所有 Run）或全部日志，并可按严重级别、run_id、全文查询；
+后端通过 `GET /api/v1/logs`（支持 `run_id` / `session_id` / `severity` / `source` / `q`）读取。
 
 其中交互日志包含完整内容（写入前统一经过 `SecretRedactor` 脱敏）：
 

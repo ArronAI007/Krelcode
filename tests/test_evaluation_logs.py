@@ -29,11 +29,16 @@ from krelcode.observability.models import (
 )
 
 
-def _manifest(tmp_path: Path, run_id: str = "run-logs") -> RunManifest:
+def _manifest(
+    tmp_path: Path,
+    run_id: str = "run-logs",
+    session_id: str = "",
+) -> RunManifest:
     return RunManifest(
         run_id=run_id,
         started_at=100.0,
         workspace_root=str(tmp_path),
+        session_id=session_id,
         code_version="1",
         provider="openai",
         model="gpt-5",
@@ -447,3 +452,54 @@ def test_acceptance_logs_only_failures_use_status_not_missing_passed_field() -> 
             "reason": "交付物不存在: report.json",
         },
     ]
+
+
+def test_dashboard_logs_filter_by_session_and_legacy_events_fallback(
+    tmp_path: Path,
+) -> None:
+    layout = WorkspaceLayout.for_workspace(tmp_path)
+    runs = (
+        ("run-a", "session-a"),
+        ("run-a2", "session-a"),
+        ("run-b", "session-b"),
+    )
+    for index, (run_id, session_id) in enumerate(runs):
+        run_dir = layout.observability_runs / run_id
+        run_dir.mkdir(parents=True)
+        manifest = _manifest(tmp_path, run_id=run_id, session_id=session_id)
+        (run_dir / "manifest.json").write_text(
+            json.dumps(manifest.to_dict()), encoding="utf-8")
+        (run_dir / "events.jsonl").write_text(
+            json.dumps(EventEnvelope(
+                run_id=run_id,
+                sequence=1,
+                timestamp=100.0 + index,
+                kind="run",
+                name="run_started",
+                payload={"task_id": f"task-{run_id}"},
+            ).to_dict()) + "\n",
+            encoding="utf-8",
+        )
+    sink = LocalLogSink(layout.observability_logs)
+    for index, (run_id, _session_id) in enumerate(runs):
+        sink.record(
+            severity="info",
+            message=f"{run_id} log",
+            source="test",
+            run_id=run_id,
+            attributes={"bucket": index},
+        )
+    assert [item.run_id for item in sink.list(
+        run_ids={"run-a", "run-a2"})] == ["run-a2", "run-a"]
+
+    store = DashboardStore(tmp_path)
+    assert [item["run_id"] for item in store.logs(run_id="run-a")] == ["run-a"]
+    session_logs = store.logs(session_id="session-a")
+    assert {item["run_id"] for item in session_logs} == {"run-a", "run-a2"}
+    assert all("run-b" not in item["message"] for item in session_logs)
+    assert store.logs(session_id="session-missing") == []
+
+    layout.observability_logs.unlink()
+    fallback = store.logs(session_id="session-a")
+    assert {item["run_id"] for item in fallback} == {"run-a", "run-a2"}
+    assert all(item["source"] == "observability_event" for item in fallback)

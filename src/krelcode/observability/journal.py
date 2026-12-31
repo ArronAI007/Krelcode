@@ -191,6 +191,7 @@ class LocalLogSink:
         source: str = "",
         logger: str = "",
         query_text: str = "",
+        run_ids: Optional[Iterable[str]] = None,
     ) -> tuple[LogRecord, ...]:
         return read_log_records(
             self.path,
@@ -201,6 +202,7 @@ class LocalLogSink:
             source=source,
             logger=logger,
             query_text=query_text,
+            run_ids=run_ids,
         )
 
 
@@ -667,13 +669,20 @@ def filter_log_records(
     source: str = "",
     logger: str = "",
     query_text: str = "",
+    run_ids: Optional[Iterable[str]] = None,
 ) -> tuple[LogRecord, ...]:
     minimum_rank = (
         severity_rank(severity_min) if severity_min.strip() else -1)
     needle = query_text.strip().lower()
+    allowed_run_ids = (
+        frozenset(str(item) for item in run_ids)
+        if run_ids is not None else None)
     output: list[LogRecord] = []
     for record in records:
         if run_id and record.run_id != run_id:
+            continue
+        if (allowed_run_ids is not None
+                and record.run_id not in allowed_run_ids):
             continue
         if trace_id and record.trace_id != trace_id:
             continue
@@ -704,6 +713,7 @@ def read_log_records(
     source: str = "",
     logger: str = "",
     query_text: str = "",
+    run_ids: Optional[Iterable[str]] = None,
 ) -> tuple[LogRecord, ...]:
     file_path = Path(path)
     if not file_path.is_file():
@@ -716,6 +726,9 @@ def read_log_records(
     minimum_rank = (
         severity_rank(severity_min) if severity_min.strip() else -1)
     needle = query_text.strip().lower()
+    allowed_run_ids = (
+        frozenset(str(item) for item in run_ids)
+        if run_ids is not None else None)
     output: list[LogRecord] = []
     for line in reversed(lines):
         if len(output) >= max(1, int(limit)):
@@ -730,6 +743,9 @@ def read_log_records(
         except (ValueError, TypeError, json.JSONDecodeError):
             continue
         if run_id and record.run_id != run_id:
+            continue
+        if (allowed_run_ids is not None
+                and record.run_id not in allowed_run_ids):
             continue
         if trace_id and record.trace_id != trace_id:
             continue
