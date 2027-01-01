@@ -14,6 +14,7 @@ from ....session.memory import (
     MemoryTombstoneBlocked,
     sync_memory_fragment,
 )
+from ....session.memory_dream import persist_reaper_state
 from ....session.memory_context import (
     record_memory_failure as _record_failure,
     record_read as _record_read,
@@ -403,6 +404,7 @@ async def reap_result(
         allow_hard_delete=allow_hard_delete,
         confirm_hard_delete=confirm_hard_delete,
     )
+    persist_reaper_state(store, result)
     if not dry_run:
         sync_memory_fragment(ctx.loop, store)
     lines = [

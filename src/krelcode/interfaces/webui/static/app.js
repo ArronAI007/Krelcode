@@ -1003,6 +1003,18 @@ function renderMemoryOperations(payload) {
     make("span", "value", `${formatNumber(stats.trace_linked || 0)} / ${formatNumber(stats.step_linked || 0)}`),
     make("span", "key", "Last lifecycle"),
     make("span", "value", stats.last_lifecycle_at || "—"),
+    make("span", "key", "Last reap"),
+    make("span", "value", (() => {
+      const reaper = payload?.reaper || {};
+      if (!reaper.completed_at) return "—";
+      const counts = reaper.counts || {};
+      return `${new Date(Number(reaper.completed_at) * 1000).toLocaleString()} · `
+        + `processed ${formatNumber(reaper.processed || 0)} · `
+        + `archived ${formatNumber(counts.archived || 0)} · `
+        + `quarantined ${formatNumber(counts.quarantined || 0)} · `
+        + `deleted ${formatNumber(counts.deleted || 0)} · `
+        + `errors ${formatNumber(counts.errors || 0)}`;
+    })()),
   );
   if (!operations.length) {
     root.className = "memory-ops empty";

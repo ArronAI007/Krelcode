@@ -714,6 +714,10 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   `~/.krelcode/memory/lineage.jsonl`（bootstrap 将 `user_path` 注入 recorder；项目
   ledger 仍保留当前 workshop 审计视图），`/memory trace` 会合并 project + user
   ledger 并按时间去重；
+- 最近一次 Reaper 结果持久化到 `.krelcode/memory/lifecycle-state.json`（原子写，
+  0600），记录 processed/decayed/archived/quarantined/deleted/errors/counts
+  与 completed_at；scheduler 与 `/memory reap` 都会刷新，`/api/v1/memory-operations`
+  返回 `reaper` 字段并在 Web UI `Memory Ops` 顶部展示最近一次结果；
 - 自动生命周期调度：Reaper 单个条目 apply 失败时会写入
   `write_failed/delete_failed` operation（source=memory_lifecycle，含 error_type）并继续
   处理其他条目；`MemoryDreamScheduler` 在 idle 延迟后同时触发

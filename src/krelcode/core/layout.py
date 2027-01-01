@@ -163,6 +163,10 @@ class WorkspaceLayout:
         return self.memory / "dream.jsonl"
 
     @property
+    def memory_lifecycle_state(self) -> Path:
+        return self.memory / "lifecycle-state.json"
+
+    @property
     def context_checkpoints(self) -> Path:
         return self.root / "context-checkpoints"
 

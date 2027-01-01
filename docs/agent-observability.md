@@ -389,7 +389,8 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
   lifecycle_events/lifecycle_failures/lifecycle_by_action/trace_linked/step_linked/
   last_lifecycle_at；`include_user=1`
   会合并 `~/.krelcode/memory/lineage.jsonl` 的用户全局操作（按 event_id 去重），
-  Web UI 范围提供“全部（含用户全局）”；不展示记忆正文；
+  Web UI 范围提供“全部（含用户全局）”；响应附带 `reaper` 最近一次生命周期清理
+  结果（`.krelcode/memory/lifecycle-state.json`）；不展示记忆正文；
 - **Trace Diff**：独立标签页，选择成功 Run 与失败 Run，展示可比性检查、共享前缀、
   结构/因果分叉点、阶段对齐和失败传播链；只读分析，不自动重放；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、

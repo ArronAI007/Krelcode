@@ -376,9 +376,8 @@ def memory_operations_report(
     include_user: bool = False,
 ) -> dict[str, Any]:
     """Read-only filter over the dedicated memory operation ledger."""
-    paths = [
-        WorkspaceLayout.for_workspace(workspace_root).memory / "lineage.jsonl",
-    ]
+    layout = WorkspaceLayout.for_workspace(workspace_root)
+    paths = [layout.memory / "lineage.jsonl"]
     if include_user:
         paths.append(
             WorkspaceLayout.for_workspace(Path.home()).memory
@@ -495,6 +494,15 @@ def memory_operations_report(
         at_value = str(record.get("at") or "")
         if at_value > last_event_at:
             last_event_at = at_value
+    reaper_state: dict[str, Any] = {}
+    state_path = layout.memory_lifecycle_state
+    if state_path.is_file():
+        try:
+            raw_state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, TypeError, ValueError):
+            raw_state = {}
+        if isinstance(raw_state, Mapping):
+            reaper_state = {str(key): value for key, value in raw_state.items()}
     reverse = str(order or "desc").strip().lower() != "asc"
     filtered.sort(
         key=lambda item: (
@@ -520,6 +528,7 @@ def memory_operations_report(
             "status": status,
             "include_user": bool(include_user),
         },
+        "reaper": reaper_state,
         "summary": {
             "by_operation": by_operation,
             "by_status": by_status,

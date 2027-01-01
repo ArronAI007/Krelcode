@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -37,7 +38,11 @@ from .memory_models import (
     MemoryStabilityLayer,
 )
 from .memory_utils import memory_digest, memory_texts_conflict
-from .memory_lifecycle import MemoryLifecyclePolicy, MemoryLifecycleReaper
+from .memory_lifecycle import (
+    MemoryLifecyclePolicy,
+    MemoryLifecycleReaper,
+    MemoryLifecycleReapResult,
+)
 from .memory_tombstones import MemoryTombstoneBlocked
 from krelcode.core.file_lock import InterProcessFileLock
 from krelcode.state.storage.derived_view_runtime import LocalDerivedViewRuntimeStore
@@ -578,8 +583,10 @@ class MemoryDreamScheduler:
             return
         reaper = MemoryLifecycleReaper(
             self.coordinator.store, policy=self.reap_policy)
-        self.last_reap_result = await asyncio.to_thread(
+        result = await asyncio.to_thread(
             reaper.reap, allow_hard_delete=False)
+        self.last_reap_result = result
+        persist_reaper_state(self.coordinator.store, result)
 
     async def _emit_outcomes(
         self,
@@ -656,6 +663,61 @@ class MemoryDreamScheduler:
         self._startup_task = None
 
 
+def persist_reaper_state(
+    store: object,
+    result: MemoryLifecycleReapResult,
+) -> dict[str, object]:
+    """Persist last lifecycle reaper summary for Memory Ops/API visibility."""
+    workspace_root = getattr(store, "workspace_root", None)
+    if workspace_root is None:
+        return {}
+    path = _layout(Path(workspace_root)).memory_lifecycle_state
+    payload: dict[str, object] = {
+        "schema_version": 1,
+        "completed_at": time.time(),
+        "processed": int(result.processed),
+        "decayed": list(result.decayed),
+        "archived": list(result.archived),
+        "read_blocked": list(result.read_blocked),
+        "quarantined": list(result.quarantined),
+        "deleted": list(result.deleted),
+        "legal_hold": list(result.legal_hold),
+        "kept": list(result.kept),
+        "errors": list(result.errors),
+        "dry_run": bool(result.dry_run),
+        "counts": {
+            "decayed": len(result.decayed),
+            "archived": len(result.archived),
+            "read_blocked": len(result.read_blocked),
+            "quarantined": len(result.quarantined),
+            "deleted": len(result.deleted),
+            "legal_hold": len(result.legal_hold),
+            "kept": len(result.kept),
+            "errors": len(result.errors),
+        },
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f".{path.name}.tmp-{uuid.uuid4().hex[:8]}")
+        try:
+            temp.write_text(
+                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                encoding="utf-8")
+            temp.replace(path)
+            try:
+                path.chmod(0o600)
+            except OSError:
+                pass
+        finally:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+    except OSError:
+        return payload
+    return payload
+
+
 def _absolute_paths(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(
         re.findall(r"(?<!\w)/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+", text)
@@ -671,6 +733,7 @@ __all__ = [
     "MemoryDreamProposal",
     "MemoryDreamScheduler",
     "MemoryDreamStore",
+    "persist_reaper_state",
 ]
 
 

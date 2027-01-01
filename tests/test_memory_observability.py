@@ -496,6 +496,13 @@ def test_idle_memory_scheduler_runs_lifecycle_reap_without_dream(
     assert result is not None
     archived = getattr(result, "archived", ())
     assert archived == (entry.id,)
+    state_path = tmp_path / ".krelcode" / "memory" / "lifecycle-state.json"
+    assert state_path.is_file()
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["archived"] == [entry.id]
+    assert state["counts"]["archived"] == 1
+    api = DashboardStore(tmp_path).memory_operations()
+    assert api["reaper"]["archived"] == [entry.id]
 
 
 def test_user_scope_operations_mirror_to_global_user_ledger(
