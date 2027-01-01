@@ -594,3 +594,32 @@ def test_reaper_failure_is_recorded_in_memory_ledger(
     assert failure.metadata["error_type"] == "OSError"
     assert failure.metadata["status"] == "write_failed"
     assert failure.trace_id
+
+
+def test_memory_forget_residual_purge_partial_failure_is_visible(
+    tmp_path: Path,
+) -> None:
+    loop, store, recorder, _events = _loop_and_store(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+    entry = store.add("partial purge item", scope="project")
+    exports_dir = tmp_path / ".krelcode" / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    # A directory named like an export makes the purge scanner fail on it.
+    (exports_dir / "memory-bad.md").mkdir()
+
+    result = asyncio.run(controller.execute_command(
+        f"/memory forget {entry.id} --reason partial"))
+    assert "已删除" in result.output[0]
+    records = recorder.store.records()
+    deleted = next(
+        item for item in records
+        if item.action == "deleted"
+        and item.metadata.get("deletion_manifest")
+    )
+    manifest = deleted.metadata["deletion_manifest"]
+    assert isinstance(manifest, dict)
+    assert manifest["status"] == "partial"
+    purge = manifest["purge"]
+    assert isinstance(purge, dict)
+    assert purge["errors"]
+    assert entry.id not in {item.id for item in store.list(limit=0)}

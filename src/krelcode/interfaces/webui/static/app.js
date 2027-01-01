@@ -1016,6 +1016,34 @@ function renderMemoryOperations(payload) {
         + `errors ${formatNumber(counts.errors || 0)}`;
     })()),
   );
+  const reaper = payload?.reaper || {};
+  const reaperRoot = $("memory-op-reaper");
+  if (reaperRoot) {
+    reaperRoot.replaceChildren();
+    if (reaper.completed_at) {
+      const counts = reaper.counts || {};
+      reaperRoot.classList.remove("hidden");
+      reaperRoot.append(make("div", "card-title", "Last Lifecycle Reap"));
+      reaperRoot.append(make("div", "muted", [
+        `processed ${formatNumber(reaper.processed || 0)}`,
+        `decayed ${formatNumber(counts.decayed || 0)}`,
+        `archived ${formatNumber(counts.archived || 0)}`,
+        `quarantined ${formatNumber(counts.quarantined || 0)}`,
+        `deleted ${formatNumber(counts.deleted || 0)}`,
+        `errors ${formatNumber(counts.errors || 0)}`,
+        reaper.dry_run ? "dry-run" : "applied",
+      ].join(" · ")));
+      for (const key of ["archived", "quarantined", "deleted", "errors"]) {
+        const values = Array.isArray(reaper[key]) ? reaper[key] : [];
+        if (!values.length) continue;
+        reaperRoot.append(make("div", "memory-op-reaper-list",
+          `${key}: ${values.slice(0, 8).map((item) => String(item)).join(", ")}` +
+          (values.length > 8 ? ` … +${values.length - 8}` : "")));
+      }
+    } else {
+      reaperRoot.classList.add("hidden");
+    }
+  }
   if (!operations.length) {
     root.className = "memory-ops empty";
     root.textContent = "当前过滤条件下没有 Memory 操作";
