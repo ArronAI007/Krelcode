@@ -730,7 +730,9 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   只读过滤 ledger（run/session/trace/turn/operation/action/memory_id/status），Web UI
   `Memory Ops` 页签展示内容无关操作记录与 deletion manifest；响应附带 summary
   （by_operation/by_status/failures/lifecycle_events/trace_linked/step_linked/
-  last_event_at/last_lifecycle_at），可用于 reaper/失败率观测；`include_user=true`
+  last_event_at/last_lifecycle_at/lifecycle_failures/lifecycle_by_action），可用于
+  reaper/失败率观测；OTel `MEMORY` span 携带 `krelcode.memory.*` 内容无关属性；
+  `include_user=true`
   合并用户全局 ledger（按 event_id 去重）。
 
 ### 9.3 `/context` 与 TUI

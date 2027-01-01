@@ -402,6 +402,8 @@ def test_memory_operations_api_and_store_filters(
     assert writes["summary"]["by_operation"].get("write", 0) >= 1
     assert writes["summary"]["failures"] == 0
     assert writes["summary"]["trace_linked"] >= 1
+    assert "lifecycle_by_action" in writes["summary"]
+    assert "lifecycle_failures" in writes["summary"]
     ordered = dashboard.memory_operations(
         trace_id=TRACE_ID, order="asc", limit=10)
     assert len(ordered["operations"]) <= 10

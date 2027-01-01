@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from krelcode.decision.agent.context.compaction_attempt import compaction_attempt_keys, compaction_summary_attempt
+from krelcode.core.context_events import MemoryGovernanceChanged, MemoryWritten
 from krelcode.core.events import RunFinished, RunStarted
 from krelcode.core.redact import SecretRedactor
 from krelcode.observability.models import EventEnvelope
@@ -551,3 +552,51 @@ def test_semantic_kind_roles_and_subtypes_are_centralized() -> None:
     assert semantic_span_subtype("MEMORY", "memory.candidate.observed") == "candidate"
     assert semantic_span_subtype("MEMORY", "memory.governance.changed") == "governance"
     assert semantic_span_subtype("LLM", "chat mock") == ""
+
+
+def test_otel_maps_memory_operation_metadata_without_body() -> None:
+    projector = EventProjector("run-mem", SecretRedactor())
+    written = projector.project(MemoryWritten(
+        memory_id="memory-1",
+        action="added",
+        scope="project",
+        kind="note",
+        source="manual",
+        confidence=0.8,
+        ttl_seconds=3600.0,
+        valid_to="2099-01-01T00:00:00+00:00",
+        trace_id=TRACE_ID,
+        turn_id="turn-1",
+        step=2,
+    ), 1)
+    governance = projector.project(MemoryGovernanceChanged(
+        memory_id="memory-1",
+        action="deleted",
+        scope="project",
+        kind="note",
+        reason="privacy",
+        trace_id=TRACE_ID,
+        turn_id="turn-1",
+        step=3,
+        deletion_manifest={
+            "deletion_id": "memdel-1",
+            "mode": "hard_delete",
+            "status": "completed",
+            "residual_stores": ["session_history"],
+        },
+    ), 2)
+    trace = build_semantic_trace([written, governance])
+    spans = by_kind(trace, "MEMORY")
+    assert len(spans) == 2
+    mapper = OTelSemanticMapper()
+    write_attrs = mapper.map_span(spans[0])["attributes"]
+    assert write_attrs["gen_ai.operation.name"] == "memory"
+    assert write_attrs["krelcode.memory.source"] == "manual"
+    assert write_attrs["krelcode.memory.confidence"] == "0.8"
+    assert write_attrs["krelcode.memory.ttl_seconds"] == "3600.0"
+    assert write_attrs["krelcode.memory.valid_to"] == "2099-01-01T00:00:00+00:00"
+    assert "krelcode.memory.body" not in write_attrs
+    delete_attrs = mapper.map_span(spans[1])["attributes"]
+    assert delete_attrs["krelcode.memory.deletion.deletion_id"] == "memdel-1"
+    assert delete_attrs["krelcode.memory.deletion.mode"] == "hard_delete"
+    assert delete_attrs["krelcode.memory.deletion.status"] == "completed"

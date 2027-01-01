@@ -458,6 +458,8 @@ def memory_operations_report(
     by_status: dict[str, int] = {}
     failures = 0
     lifecycle_events = 0
+    lifecycle_failures = 0
+    lifecycle_by_action: dict[str, int] = {}
     trace_linked = 0
     step_linked = 0
     last_event_at = ""
@@ -476,12 +478,19 @@ def memory_operations_report(
         ) in {"decay", "archive", "block_reads", "quarantine"}
         if lifecycle:
             lifecycle_events += 1
+            lifecycle_action = str(record.get("action") or "")
+            lifecycle_by_action[lifecycle_action] = (
+                lifecycle_by_action.get(lifecycle_action, 0) + 1)
+            if status_name in {"failed", "blocked", "partial"} or (
+                lifecycle_action.endswith(("_failed", "_blocked"))
+            ):
+                lifecycle_failures += 1
             at_value = str(record.get("at") or "")
             if at_value > last_lifecycle_at:
                 last_lifecycle_at = at_value
         if str(record.get("trace_id") or ""):
             trace_linked += 1
-        if int(record.get("step") or 0) > 0:
+        if _as_int(record.get("step")) > 0:
             step_linked += 1
         at_value = str(record.get("at") or "")
         if at_value > last_event_at:
@@ -516,6 +525,8 @@ def memory_operations_report(
             "by_status": by_status,
             "failures": failures,
             "lifecycle_events": lifecycle_events,
+            "lifecycle_failures": lifecycle_failures,
+            "lifecycle_by_action": lifecycle_by_action,
             "trace_linked": trace_linked,
             "step_linked": step_linked,
             "last_event_at": last_event_at,

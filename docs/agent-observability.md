@@ -312,6 +312,8 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
 
 - 每条记录有 `operation`：`read / write / delete / candidate / governance`，并携带
   `trace_id/span_id/parent_span_id/turn_id/step/session_id/run_id/task_id/agent_id`；
+- OTel 导出在 `MEMORY` span 上附加 `krelcode.memory.source/confidence/ttl_seconds/
+  valid_to/expires_at/read_kind/result_count/deletion.*` 等内容无关属性；
 - 写入/治理记录携带 `source/confidence/ttl_seconds/valid_to/expires_at/
   memory_type/origin/stability_layer/sensitivity/revision`，以及 `memory_id/scope/kind`；
 - 读记录携带 `read_kind`（如 `context_index`、`tool_search`、`command_list`）与
@@ -384,7 +386,8 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
 - **Memory Ops**：独立标签页，只读查询独立 Memory operation ledger，按会话/Run/
   operation/memory id/trace 过滤，展示 source、confidence、TTL、Trace/步骤上下文、
   失败状态与 deletion manifest；顶部 summary 聚合 by_operation/by_status/failures/
-  lifecycle_events/trace_linked/step_linked/last_lifecycle_at；`include_user=1`
+  lifecycle_events/lifecycle_failures/lifecycle_by_action/trace_linked/step_linked/
+  last_lifecycle_at；`include_user=1`
   会合并 `~/.krelcode/memory/lineage.jsonl` 的用户全局操作（按 event_id 去重），
   Web UI 范围提供“全部（含用户全局）”；不展示记忆正文；
 - **Trace Diff**：独立标签页，选择成功 Run 与失败 Run，展示可比性检查、共享前缀、

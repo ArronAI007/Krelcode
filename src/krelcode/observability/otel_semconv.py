@@ -179,6 +179,23 @@ class OTelSemanticMapper:
             value = span.attributes.get(key)
             if value not in (None, ""):
                 attributes[f"krelcode.semantic.{key}"] = str(value)
+        if kind is AgentSemanticKind.MEMORY:
+            for key in (
+                "source", "confidence", "ttl_seconds", "valid_to",
+                "expires_at", "read_kind", "result_count", "memory_id",
+                "candidate_id", "scope", "action", "operation",
+                "request_hash", "principal_id", "tokens", "retrieval_ms",
+                "status", "deletion_id",
+            ):
+                value = span.attributes.get(key)
+                if isinstance(value, (str, int, float, bool)) and value != "":
+                    attributes[f"krelcode.memory.{key}"] = str(value)
+            manifest = span.attributes.get("deletion_manifest")
+            if isinstance(manifest, Mapping):
+                for key in ("deletion_id", "mode", "status"):
+                    value = manifest.get(key)
+                    if value not in (None, ""):
+                        attributes[f"krelcode.memory.deletion.{key}"] = str(value)
         return MappingProxyType({
             "name": span.name,
             "kind": kind.value,
