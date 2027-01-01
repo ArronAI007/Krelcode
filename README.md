@@ -278,6 +278,7 @@ krelcode
 /plan          生成或管理执行计划
 /diff          审阅代码变更
 /rewind        回退到历史轮次
+/timeline      时间旅行：检查点/回放/分叉重跑
 /resume        恢复会话
 /exit          退出
 ```

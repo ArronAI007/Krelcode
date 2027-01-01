@@ -333,6 +333,32 @@ Execution Health 的 `kind_health` 是类型级统计；Span Health Score 则把
   `Worst Spans` 列表；OTel Span 属性导出 `krelcode.semantic.health_score/health_grade/
   health_severity`。
 
+### 时间旅行调试（Time Travel Debugger）
+
+Web UI **Time Travel** 页签和 CLI `/timeline` 提供基于录制事实的可交互时间旅行：
+
+- **逐 step 录制**：`TimeTravelRecorder` 旁路订阅事件总线，写入
+  `.krelcode/time-travel/<session_id>.jsonl`（hash chain），记录 `run_started`、
+  `step_started`、`llm_response`（完整 message/usage/model/request digest）、
+  `llm_attempt`、`tool_call/tool_result`（参数、结果 digest、execution/side-effect 事实）、
+  `approval_*`、`security_decision/guardrail`、`memory`、`compaction`、`context_checkpoint`、
+  `plan_updated` 与 `run_finished/failed/cancelled`；每条记录带规范化 history 的增量
+  `history_added` 或重置 `history_reset`，可用于校验确定性状态；
+- **时间线播放器**：交互拖动/播放任意 step/sequence；检查点状态包含 run/turn/step、
+  history tail/digest、active tool calls、待审批与决策、memory ops、compactions、
+  files touched，以及关联的 file checkpoint groups、context checkpoints、
+  StateCheckpointBundle 引用；
+- **确定性回放（recorded facts only）**：`replay_time_travel` 重放并校验每一步
+  history digest 与事件 hash chain，**不重新调用模型、不执行工具副作用**；返回
+  deterministic/verified/mismatches 与副作用处置列表；
+- **分叉与副作用对账**：修改历史某一步输入（文本或工具 JSON 参数）后生成 fork plan：
+  后续模型 `rerun_model`，只读工具 `replay_recorded`，已提交副作用有 idempotency key
+  时 `reconcile`（复用同一幂等键），否则 `manual_review`，unknown 一律 `manual_review`；
+  plan 写入 `.krelcode/time-travel/forks/`，CLI `/timeline fork <n> --edit … [--force]`
+  可切换新会话并立即重跑；
+- **API**：`GET /api/v1/runs/{run_id}/time-travel?sequence=N`、`POST .../time-travel/replay`、
+  `POST .../time-travel/fork`；只读报告不修改历史或运行中任务。
+
 ### Memory 操作可观测性（第一类公民）
 
 Memory 的读、写、删除不依赖普通日志，而是进入独立的
@@ -425,6 +451,8 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
   结果（`.krelcode/memory/lifecycle-state.json`），Memory Ops 顶部展示 processed/
   archived/quarantined/deleted/errors 及最多 8 个条目 ID（其余折叠计数）；
   不展示记忆正文；
+- **Time Travel**：独立标签页，逐 step 时间线播放器/滑动条、检查点状态检查、
+  确定性事实回放校验与修改输入后的分叉重跑计划（副作用对账矩阵）；
 - **Trace Diff**：独立标签页，选择成功 Run 与失败 Run，展示可比性检查、共享前缀、
   结构/因果分叉点、阶段对齐和失败传播链；只读分析，不自动重放；
 - **Execution Health**：Span 健康分布、Span Health Score 与 Worst Spans、首次失败与传播路径、最终运行/业务结果、

@@ -10,6 +10,7 @@ from krelcode.contracts.cost_governance import CostDimensions
 from krelcode.observability.cost_governance import LocalCostLedger
 from krelcode.state.session.autocommit import AutoCommitter
 from krelcode.state.session.checkpoint import CheckpointManager
+from krelcode.state.session.session_files import TimeTravelRecorder
 from krelcode.state.session.commands.ports import ModelSwitchPort
 from krelcode.decision.agent.turn.assemble.runtime_services import TelemetryServicePort
 from krelcode.observability.telemetry import TelemetryRuntime, build_telemetry_runtime
@@ -47,6 +48,18 @@ async def build_session_services(
     if not context.args.no_checkpoint:
         checkpoints = CheckpointManager(loop.tool_context.workspace_root)
         checkpoints.attach(loop.bus)
+
+    def _time_travel_session_id() -> str:
+        session_recorder = loop.services.session.recorder
+        return session_recorder.path.stem if session_recorder is not None else ""
+
+    time_travel = TimeTravelRecorder(
+        loop.tool_context.workspace_root,
+        lambda: loop.history,
+        session_id_getter=_time_travel_session_id,
+        redactor=core.redactor,
+    )
+    time_travel.attach(loop.bus)
 
     usage = UsageTracker(model=getattr(loop.llm, "model", None))
     usage.attach(loop.bus)

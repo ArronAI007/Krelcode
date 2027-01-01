@@ -321,3 +321,16 @@ button { cursor: pointer; }
 .semantic-health.health-warning { background: #f6d365; }
 .semantic-health.health-degraded { background: #f6a35c; }
 .semantic-health.health-critical { background: #ff7b72; }
+
+.tt-controls { display: flex; align-items: center; gap: 12px; margin: 10px 0; }
+.tt-controls input[type="range"] { flex: 1; accent-color: var(--accent); }
+.tt-timeline { display: flex; flex-wrap: wrap; gap: 6px; max-height: 260px; overflow: auto; }
+.tt-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid rgba(255,255,255,.13); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.tt-chip:hover, .tt-chip.active { border-color: var(--accent); background: rgba(126,226,168,.12); }
+.tt-chip-seq { color: var(--muted); font-size: 10px; }
+.tt-chip-kind { font-size: 9px; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); }
+.tt-chip.kind-tool .tt-chip-kind { color: #f6a35c; }
+.tt-chip.kind-hitl .tt-chip-kind, .tt-chip.kind-guardrail .tt-chip-kind { color: #f6d365; }
+.tt-chip.kind-memory .tt-chip-kind { color: #8ab4ff; }
+.tt-field { display: block; font-size: 11px; color: var(--muted); margin: 8px 0; }
+.tt-field textarea, .tt-field input { width: 100%; margin-top: 4px; box-sizing: border-box; }

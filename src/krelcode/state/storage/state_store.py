@@ -179,6 +179,24 @@ class LocalTransactionalStateStore(StateCheckpointStorePort):
             return max(candidates, key=lambda item: item.sequence)
         return self._load_legacy(bundle_id)
 
+    def list_for_session(
+        self,
+        session_id: str,
+        *,
+        limit: int = 200,
+    ) -> list[StateCheckpointBundle]:
+        candidates = [
+            bundle for bundle in self._transaction_bundles()
+            if not session_id or bundle.session_id == session_id
+        ]
+        candidates.extend(self._legacy_bundles(session_id))
+        unique = {bundle.bundle_id: bundle for bundle in candidates}
+        ordered = sorted(
+            unique.values(),
+            key=lambda item: (item.created_at, item.sequence),
+        )
+        return ordered[-max(1, int(limit)):]
+
     def latest_for_session(
         self,
         session_id: str,

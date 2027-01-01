@@ -24,6 +24,7 @@ _HANDLERS: dict[str, tuple[str, str]] = {
     "resume": ("session_ops", "handle_resume"),
     "fork": ("session_ops", "handle_fork"),
     "rewind": ("session_ops", "handle_rewind"),
+    "timeline": ("session_ops", "handle_timeline"),
     "rename": ("session_ops", "handle_rename"),
     "delete": ("session_ops", "handle_delete"),
     "mcp": ("command_ops", "handle_mcp"),

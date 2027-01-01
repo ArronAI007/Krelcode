@@ -20,6 +20,7 @@ from .event_filters import filter_events as _filter_events
 from .failure_bundle import build_failure_bundle
 from .event_filters import group_traces as _group_traces
 from .event_filters import trace_tree as _trace_tree
+from .event_filters import time_travel_fork, time_travel_replay, time_travel_report
 from urllib.parse import parse_qs, urlsplit
 
 from krelcode.observability.experiments import (
@@ -189,11 +190,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:3] == ["api", "v1", "runs"]:
                 self._send_json(self._merged_run(parts[3]))
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "events"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "events":
                 after = _query_int(query, "after", 0, 0, 2_000_000_000)
                 limit = _query_int(query, "limit", 10_000, 1, 50_000)
                 events = self.dashboard.store.read_events(
@@ -209,11 +206,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json({"events": events})
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "trace-tree"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "trace-tree":
                 # run → trace → turn → step → span 的树；payload 不复制，只给索引
                 events = _filter_events(
                     self.dashboard.store.read_events(
@@ -235,11 +228,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json({"traces": traces})
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "failure-bundle"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "failure-bundle":
                 # 最小复现包：只含出错链路的事件 payload + 链路树
                 all_events = self.dashboard.store.read_events(
                     parts[3], after=0, limit=50_000)
@@ -260,11 +249,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_download(
                     body, _export_name(parts[3], "", "failure-bundle"))
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "traces"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "traces":
                 # 按 trace 分组的链路摘要：前端用来做"只看这条 trace"
                 events = _filter_events(
                     self.dashboard.store.read_events(
@@ -275,50 +260,36 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(self.dashboard.store.semantic_trace(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "span-health":
                 self._send_json(self.dashboard.store.span_health(parts[3])); return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "health"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "time-travel":
+                raw_seq = _query_string(query, "sequence")
+                try:
+                    seq = int(raw_seq) if raw_seq else None
+                    self._send_json(time_travel_report(
+                        self.dashboard.store.workspace_root,
+                        run_id=parts[3], sequence=seq))
+                except (TypeError, ValueError) as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "health":
                 self._send_json(
                     self.dashboard.store.execution_health(parts[3]))
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "diagnosis"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "diagnosis":
                 self._send_json(
                     self.dashboard.store.tool_execution_diagnosis(parts[3]))
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "application"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "application":
                 self._send_json(
                     self.dashboard.store.application(parts[3]).to_dict())
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "channel"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "channel":
                 self._send_json(self.dashboard.store.channel(parts[3]))
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "release"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "release":
                 self._send_json(
                     self.dashboard.store.runtime_release(parts[3]).to_dict())
                 return
-            if (
-                len(parts) == 5
-                and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "stream"
-            ):
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "stream":
                 after = _query_int(query, "after", 0, 0, 2_000_000_000)
                 self._stream_events(parts[3], after)
                 return
@@ -563,6 +534,33 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
             return
         parts = [part for part in parsed.path.split("/") if part]
+        if (len(parts) == 6 and parts[:3] == ["api", "v1", "runs"]
+                and parts[4] == "time-travel" and parts[5] in {"replay", "fork"}):
+            try:
+                body = dict(self._read_json_body())
+                sequence = (int(body["sequence"])
+                            if body.get("sequence") is not None else None)
+                if parts[5] == "replay":
+                    result = time_travel_replay(
+                        self.dashboard.store.workspace_root,
+                        run_id=parts[3], sequence=sequence)
+                else:
+                    if sequence is None:
+                        raise ValueError("fork 需要 sequence")
+                    result = time_travel_fork(
+                        self.dashboard.store.workspace_root,
+                        run_id=parts[3], sequence=sequence,
+                        edit=str(body.get("edit") or ""),
+                        instruction=str(body.get("instruction") or ""))
+            except (TypeError, ValueError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            except OSError as exc:
+                self._send_json(
+                    {"error": f"time_travel_write_failed: {exc}"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR)
+            else:
+                self._send_json(result)
+            return
         if (
             len(parts) == 6
             and parts[:4] == ["api", "v1", "control", "tools"]

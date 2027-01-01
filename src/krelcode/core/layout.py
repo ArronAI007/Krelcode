@@ -171,6 +171,14 @@ class WorkspaceLayout:
         return self.root / "context-checkpoints"
 
     @property
+    def time_travel(self) -> Path:
+        return self.root / "time-travel"
+
+    @property
+    def time_travel_forks(self) -> Path:
+        return self.time_travel / "forks"
+
+    @property
     def subagent_checkpoints(self) -> Path:
         return self.context_checkpoints / "subagents"
 

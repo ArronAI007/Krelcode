@@ -57,6 +57,7 @@
         <button class="tab" data-tab="trace-diff">Trace Diff</button>
         <button class="tab" data-tab="trace-tree">Trace Tree</button>
         <button class="tab" data-tab="health">Execution Health</button>
+        <button class="tab" data-tab="time-travel">Time Travel</button>
         <button class="tab active" data-tab="timeline">Live Timeline</button>
         <button class="tab" data-tab="channel">Channel</button>
         <button class="tab" data-tab="context">Context</button>
@@ -131,6 +132,45 @@
           <div class="card-title" style="margin-top:12px">Worst Spans</div>
           <div id="health-worst-spans" class="mini-events empty">暂无 Span 健康分数</div>
         </article>
+      </section>
+
+      <section id="panel-time-travel" class="panel">
+        <article class="card">
+          <div class="panel-toolbar">
+            <span class="card-title">Time Travel Debugger · Session Replay &amp; Fork</span>
+            <span id="tt-meta" class="muted">选择 Run 查看逐 step 时间线</span>
+            <button id="tt-refresh" class="ghost" type="button">刷新</button>
+            <button id="tt-play" class="ghost" type="button">▶ 播放</button>
+            <button id="tt-replay" class="ghost" type="button">校验确定性回放</button>
+          </div>
+          <div class="tt-controls">
+            <input type="range" id="tt-slider" min="0" max="0" value="0" step="1">
+            <span id="tt-position" class="muted">—</span>
+          </div>
+          <div id="tt-timeline" class="tt-timeline empty">选择 Run 查看逐 step 时间线</div>
+        </article>
+        <div class="two-column">
+          <article class="card">
+            <div class="card-title">State at checkpoint</div>
+            <div id="tt-state" class="kv empty">等待选择检查点</div>
+            <div id="tt-history" class="mini-events empty">暂无历史消息</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Fork · 修改该步输入并从检查点重跑</div>
+            <label class="tt-field">修改输入
+              <textarea id="tt-edit" rows="3" placeholder="替换该 step 的输入；tool step 可填 JSON 参数"></textarea>
+            </label>
+            <label class="tt-field">新指令（可选）
+              <input id="tt-instruction" placeholder="分叉后立即执行的指令">
+            </label>
+            <div class="panel-toolbar">
+              <button id="tt-fork" class="ghost" type="button">Fork &amp; Run</button>
+              <span id="tt-fork-status" class="muted"></span>
+            </div>
+            <div id="tt-replay-result" class="kv empty">尚未校验回放</div>
+            <div id="tt-fork-plan" class="mini-events empty">尚未创建分叉计划</div>
+          </article>
+        </div>
       </section>
 
       <section id="panel-trace-tree" class="panel">

@@ -15,9 +15,14 @@ from krelcode.contracts.agent_semantics import BusinessFlow, BusinessFlowReport
 from krelcode.observability.health_stats import build_business_flow_report
 from krelcode.observability.semantic_subagent import build_trace_diff_report
 from krelcode.observability.semantic_trace import build_semantic_trace
+from krelcode.state.session.restore import build_time_travel_report, replay_time_travel
+from krelcode.state.session.rewind import create_time_travel_fork_plan
 
 __all__ = [
     "business_flow_report",
+    "time_travel_report",
+    "time_travel_replay",
+    "time_travel_fork",
     "filter_events",
     "group_traces",
     "memory_operations_report",
@@ -549,3 +554,36 @@ def memory_operations_report(
             "content_free": True,
         },
     }
+
+
+def time_travel_report(
+    workspace_root: Path,
+    *,
+    run_id: str = "",
+    sequence: int | None = None,
+) -> dict[str, object]:
+    return build_time_travel_report(
+        workspace_root, run_id=run_id, sequence=sequence)
+
+
+def time_travel_replay(
+    workspace_root: Path,
+    *,
+    run_id: str = "",
+    sequence: int | None = None,
+) -> dict[str, object]:
+    return replay_time_travel(
+        workspace_root, run_id=run_id, sequence=sequence)
+
+
+def time_travel_fork(
+    workspace_root: Path,
+    *,
+    run_id: str = "",
+    sequence: int,
+    edit: str = "",
+    instruction: str = "",
+) -> dict[str, object]:
+    return create_time_travel_fork_plan(
+        workspace_root, run_id=run_id, sequence=sequence,
+        edit=edit, instruction=instruction)

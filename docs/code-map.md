@@ -507,6 +507,15 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `DashboardStore.span_health()` + `GET /api/v1/runs/{run_id}/span-health` 暴露给
   Web UI Semantic Trace 徽章与 Execution Health `Worst Spans`；OTel `map_span()`
   导出 `krelcode.semantic.health_score/health_grade/health_severity`。
+- Time Travel Debugger：`state/session/session_files.py::TimeTravelRecorder` 旁路录制
+  逐 step 事件与 history 增量到 `.krelcode/time-travel/<session_id>.jsonl`（LocalEventLog
+  hash chain）；`state/session/restore.py` 提供 `build_time_travel_report` /
+  `replay_time_travel`（只重放录制事实、校验 digest，不调用模型/不执行副作用）；
+  `state/session/rewind.py::create_time_travel_fork_plan` 生成输入变更 + 后续工具副作用
+  对账/重放计划（`replay_recorded` / `reconcile` / `manual_review`）并写入
+  `.krelcode/time-travel/forks/`；`SessionController` 注册 `/timeline` 命令；
+  Web UI `Time Travel` 页签与 `GET /api/v1/runs/{run_id}/time-travel`、
+  `POST .../time-travel/replay`、`POST .../time-travel/fork` 对接。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

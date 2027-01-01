@@ -12,10 +12,12 @@
 from __future__ import annotations
 
 import copy
+import json
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Mapping, Optional, Tuple
 
 from krelcode.decision.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.decision.agent.context.context_checkpoint import ContextCheckpointStore
@@ -23,6 +25,7 @@ from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.decision.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.events import EventBus, PlanUpdated, RunCancelled, RunFinished, RunStarted
 from krelcode.core.events import AgentEvent
+from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.core.messages import Message
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode
 from krelcode.contracts.plan_control import PlanControl
@@ -30,6 +33,8 @@ from krelcode.contracts.plan_ops import legacy_plan_control
 from krelcode.execution.safety.runtime import PlanApprovalCoordinator, PlanCheckpoint, PlanSnapshot
 from krelcode.contracts.tool import PermissionMode
 from .branch_summary import abandoned_suffix, summarize_branch
+from .restore import _fold_time_travel, _tt_effect_decision, _tt_select_target
+from .session_files import _tt_digest, load_time_travel_records
 from .checkpoint import (
     CheckpointRestoreError,
     RestoreTurnsResult,
@@ -502,3 +507,207 @@ class RewindCoordinator:
         else:
             restored.insert(0, system)
         return restored
+
+
+def create_time_travel_fork_plan(
+    workspace_root: Path,
+    *,
+    session_id: str = "",
+    run_id: str = "",
+    sequence: int,
+    edit: str = "",
+    instruction: str = "",
+    write: bool = True,
+) -> dict[str, object]:
+    import time
+    import uuid
+    from .session_files import load_time_travel_records, _tt_digest
+    records, meta = load_time_travel_records(
+        workspace_root, session_id=session_id, run_id=run_id)
+    full = _fold_time_travel(records)
+    timeline = full["timeline"]
+    target = _tt_select_target(records, timeline, sequence)
+    if target is None:
+        raise ValueError("找不到指定的时间旅行检查点")
+    record_index = int(target.get("record_index", 0))
+    before = _fold_time_travel(records[:record_index])
+    up_to = _fold_time_travel(records[:record_index + 1])
+    target_record = dict(records[record_index])
+    target_type = str(target.get("type") or "")
+    edit_text = str(edit or "").strip()
+    instruction_text = str(instruction or "").strip()
+    base_history = list(up_to["history"])
+    mutation: dict[str, object] = {
+        "target_index": target.get("index"),
+        "target_sequence": target.get("sequence"),
+        "target_type": target_type,
+        "type": "checkpoint_only",
+        "original": "",
+        "replacement": "",
+    }
+    if edit_text:
+        if target_type == "tool_call":
+            try:
+                parsed = json.loads(edit_text)
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                raw_args = target_record.get("arguments")
+                mutation.update({
+                    "type": "replace_tool_arguments",
+                    "original": dict(raw_args) if isinstance(raw_args, Mapping) else {},
+                    "replacement": parsed,
+                })
+                base_history = list(up_to["history"])
+                instruction_text = instruction_text or ""
+            else:
+                mutation.update({
+                    "type": "replace_step_input",
+                    "original": str(target_record.get("arguments") or ""),
+                    "replacement": edit_text,
+                })
+                base_history = list(before["history"])
+        else:
+            original = (
+                str(target_record.get("user_input") or "")
+                or str((before.get("history", []) or [{}])[-1].get("content") or "")
+                if isinstance(before.get("history"), list) else "")
+            mutation.update({
+                "type": "replace_step_input",
+                "original": original,
+                "replacement": edit_text,
+            })
+            messages = history_from_dicts(list(before["history"]))
+            if messages and messages[-1].role == "user":
+                messages[-1] = Message.user(edit_text)
+            else:
+                messages.append(Message.user(edit_text))
+            base_history = history_to_dicts(messages)
+            instruction_text = instruction_text or edit_text
+    elif instruction_text:
+        messages = history_from_dicts(list(up_to["history"]))
+        messages.append(Message.user(instruction_text))
+        base_history = history_to_dicts(messages)
+        mutation.update({
+            "type": "resume_with_instruction",
+            "replacement": instruction_text,
+        })
+    replay_plan: list[dict[str, object]] = []
+    pending_calls: dict[str, dict[str, object]] = {}
+    mutated_call_id = ""
+    mutated_args: dict[str, object] | None = None
+    if mutation.get("type") == "replace_tool_arguments":
+        mutated_call_id = str(target_record.get("tool_call_id") or "")
+        replacement = mutation.get("replacement")
+        mutated_args = dict(replacement) if isinstance(replacement, Mapping) else None
+    for record in records[record_index + 1:]:
+        typ = str(record.get("type") or "")
+        if typ == "tool_call":
+            call_id = str(record.get("tool_call_id") or "")
+            pending_calls[call_id] = dict(record)
+            continue
+        if typ == "llm_response":
+            replay_plan.append({
+                "sequence": record.get("_sequence"),
+                "kind": "model",
+                "action": "rerun_model",
+                "model": str(record.get("model") or ""),
+                "recorded_output_digest": str(record.get("output_digest") or ""),
+                "depends_on_mutation": True,
+            })
+        elif typ == "tool_result":
+            call_id = str(record.get("tool_call_id") or "")
+            call = pending_calls.pop(call_id, {})
+            decision = _tt_effect_decision(record)
+            step = {
+                "sequence": record.get("_sequence"),
+                "kind": "tool",
+                "tool_call_id": call_id,
+                "tool_name": str(record.get("tool_name") or call.get("tool_name") or ""),
+                "action": decision.get("action"),
+                "reason": decision.get("reason"),
+                "replay_decision": decision,
+                "recorded_result_digest": decision.get("result_digest"),
+                "depends_on_mutation": True,
+            }
+            if call_id and call_id == mutated_call_id and mutated_args is not None:
+                step["action"] = (
+                    "rerun_tool" if decision.get("action") == "replay_recorded"
+                    else decision.get("action"))
+                step["mutated_arguments"] = mutated_args
+                step["arguments_digest"] = _tt_digest(mutated_args)
+            replay_plan.append(step)
+        elif typ in {"approval_requested", "approval_resolved",
+                     "security_decision", "guardrail"}:
+            replay_plan.append({
+                "sequence": record.get("_sequence"),
+                "kind": "hitl" if typ.startswith("approval") else "guardrail",
+                "action": "revalidate",
+                "type": typ,
+                "depends_on_mutation": True,
+            })
+    requires_confirmation = any(
+        item.get("action") in {"reconcile", "manual_review"}
+        for item in replay_plan)
+    manual_review = any(
+        item.get("action") == "manual_review" for item in replay_plan)
+    safe_to_autorun = not requires_confirmation
+    fork_id = f"fork-{int(time.time())}-{uuid.uuid4().hex[:8]}"
+    plan: dict[str, object] = {
+        "schema": "time-travel-fork-v1",
+        "fork_id": fork_id,
+        "created_at": time.time(),
+        "session_id": str(meta.get("session_id") or session_id),
+        "run_id": run_id,
+        "target": {
+            "index": target.get("index"),
+            "sequence": target.get("sequence"),
+            "type": target_type,
+            "step": target.get("step"),
+            "label": target.get("label"),
+        },
+        "mutation": mutation,
+        "instruction": instruction_text,
+        "base_history": base_history,
+        "base_history_digest": _tt_digest(base_history),
+        "replay_plan": replay_plan,
+        "safety": {
+            "requires_confirmation": bool(requires_confirmation),
+            "manual_review": bool(manual_review),
+            "safe_to_autorun": bool(safe_to_autorun),
+            "side_effect_actions": [
+                {
+                    "tool_name": item.get("tool_name"),
+                    "action": item.get("action"),
+                    "reason": item.get("reason"),
+                }
+                for item in replay_plan
+                if item.get("kind") == "tool"
+            ],
+            "policy": "recorded facts only; side effects require reconciliation/idempotency",
+        },
+        "status": "planned",
+        "cli_command": (
+            f"/timeline fork {target.get('index')} --edit "
+            f"{json.dumps(edit_text, ensure_ascii=False)}"
+            + (f" --instruction {json.dumps(instruction_text, ensure_ascii=False)}"
+               if instruction_text and instruction_text != edit_text else "")
+            + " --force"
+        ),
+    }
+    if write:
+        from krelcode.core.layout import WorkspaceLayout
+        target_dir = WorkspaceLayout.for_workspace(
+            Path(workspace_root)).time_travel_forks
+        target_dir.mkdir(parents=True, exist_ok=True)
+        path = target_dir / f"{fork_id}.json"
+        path.write_text(
+            json.dumps(plan, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+        plan["artifact_path"] = str(path)
+    return plan

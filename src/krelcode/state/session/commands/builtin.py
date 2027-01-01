@@ -99,6 +99,11 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
                   "history + 文件 checkpoint + plan；/rewind fork <n> [名称] "
                   "从第 n 轮结束后的历史分叉")),
         CommandSpec(
+            "timeline", "时间旅行：检查点、确定性回放与分叉重跑",
+            argument_hint="[list|inspect <n>|replay [n]|fork <n> --edit <文本> [--force]]",
+            help=("查看逐 step 时间线；inspect 查看当时状态；replay 重放已录制事实并校验；"
+                  "fork 修改历史输入后从检查点分叉并重跑（副作用需对账/--force）")),
+        CommandSpec(
             "rename", "重命名当前会话", argument_hint="<名称>",
             help="为当前会话写入可搜索标题"),
         CommandSpec(

@@ -835,6 +835,24 @@ compact_checkpoint context_compressed context_microcompacted
 - 可丢失的 UI/Tool progress 可以按 `task/type/key` 合并后再写入；关键 Task 事件和
   Session Commit 会先 flush 这些进度。Progress 不推进语义 state sequence，不能用于承载
   输入受理、状态转换、副作用结果或最终答案。
+- **时间旅行调试（Time Travel Debugger v1）**：`state/session/session_files.py`
+  `TimeTravelRecorder` 旁路订阅 EventBus，把每个 step 的模型响应、工具调用/结果、
+  审批/安全决策、记忆操作、压缩事件与 **history 增量（`history_added`/`history_reset`）**
+  写入 `.krelcode/time-travel/<session_id>.jsonl`（LocalEventLog hash chain，
+  raw 内容经 redactor 脱敏）。`state/session/restore.py` 提供只读报告、确定性事实回放与
+  分叉计划：`build_time_travel_report` 重建任意检查点状态（history digest、active tools、
+  pending approvals、memory ops、files touched、file/context/state checkpoints）；
+  `replay_time_travel` 只重放录制事实并校验 history digest/hash chain，不调用模型、
+  不执行工具副作用；`create_time_travel_fork_plan` 支持替换某步输入（或工具 JSON 参数），
+  为后续 LLM 标记 `rerun_model`、只读工具 `replay_recorded`、已提交副作用按
+  idempotency key / evidence 进入 `reconcile`、unknown 进入 `manual_review`，并写出
+  `.krelcode/time-travel/forks/<fork_id>.json`。
+- **CLI**：`/timeline [list|inspect <n>|replay [n]|fork <n> --edit <文本> [--instruction <提示>] [--force]]`；
+  分叉命令在安全条件满足时切换新会话并通过 `run_prompt` 一键重跑，存在需对账/手工副作用时
+  默认拒绝，确认后加 `--force`。
+- **Web UI**：`GET /api/v1/runs/{id}/time-travel`、`POST .../time-travel/replay`、
+  `POST .../time-travel/fork`；**Time Travel** 页签提供可播放/拖动的时间线播放器、
+  检查点完整状态查看、确定性回放校验与分叉计划生成（含副作用对账矩阵）。
 - 业务计划、测试批次、审查 findings 等多 Task 状态使用有类型的
   `BusinessDocument`，以 baseline + field patch 保存；checkpoint 只引用其 schema version、
   generation 和 digest，不把完整业务文档重复塞回上下文。

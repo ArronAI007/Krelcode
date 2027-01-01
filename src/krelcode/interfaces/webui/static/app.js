@@ -19,6 +19,11 @@ const state = {
   businessFlows: null,
   businessFlowScope: "session",
   traceDiff: null,
+  timeTravel: null,
+  timeTravelReplay: null,
+  timeTravelFork: null,
+  timeTravelTimer: null,
+  timeTravelSequence: null,
   memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
@@ -1563,6 +1568,10 @@ async function selectRun(runId, target = {}) {
     logRunInput.placeholder = `run_id（默认: ${shortId(runId, 18)}）`;
   }
   state.traceTree = null;
+  state.timeTravel = null;
+  state.timeTravelReplay = null;
+  state.timeTravelFork = null;
+  stopTimeTravelPlayback();
   state.lastError = "";
   state.runStatus = "";
   state.runHasEvents = null;
@@ -1609,6 +1618,9 @@ async function selectRun(runId, target = {}) {
     }
     if (document.getElementById("panel-memory-operations")?.classList.contains("active")) {
       loadMemoryOperations();
+    }
+    if (document.getElementById("panel-time-travel")?.classList.contains("active")) {
+      await loadTimeTravel();
     }
     state.spanHealth = spanHealthPayload;
     state.semanticTrace = tracePayload;
@@ -2595,6 +2607,9 @@ function switchTab(name) {
   if (name === "trace-diff") {
     loadTraceDiff();
   }
+  if (name === "time-travel") {
+    loadTimeTravel();
+  }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
   }
@@ -2625,6 +2640,23 @@ function bindUI() {
   $("memory-op-memory-filter")?.addEventListener("change", loadMemoryOperations);
   $("memory-op-trace-filter")?.addEventListener("change", loadMemoryOperations);
   $("compare-traces")?.addEventListener("click", loadTraceDiff);
+  $("tt-refresh")?.addEventListener("click", () => loadTimeTravel(state.timeTravelSequence));
+  $("tt-play")?.addEventListener("click", toggleTimeTravelPlayback);
+  $("tt-replay")?.addEventListener("click", replayTimeTravel);
+  $("tt-fork")?.addEventListener("click", forkTimeTravel);
+  $("tt-slider")?.addEventListener("input", (event) => {
+    const timeline = state.timeTravel?.timeline || [];
+    const index = Number(event.target.value || 0);
+    updateTimeTravelPosition(index);
+    const entry = timeline[index];
+    if (entry) scheduleTimeTravelLoad(entry.sequence);
+  });
+  $("tt-timeline")?.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-tt-sequence]");
+    if (!target) return;
+    stopTimeTravelPlayback();
+    loadTimeTravel(Number(target.dataset.ttSequence));
+  });
   $("diff-success-run")?.addEventListener("change", loadTraceDiff);
   $("diff-failed-run")?.addEventListener("change", loadTraceDiff);
   $("save-profile").addEventListener("click", saveProfile);
@@ -2683,6 +2715,234 @@ function bindUI() {
   });
 }
 
+let timeTravelLoadTimer = null;
+
+function stopTimeTravelPlayback() {
+  if (state.timeTravelTimer) {
+    clearInterval(state.timeTravelTimer);
+    state.timeTravelTimer = null;
+  }
+  const button = $("tt-play");
+  if (button) button.textContent = "▶ 播放";
+}
+
+function updateTimeTravelPosition(index) {
+  const timeline = state.timeTravel?.timeline || [];
+  const entry = timeline[index];
+  const pos = $("tt-position");
+  if (pos) {
+    pos.textContent = entry
+      ? `${index + 1}/${timeline.length} · ${formatTime(entry.timestamp)} · ${entry.label}`
+      : "—";
+  }
+}
+
+function scheduleTimeTravelLoad(sequence) {
+  if (timeTravelLoadTimer) clearTimeout(timeTravelLoadTimer);
+  timeTravelLoadTimer = setTimeout(() => loadTimeTravel(sequence), 120);
+}
+
+async function loadTimeTravel(sequence = null, quiet = false) {
+  if (!state.currentRunId) return;
+  try {
+    const suffix = sequence !== null && sequence !== undefined
+      ? `?sequence=${encodeURIComponent(sequence)}` : "";
+    const payload = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/time-travel${suffix}`,
+    );
+    state.timeTravel = payload;
+    state.timeTravelSequence = payload.selected?.sequence ?? null;
+    renderTimeTravel(payload);
+  } catch (error) {
+    if (!quiet) showError(`Time Travel 加载失败：${error.message}`);
+  }
+}
+
+function renderTimeTravel(payload) {
+  const timeline = payload.timeline || [];
+  const meta = $("tt-meta");
+  if (meta) {
+    meta.textContent = `session ${shortId(payload.session_id || "—", 14)} · ${payload.source || "no source"} · ${timeline.length} checkpoints · ${payload.replay?.deterministic ? "deterministic ✓" : "partial replay"}`;
+  }
+  const root = $("tt-timeline");
+  const slider = $("tt-slider");
+  if (!root) return;
+  root.replaceChildren();
+  if (!timeline.length) {
+    root.className = "tt-timeline empty";
+    root.textContent = "暂无可用的时间旅行记录（需要新版会话 recorder 或历史事件）";
+    if (slider) { slider.max = "0"; slider.value = "0"; }
+    $("tt-state").replaceChildren();
+    $("tt-history").replaceChildren();
+    return;
+  }
+  root.className = "tt-timeline";
+  const selectedSequence = payload.selected?.sequence;
+  let selectedIndex = 0;
+  timeline.forEach((entry, index) => {
+    if (entry.sequence === selectedSequence) selectedIndex = index;
+    const chip = make(
+      "button",
+      `tt-chip kind-${entry.kind || "lifecycle"}${entry.sequence === selectedSequence ? " active" : ""}`,
+    );
+    chip.type = "button";
+    chip.dataset.ttSequence = String(entry.sequence);
+    chip.append(
+      make("span", "tt-chip-seq", `#${entry.index}`),
+      make("span", "tt-chip-kind", entry.kind || "event"),
+      make("span", "tt-chip-label", entry.label || entry.type || "event"),
+    );
+    root.append(chip);
+  });
+  if (slider) {
+    slider.min = "0";
+    slider.max = String(Math.max(0, timeline.length - 1));
+    slider.value = String(selectedIndex);
+  }
+  updateTimeTravelPosition(selectedIndex);
+  const stateView = payload.state || {};
+  const stateRoot = $("tt-state");
+  stateRoot.className = "kv";
+  stateRoot.replaceChildren();
+  const checkpoints = stateView.checkpoints || {};
+  for (const [label, value] of [
+    ["Run status", stateView.run_status || "idle"],
+    ["Turn", stateView.turn_id || "—"],
+    ["Step", stateView.step],
+    ["History", `${stateView.history_size ?? 0} messages · ${shortId(stateView.history_digest, 12)}`],
+    ["Active tools", Object.keys(stateView.active_tools || {}).length],
+    ["Completed tools", (stateView.completed_tools || []).length],
+    ["Pending approvals", Object.keys(stateView.pending_approvals || {}).length],
+    ["Decisions", (stateView.decisions || []).length],
+    ["Memory ops", (stateView.memory_ops || []).length],
+    ["Compactions", (stateView.compactions || []).length],
+    ["Files touched", (stateView.files_touched || []).join(", ") || "—"],
+    ["Checkpoints", `files ${(checkpoints.file_groups || []).length} · context ${(checkpoints.context_checkpoints || []).length} · bundles ${(checkpoints.state_bundles || []).length}`],
+    ["State digest", shortId(stateView.state_digest, 16)],
+  ]) {
+    stateRoot.append(make("span", "key", label), make("span", "value", String(value ?? "—")));
+  }
+  const historyRoot = $("tt-history");
+  historyRoot.className = "mini-events";
+  historyRoot.replaceChildren();
+  for (const item of stateView.history_tail || []) {
+    historyRoot.append(make(
+      "div", "mini-event",
+      `[${item.role}] ${item.preview || ""}${item.tool_calls?.length ? ` · tools ${item.tool_calls.join(", ")}` : ""}`,
+    ));
+  }
+  renderTimeTravelReplay(state.timeTravelReplay);
+  renderTimeTravelFork(state.timeTravelFork);
+}
+
+function renderTimeTravelReplay(result) {
+  const root = $("tt-replay-result");
+  if (!root || !result) return;
+  root.className = "kv";
+  root.replaceChildren();
+  for (const [label, value] of [
+    ["Deterministic", result.deterministic ? "yes ✓" : "no"],
+    ["Verified steps", `${result.verified_steps ?? 0}/${result.checked_steps ?? 0}`],
+    ["Mismatches", (result.mismatches || []).length],
+    ["Mode", result.replay_policy?.mode || "recorded_facts_only"],
+    ["Side effects", (result.side_effects || []).map((item) => `${item.tool_name || "tool"}:${item.action}`).join(", ") || "none"],
+  ]) {
+    root.append(make("span", "key", label), make("span", "value", String(value)));
+  }
+}
+
+function renderTimeTravelFork(plan) {
+  const root = $("tt-fork-plan");
+  const status = $("tt-fork-status");
+  if (!root || !plan) return;
+  root.className = "mini-events";
+  root.replaceChildren();
+  const safety = plan.safety || {};
+  if (status) {
+    status.textContent = safety.safe_to_autorun
+      ? `计划 ${plan.fork_id} · 可安全重跑`
+      : `计划 ${plan.fork_id} · 需对账/确认（CLI 可 --force）`;
+  }
+  root.append(make("div", "mini-event",
+    `mutation: ${plan.mutation?.type || "none"} · target ${plan.target?.label || "—"}`));
+  for (const step of plan.replay_plan || []) {
+    root.append(make(
+      "div", "mini-event",
+      `${step.kind} seq=${step.sequence} · ${step.action} · ${step.tool_name || step.model || step.type || ""}${step.reason ? ` (${step.reason})` : ""}`,
+    ));
+  }
+  if (plan.artifact_path) {
+    root.append(make("div", "mini-event", `artifact: ${shortId(plan.artifact_path, 48)}`));
+  }
+  root.append(make("div", "mini-event",
+    "执行：在交互终端运行 /timeline fork 或在 CLI 粘贴同样的 --edit 参数即可切换分叉并重跑。"));
+}
+
+async function replayTimeTravel() {
+  if (!state.currentRunId) return;
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/time-travel/replay`,
+      { method: "POST", body: JSON.stringify({ sequence: state.timeTravelSequence }) },
+    );
+    state.timeTravelReplay = result;
+    renderTimeTravelReplay(result);
+  } catch (error) {
+    showError(`Time Travel replay 失败：${error.message}`);
+  }
+}
+
+async function forkTimeTravel() {
+  if (!state.currentRunId) return;
+  const edit = $("tt-edit")?.value || "";
+  const instruction = $("tt-instruction")?.value || "";
+  if (!edit.trim() && !instruction.trim()) {
+    showError("Fork 需要填写修改输入或新指令");
+    return;
+  }
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/time-travel/fork`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          sequence: state.timeTravelSequence,
+          edit,
+          instruction,
+        }),
+      },
+    );
+    state.timeTravelFork = result;
+    renderTimeTravelFork(result);
+  } catch (error) {
+    showError(`Time Travel fork 失败：${error.message}`);
+  }
+}
+
+function toggleTimeTravelPlayback() {
+  if (state.timeTravelTimer) {
+    stopTimeTravelPlayback();
+    return;
+  }
+  const timeline = state.timeTravel?.timeline || [];
+  if (!timeline.length) return;
+  let index = timeline.findIndex((item) => item.sequence === state.timeTravelSequence);
+  if (index < 0) index = 0;
+  const button = $("tt-play");
+  if (button) button.textContent = "⏸ 暂停";
+  const slider = $("tt-slider");
+  state.timeTravelTimer = setInterval(() => {
+    index += 1;
+    if (index >= timeline.length) {
+      stopTimeTravelPlayback();
+      return;
+    }
+    if (slider) slider.value = String(index);
+    updateTimeTravelPosition(index);
+    loadTimeTravel(timeline[index].sequence, true);
+  }, 900);
+}
+
 async function init() {
   bindUI();
   await checkServer();
@@ -2705,6 +2965,7 @@ async function init() {
     if ($("panel-logs")?.classList.contains("active")) loadLogs();
     if ($("panel-memory-operations")?.classList.contains("active")) loadMemoryOperations();
     if ($("panel-business-flows")?.classList.contains("active")) loadBusinessFlows();
+    if ($("panel-time-travel")?.classList.contains("active")) loadTimeTravel(state.timeTravelSequence, true);
   }, 15000);
 }
 

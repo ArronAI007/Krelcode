@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import shlex
+
+from krelcode.core.codec import history_from_dicts
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.messages import Message
 from pathlib import Path
-from typing import List, Optional, cast
+from typing import Any, List, Mapping, Optional, cast
 
 from krelcode.decision.agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...export import export_native_session, export_session
@@ -417,3 +420,149 @@ async def handle_reset(ctx: CommandContext) -> CommandResult:
 
 def _layout(root: Path) -> WorkspaceLayout:
     return WorkspaceLayout.for_workspace(root)
+
+
+async def handle_timeline(ctx: CommandContext) -> CommandResult:
+    """``/timeline``：逐 step 状态检查、确定性重放与检查点分叉重跑。"""
+    path = ctx.session_lifecycle.session_path if ctx.session_lifecycle is not None else Path(ctx.session_path) if ctx.session_path else None
+    if path is None:
+        return _ok("  （当前没有会话时间线）")
+    from ...restore import build_time_travel_report, replay_time_travel
+    from ...rewind import create_time_travel_fork_plan
+    session_id = path.stem
+    arguments = ctx.request.arguments.strip()
+    try:
+        parts = shlex.split(arguments) if arguments else []
+    except ValueError as exc:
+        return _ok(f"  [timeline] 参数解析失败: {exc}")
+    command = parts[0] if parts else "list"
+    target: Optional[int] = None
+    if command in {"list", "inspect", "replay", "fork"} and len(parts) >= 2:
+        try:
+            target = int(parts[1])
+        except ValueError:
+            target = None
+    if command == "list":
+        report = build_time_travel_report(ctx.workspace_root, session_id=session_id)
+        raw_timeline = report.get("timeline")
+        timeline: list[Mapping[str, Any]] = [
+            item for item in raw_timeline if isinstance(item, Mapping)
+        ] if isinstance(raw_timeline, list) else []
+        if not timeline:
+            return _ok("  （没有可用的时间旅行记录；会话尚未产生事件或 recorder 未启用）")
+        lines = [f"  session {session_id} · source={report.get('source')} · records={len(timeline)}"]
+        for item in timeline:
+            lines.append(
+                f"  [{item.get('index')}] seq={item.get('sequence')} step={item.get('step')} "
+                f"{str(item.get('kind') or ''):<9} {str(item.get('status') or ''):<9} {item.get('label')}")
+        lines.append("  用法: /timeline inspect <n> | replay [n] | fork <n> --edit <文本> [--force]")
+        return _ok(*lines)
+    if command == "inspect":
+        report = build_time_travel_report(
+            ctx.workspace_root, session_id=session_id, sequence=target)
+        state = report.get("state")
+        selected = report.get("selected")
+        if not isinstance(state, Mapping) or not isinstance(selected, Mapping):
+            return _ok("  （没有可检查的时间旅行检查点）")
+        raw_checkpoints = state.get("checkpoints")
+        checkpoints: Mapping[str, Any] = raw_checkpoints if isinstance(raw_checkpoints, Mapping) else {}
+        lines = [
+            f"  checkpoint [{selected.get('index')}] seq={selected.get('sequence')} · {selected.get('label')}",
+            f"  run={state.get('run_status')} · turn={state.get('turn_id') or '-'} · step={state.get('step')} · history={state.get('history_size')} msgs",
+            f"  history_digest={str(state.get('history_digest') or '')[:24]} · state_digest={str(state.get('state_digest') or '')[:24]}",
+            f"  active_tools={len(state.get('active_tools') or {})} · pending_approvals={len(state.get('pending_approvals') or {})} · memory_ops={len(state.get('memory_ops') or [])}",
+            f"  files_touched={', '.join(state.get('files_touched') or []) or '-'}",
+            f"  checkpoints: file_groups={len(checkpoints.get('file_groups') or [])} context={len(checkpoints.get('context_checkpoints') or [])} state_bundles={len(checkpoints.get('state_bundles') or [])}",
+        ]
+        raw_tail = state.get("history_tail")
+        for tail in raw_tail if isinstance(raw_tail, list) else []:
+            if isinstance(tail, Mapping):
+                lines.append(f"  [{tail.get('role')}] {tail.get('preview')}")
+        return _ok(*lines)
+    if command == "replay":
+        result = replay_time_travel(
+            ctx.workspace_root, session_id=session_id, sequence=target)
+        lines = [
+            f"  replay deterministic={result.get('deterministic')} · verified_steps={result.get('verified_steps')}/{result.get('checked_steps')} · mode=recorded_facts_only",
+            f"  history_digest={str(result.get('history_digest') or '')[:24]} · state_digest={str(result.get('state_digest') or '')[:24]}",
+        ]
+        raw_mismatches = result.get("mismatches")
+        for mismatch in raw_mismatches if isinstance(raw_mismatches, list) else []:
+            if isinstance(mismatch, Mapping):
+                lines.append(f"  ! mismatch seq={mismatch.get('sequence')} type={mismatch.get('type')}")
+        raw_effects = result.get("side_effects")
+        for effect in raw_effects if isinstance(raw_effects, list) else []:
+            if isinstance(effect, Mapping):
+                lines.append(
+                    f"  side-effect {effect.get('tool_name') or '-'}: {effect.get('action')} · {effect.get('reason')}")
+        return _ok(*lines)
+    if command == "fork":
+        if target is None:
+            return _ok("  用法: /timeline fork <n> --edit <新输入> [--instruction <提示>] [--force]")
+        edit = ""
+        instruction = ""
+        force = "--force" in parts
+        title = ""
+        index = 2
+        while index < len(parts):
+            token = parts[index]
+            if token == "--edit" and index + 1 < len(parts):
+                edit = parts[index + 1]
+                index += 2
+            elif token == "--instruction" and index + 1 < len(parts):
+                instruction = parts[index + 1]
+                index += 2
+            elif token == "--force":
+                index += 1
+            else:
+                title = parts[index]
+                index += 1
+        if not edit and not instruction:
+            return _ok("  fork 需要 --edit <新输入> 或 --instruction <提示>")
+        try:
+            plan = create_time_travel_fork_plan(
+                ctx.workspace_root, session_id=session_id, sequence=target,
+                edit=edit, instruction=instruction)
+        except ValueError as exc:
+            return _ok(f"  [timeline fork] {exc}")
+        raw_safety = plan.get("safety")
+        safety: Mapping[str, Any] = raw_safety if isinstance(raw_safety, Mapping) else {}
+        raw_target = plan.get("target")
+        target_info: Mapping[str, Any] = raw_target if isinstance(raw_target, Mapping) else {}
+        raw_mutation = plan.get("mutation")
+        mutation_info: Mapping[str, Any] = raw_mutation if isinstance(raw_mutation, Mapping) else {}
+        lines = [
+            f"  [timeline fork] plan={plan.get('fork_id')} target={target_info.get('label')}",
+            f"  mutation={mutation_info.get('type')} · safe_to_autorun={safety.get('safe_to_autorun')}",
+        ]
+        raw_plan = plan.get("replay_plan")
+        for step in raw_plan if isinstance(raw_plan, list) else []:
+            if isinstance(step, Mapping) and step.get("kind") in {"tool", "model"}:
+                lines.append(
+                    f"  replay {step.get('kind')} seq={step.get('sequence')}: {step.get('action')} "
+                    f"{(step.get('tool_name') or step.get('model') or '')}")
+        if not safety.get("safe_to_autorun") and not force:
+            lines.append("  检测到副作用/需对账操作：默认不自动执行；确认后追加 --force")
+            return CommandResult(
+                handled=True, output=tuple(lines),
+                data={"time_travel_fork": plan.get("fork_id")})
+        if ctx.session_lifecycle is None:
+            return _ok(*lines, "  （会话分叉不可用）")
+        raw_history = plan.get("base_history")
+        history = history_from_dicts(
+            list(raw_history) if isinstance(raw_history, list) else [])
+        fork_title = title.strip() or f"Time Travel fork · {plan.get('fork_id')}"
+        try:
+            path = ctx.session_lifecycle.fork(fork_title, history=history)
+        except Exception as exc:
+            return _ok(*lines, f"  [timeline fork] 分叉失败: {exc}")
+        prompt = str(plan.get("instruction") or instruction or edit or "")
+        lines.append(f"  已从检查点创建并切换到: {path}")
+        return CommandResult(
+            handled=True,
+            output=tuple(lines),
+            run_prompt=prompt or None,
+            clear_tool_outputs=True,
+            data={"time_travel_fork": plan.get("fork_id")},
+        )
+    return _ok("  用法: /timeline [list|inspect <n>|replay [n]|fork <n> --edit <文本> [--force]]")
