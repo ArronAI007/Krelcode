@@ -726,7 +726,9 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   revoke/delete 可见性延迟都进入 `/memory metrics` 的 P50/P95/P99/max 统计；
 - 查询：`DashboardStore.memory_operations()` / `GET /api/v1/memory-operations`
   只读过滤 ledger（run/session/trace/turn/operation/action/memory_id/status），Web UI
-  `Memory Ops` 页签展示内容无关操作记录与 deletion manifest。
+  `Memory Ops` 页签展示内容无关操作记录与 deletion manifest；响应附带 summary
+  （by_operation/by_status/failures/lifecycle_events/trace_linked/step_linked/
+  last_event_at/last_lifecycle_at），可用于 reaper/失败率观测。
 
 ### 9.3 `/context` 与 TUI
 

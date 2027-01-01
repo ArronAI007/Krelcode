@@ -437,6 +437,38 @@ def memory_operations_report(
             ):
                 continue
         filtered.append(record)
+    by_operation: dict[str, int] = {}
+    by_status: dict[str, int] = {}
+    failures = 0
+    lifecycle_events = 0
+    trace_linked = 0
+    step_linked = 0
+    last_event_at = ""
+    last_lifecycle_at = ""
+    for record in filtered:
+        operation_name = str(record.get("operation") or "")
+        status_name = str(record.get("status") or "")
+        by_operation[operation_name] = by_operation.get(operation_name, 0) + 1
+        by_status[status_name] = by_status.get(status_name, 0) + 1
+        if status_name in {"failed", "blocked", "partial"} or str(
+            record.get("action") or ""
+        ).endswith(("_failed", "_blocked")):
+            failures += 1
+        lifecycle = str(record.get("source") or "") == "memory_lifecycle" or str(
+            record.get("action") or ""
+        ) in {"decay", "archive", "block_reads", "quarantine"}
+        if lifecycle:
+            lifecycle_events += 1
+            at_value = str(record.get("at") or "")
+            if at_value > last_lifecycle_at:
+                last_lifecycle_at = at_value
+        if str(record.get("trace_id") or ""):
+            trace_linked += 1
+        if int(record.get("step") or 0) > 0:
+            step_linked += 1
+        at_value = str(record.get("at") or "")
+        if at_value > last_event_at:
+            last_event_at = at_value
     reverse = str(order or "desc").strip().lower() != "asc"
     filtered.sort(
         key=lambda item: (
@@ -460,6 +492,16 @@ def memory_operations_report(
             "action": action,
             "memory_id": memory_id,
             "status": status,
+        },
+        "summary": {
+            "by_operation": by_operation,
+            "by_status": by_status,
+            "failures": failures,
+            "lifecycle_events": lifecycle_events,
+            "trace_linked": trace_linked,
+            "step_linked": step_linked,
+            "last_event_at": last_event_at,
+            "last_lifecycle_at": last_lifecycle_at,
         },
         "metadata": {
             "read_only_projection": True,

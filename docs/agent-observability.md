@@ -383,7 +383,8 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
   `span_id`，默认取 LLM/TOOL/Guardrail/审批/检索/压缩等业务操作；
 - **Memory Ops**：独立标签页，只读查询独立 Memory operation ledger，按会话/Run/
   operation/memory id/trace 过滤，展示 source、confidence、TTL、Trace/步骤上下文、
-  失败状态与 deletion manifest；不展示记忆正文；
+  失败状态与 deletion manifest；顶部 summary 聚合 by_operation/by_status/failures/
+  lifecycle_events/trace_linked/step_linked/last_lifecycle_at；不展示记忆正文；
 - **Trace Diff**：独立标签页，选择成功 Run 与失败 Run，展示可比性检查、共享前缀、
   结构/因果分叉点、阶段对齐和失败传播链；只读分析，不自动重放；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、

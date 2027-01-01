@@ -393,6 +393,9 @@ def test_memory_operations_api_and_store_filters(tmp_path: Path) -> None:
         memory_id=entry_id, operation="read")
     assert reads["total"] >= 1
     assert reads["operations"][0]["read_kind"] == "command_list"
+    assert writes["summary"]["by_operation"].get("write", 0) >= 1
+    assert writes["summary"]["failures"] == 0
+    assert writes["summary"]["trace_linked"] >= 1
     ordered = dashboard.memory_operations(
         trace_id=TRACE_ID, order="asc", limit=10)
     assert len(ordered["operations"]) <= 10
@@ -414,6 +417,7 @@ def test_memory_operations_api_and_store_filters(tmp_path: Path) -> None:
         assert body["operations"][0]["operation"] == "delete"
         assert body["operations"][0]["status"] == "ok"
         assert body["metadata"]["read_only_projection"] is True
+        assert body["summary"]["by_operation"].get("delete", 0) >= 1
     finally:
         server.shutdown()
         thread.join(timeout=5)

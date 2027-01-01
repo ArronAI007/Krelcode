@@ -988,11 +988,19 @@ function renderMemoryOperations(payload) {
   if (!root || !summary) return;
   const operations = payload && Array.isArray(payload.operations) ? payload.operations : [];
   summary.className = "kv";
+  const stats = payload?.summary || {};
+  const ops = stats.by_operation || {};
   summary.replaceChildren(
     make("span", "key", "Count"),
     make("span", "value", `${formatNumber(payload?.count || 0)} / ${formatNumber(payload?.total || 0)}`),
-    make("span", "key", "Order"),
-    make("span", "value", payload?.order || "desc"),
+    make("span", "key", "Read / Write / Delete"),
+    make("span", "value", `${formatNumber(ops.read || 0)} / ${formatNumber(ops.write || 0)} / ${formatNumber(ops.delete || 0)}`),
+    make("span", "key", "Failures / Lifecycle"),
+    make("span", "value", `${formatNumber(stats.failures || 0)} / ${formatNumber(stats.lifecycle_events || 0)}`),
+    make("span", "key", "Trace / Step linked"),
+    make("span", "value", `${formatNumber(stats.trace_linked || 0)} / ${formatNumber(stats.step_linked || 0)}`),
+    make("span", "key", "Last lifecycle"),
+    make("span", "value", stats.last_lifecycle_at || "—"),
   );
   if (!operations.length) {
     root.className = "memory-ops empty";
