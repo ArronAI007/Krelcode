@@ -710,6 +710,11 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   含 `status / error_type / error / retryable / reason`，不再只记录成功操作；
 - 并发：`MemoryLineageStore.append()` 使用 `threading.RLock` +
   `InterProcessFileLock`（`lineage.jsonl.lock`，退出释放），避免多进程交错写/裁剪竞争；
+- 自动生命周期调度：`MemoryDreamScheduler` 在 idle 延迟后同时触发
+  `MemoryLifecycleReaper.reap(allow_hard_delete=False)`；由
+  `[memory].lifecycle_reap_enabled` 控制（默认开启），只做
+  decay/archive/quarantine/legal_hold，不自动 hard delete；即使 AutoDream 关闭，
+  scheduler 仍可运行 reaper（`run_dream=False`）；
 - 容量边界：最近 20,000 条（写入时自动裁剪）；
 - 作用：把候选、写入、召回、pin 以及后续治理动作串起来；`/memory trace <id>` 读取
   它展示完整链路，`trace()` 也匹配 read 记录的 `related_ids`；
@@ -838,7 +843,8 @@ mode = "suggest"               # off / suggest / auto；默认只入队
 suggest_threshold = 0.55       # 候选入队阈值
 auto_threshold = 0.80          # auto 模式晋级阈值；冲突候选永不自动晋级
 dream_mode = "suggest"         # off / suggest；空闲后生成治理提案
-dream_idle_seconds = 30        # turn 完成后等待多久运行 AutoDream
+dream_idle_seconds = 30        # turn 完成后等待多久运行 AutoDream / Lifecycle Reaper
+lifecycle_reap_enabled = true  # 空闲后自动执行 Memory retention（不自动 hard delete）
 ```
 
 此外检索适配器与相关实现开关（`core/settings.py::MemorySettings`）支持：

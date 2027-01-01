@@ -9,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 from krelcode.core.context_events import MemoryWritten
+from krelcode.core.events import EventBus, RunFinished
 from krelcode.core.trace_spans import execution_trace_context
 from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.decision.llm.providers.mock import MockProvider
@@ -19,6 +20,12 @@ from krelcode.interfaces.webui.server import DashboardHTTPServer
 from krelcode.interfaces.webui.store import DashboardStore
 from krelcode.state.session.controller import SessionController
 from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory_dream import (
+    MemoryDreamCoordinator,
+    MemoryDreamScheduler,
+    MemoryDreamStore,
+)
+from krelcode.state.session.memory_lifecycle import MemoryLifecyclePolicy
 from krelcode.state.session.memory_lineage import (
     MemoryLineageRecorder,
     MemoryLineageStore,
@@ -410,3 +417,38 @@ def test_memory_operations_api_and_store_filters(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         thread.join(timeout=5)
+
+
+def test_idle_memory_scheduler_runs_lifecycle_reap_without_dream(
+    tmp_path: Path,
+) -> None:
+    store = MemoryStore(tmp_path, user_path=tmp_path / "user-memory.jsonl")
+    entry = store.add("event preference", scope="session")
+    coordinator = MemoryDreamCoordinator(store, MemoryDreamStore(tmp_path))
+    bus = EventBus()
+    scheduler = MemoryDreamScheduler(
+        coordinator,
+        bus=bus,
+        idle_seconds=1.0,
+        run_dream=False,
+        reap_enabled=True,
+        reap_policy=MemoryLifecyclePolicy(
+            event_preference_decay_after_seconds=0,
+            event_preference_archive_after_seconds=0,
+        ),
+    )
+
+    async def scenario() -> None:
+        await bus.emit(RunFinished("done"))
+        await asyncio.sleep(1.2)
+        await scheduler.close()
+
+    asyncio.run(scenario())
+    frozen = store.list(limit=0, include_inactive=True)
+    assert [item.id for item in frozen] == [entry.id]
+    assert frozen[0].lifecycle_status.value == "archived"
+    assert coordinator.dream_store.list(limit=0) == ()
+    result = scheduler.last_reap_result
+    assert result is not None
+    archived = getattr(result, "archived", ())
+    assert archived == (entry.id,)

@@ -4,13 +4,11 @@ Configuration used to travel the composition chain as ``Dict[str, Any]``: every
 consumer re-read its own section with ``config.get("x") or {}``, re-implemented
 defaults and ``isinstance`` fallbacks, and nothing owned the schema. ``CONFIG.md``
 documented keys that no type enforced.
-
 This module is the schema owner. It is deliberately *tolerant*: a malformed
 value falls back to the documented default and is recorded in
 ``Settings.issues`` instead of raising, because a bad optional knob must not
 make the agent unusable. Values that are structurally required (mapping vs
 scalar) are coerced the same way the previous scattered code did.
-
 Layering, precedence, managed policy and raw pass-through stay in
 ``krelcode.config``; this module only interprets the merged result.
 
@@ -153,6 +151,7 @@ class MemorySettings:
     dream_mode: str = "off"
     dream_idle_seconds: float = 0.0
     revalidate_on_search: bool = True
+    lifecycle_reap_enabled: bool = True
 
     @classmethod
     def from_config(
@@ -173,6 +172,7 @@ class MemorySettings:
             dream_mode=r.text("dream_mode", "off"),
             dream_idle_seconds=r.real("dream_idle_seconds", 0.0),
             revalidate_on_search=r.flag("revalidate_on_search", True),
+            lifecycle_reap_enabled=r.flag("lifecycle_reap_enabled", True),
         )
 
 

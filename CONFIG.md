@@ -644,7 +644,8 @@ mode = "suggest"                     # off / suggest / auto；默认只入队，
 suggest_threshold = 0.55             # 候选入队阈值
 auto_threshold = 0.80                # auto 模式晋级阈值；冲突候选永不自动晋级
 dream_mode = "suggest"               # off / suggest；空闲后生成治理提案
-dream_idle_seconds = 30              # turn 完成后等待多久运行 AutoDream
+dream_idle_seconds = 30              # turn 完成后等待多久运行 AutoDream / Lifecycle Reaper
+lifecycle_reap_enabled = true        # 空闲后自动执行 Memory retention decay/archive/quarantine（不自动 hard delete）
 
 [knowledge]                          # 版本化组织/项目知识，独立于 Memory
 enabled = true

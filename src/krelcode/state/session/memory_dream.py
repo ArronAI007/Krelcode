@@ -37,6 +37,7 @@ from .memory_models import (
     MemoryStabilityLayer,
 )
 from .memory_utils import memory_digest, memory_texts_conflict
+from .memory_lifecycle import MemoryLifecyclePolicy, MemoryLifecycleReaper
 from .memory_tombstones import MemoryTombstoneBlocked
 from krelcode.core.file_lock import InterProcessFileLock
 from krelcode.state.storage.derived_view_runtime import LocalDerivedViewRuntimeStore
@@ -533,10 +534,17 @@ class MemoryDreamScheduler:
         *,
         bus: EventBus,
         idle_seconds: float = 30.0,
+        run_dream: bool = True,
+        reap_enabled: bool = False,
+        reap_policy: MemoryLifecyclePolicy | None = None,
     ) -> None:
         self.coordinator = coordinator
         self.bus = bus
         self.idle_seconds = max(1.0, float(idle_seconds))
+        self.run_dream = bool(run_dream)
+        self.reap_enabled = bool(reap_enabled)
+        self.reap_policy = reap_policy or MemoryLifecyclePolicy()
+        self.last_reap_result: object | None = None
         self._task: Optional[asyncio.Task[object]] = None
         self._startup_task: Optional[asyncio.Task[object]] = None
         self._unsubscribe = bus.subscribe(self.on_event)
@@ -556,11 +564,22 @@ class MemoryDreamScheduler:
 
     async def _drain_startup(self, limit: int) -> None:
         try:
+            await self._reap_lifecycle()
+            if not self.run_dream:
+                return
             created = await asyncio.to_thread(
                 self.coordinator.process_pending, limit=limit)
             await self._emit_outcomes(created)
         except asyncio.CancelledError:
             raise
+
+    async def _reap_lifecycle(self) -> None:
+        if not self.reap_enabled:
+            return
+        reaper = MemoryLifecycleReaper(
+            self.coordinator.store, policy=self.reap_policy)
+        self.last_reap_result = await asyncio.to_thread(
+            reaper.reap, allow_hard_delete=False)
 
     async def _emit_outcomes(
         self,
@@ -613,6 +632,9 @@ class MemoryDreamScheduler:
     async def _run_after_idle(self) -> None:
         try:
             await asyncio.sleep(self.idle_seconds)
+            await self._reap_lifecycle()
+            if not self.run_dream:
+                return
             if self.coordinator.outbox is not None:
                 await asyncio.to_thread(self.coordinator.enqueue_auto_dream)
                 created = await asyncio.to_thread(

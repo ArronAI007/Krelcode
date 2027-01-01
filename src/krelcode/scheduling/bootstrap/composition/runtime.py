@@ -601,7 +601,16 @@ async def build_loop(
     loop.memory_dream = dream_coordinator
     if dream_mode not in {"off", "suggest"}:
         dream_mode = "suggest"
-    if dream_mode == "suggest" and resolve_auto_memory_mode(args, config).value != "off":
+    run_dream = (
+        dream_mode == "suggest"
+        and resolve_auto_memory_mode(args, config).value != "off"
+    )
+    reap_enabled = bool(getattr(
+        getattr(typed_settings, "memory", None),
+        "lifecycle_reap_enabled",
+        True,
+    ))
+    if run_dream or reap_enabled:
         try:
             dream_idle_seconds = float(
                 memory_config.get("dream_idle_seconds", 30.0))
@@ -611,6 +620,8 @@ async def build_loop(
             dream_coordinator,
             bus=bus,
             idle_seconds=dream_idle_seconds,
+            run_dream=run_dream,
+            reap_enabled=reap_enabled,
         )
         loop.memory_dream_scheduler = dream_scheduler
         dream_scheduler.start_startup_drain()
