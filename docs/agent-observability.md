@@ -161,7 +161,8 @@ evidence_digest / evidence_keys / cost
 
 | 语义 | Krelcode 映射 |
 |---|---|
-| `ENTRY` | 一次 `RunStarted` 到 `RunFinished/RunFailed/RunCancelled` |
+| `RUN` | 一次 Run journal（`RunManifest.run_id`）的容器根；一个 Run 可包含多个用户 turn，是语义 Trace 的唯一根节点 |
+| `ENTRY` | 一次用户 turn 的入口：每个 `RunStarted` 对应一个 `ENTRY`，通过 `turn_id` 区分；父节点为 `RUN` |
 | `AGENT` | 主 Agent，以及 `SubagentSpawned/Finished` 建立的独立子 Agent |
 | `WORKFLOW` | `RunStarted.workflow` 中冻结的任务工作流 |
 | `STEP` | 显式 `LoopPhase` 中的一轮 `StepStarted` 迭代 |
@@ -177,30 +178,42 @@ evidence_digest / evidence_keys / cost
 规范 Span 的父子关系来自真实调用关系：
 
 ```text
-ENTRY
-└── AGENT main
-    ├── WORKFLOW
-    │   └── STEP
-    │       ├── GUARDRAIL
-    │       ├── LLM
-    │       ├── TOOL
-    │       │   ├── HITL / GUARDRAIL
-    │       │   ├── RETRIEVAL / MEMORY
-    │       │   └── AGENT subagent
-    │       │       ├── STEP
-    │       │       │   ├── LLM
-    │       │       │   └── TOOL
-    │       │       └── COMPACTION
-    │       └── COMPACTION
-    │           └── LLM summary
-    └── STEP
+RUN（Run journal 容器，唯一根）
+└── ENTRY（每 turn 一个；turn_id 区分）
+    └── AGENT main
+        ├── WORKFLOW
+        │   └── STEP
+        │       ├── GUARDRAIL
+        │       ├── LLM
+        │       ├── TOOL
+        │       │   ├── HITL / GUARDRAIL
+        │       │   ├── RETRIEVAL / MEMORY
+        │       │   └── AGENT subagent
+        │       │       ├── STEP
+        │       │       │   ├── LLM
+        │       │       │   └── TOOL
+        │       │       └── COMPACTION
+        │       └── COMPACTION
+        │           └── LLM summary
+        └── STEP
 ```
+
+**事件命名与 turn 语义**：`RunStarted` / `RunFinished` / `RunFailed` / `RunCancelled`
+是既有传输协议名（为兼容保留），在当前实现中**每个用户 turn 各发一次**；同一
+`run_id` 的 `RUN` 容器会把多次 turn 的事件合并到同一个 `RUN` span 下，并把每次
+`RunStarted` 投影成独立的 `ENTRY`。因此：
+
+- `RUN` 对应 journal 作用域（`RunManifest` / `events.jsonl` 的一次进程运行）；
+- `ENTRY` 对应用户交互的一轮 turn（`turn_id`）；
+- 多 turn 的语义 Trace 仍是单 root（`RUN`），每个 `ENTRY` 有独立子 Agent /
+  Workflow / Step，不会因为重复 `RunStarted` 产生多根或 span id 冲突。
 
 事件本身已携带 `trace_id/span_id/parent_span_id`：`AgentLoop` 在发射时用
 `core/trace_spans.py` 绑定 `run → turn（TaskStateChanged）→ step → model/tool`，
-审批事件挂在对应 tool span 下。`semantic_trace` 优先复用事件里的 span id，
-只在读取旧会话（事件没有 span）时按调用关系合成；跨进程/跨语言消费者因此
-不必复刻投影算法，直接按事件组树即可。
+审批事件挂在对应 tool span 下。`semantic_trace` 优先复用事件里的 span id
+作为 `RUN` 根（旧会话无 span 时合成），每次 turn 的 `ENTRY` 使用稳定的合成 id，
+跨进程/跨语言消费者因此不必复刻投影算法：按事件自带 span 组事件链，按
+`RUN → ENTRY(turn) → AGENT → WORKFLOW → STEP` 解读语义 Trace 即可。
 
 工具 Span 不把审批等待算入实际执行窗口；Guardrail 和 HITL 保持独立节点，并通过
 `target_span_id` 指向被保护的 LLM、TOOL 或 AGENT。子 Agent 的模型与工具节点来自
@@ -257,7 +270,7 @@ ENTRY
   状态词来自 `webui/store.py` 的 `metrics.status`，由
   `tests/test_webui_live_empty_state.py` 钉住两端一致；
 - **Trace Tree**：独立标签页（也可从 Semantic Trace 点 span 跳入），展示
-  run → trace → turn → step → span 的折叠链路；支持导出 JSON 与只含错误的失败快照；
+  事件 span 链（Run journal → trace → turn → step → span）；支持导出 JSON 与只含错误的失败快照；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
   用户可见首输出、TPOT/吞吐、Run/Agent/Session Token 与成本、重复工具和失败等
   可行动效率信号；
@@ -310,8 +323,8 @@ PUT /api/v1/experiments/active
 实时事件使用 SSE。`after` 或 `Last-Event-ID` 对应 EventEnvelope sequence，浏览器断线重连后
 从断点继续；缺口仍可从事件序列中检测。
 
-`trace` 返回规范语义 Span 的扁平列表和嵌套 `tree`，Web 的 **Semantic Trace** 页签直接
-消费该结构。原始 `events` 仍保留，用于审计、重放和下钻。
+`trace` 返回规范语义 Span 的扁平列表和嵌套 `tree`（根为 `RUN`，每 turn 一个 `ENTRY`），
+Web 的 **Semantic Trace** 页签直接消费该结构。原始 `events` 仍保留，用于审计、重放和下钻。
 
 `health` 是只读投影：它不复制或修改原始事件，也不建立第二套 Token/成本结算。首次
 失败、运行时终态和业务 Outcome 分开表达；工具失败后 Agent 继续执行不会被重写成
@@ -396,7 +409,7 @@ OpenTelemetry 映射位于 `observability/otel_semconv.py`，使用固定映射�
 消费映射结果。
 
 `OTelSemanticMapper.map_span()` 将规范语义 Span 映射为 OpenTelemetry 风格的
-operation 属性，保留 `ENTRY/AGENT/WORKFLOW/STEP/LLM/TOOL/...` 类型与原始
+operation 属性，保留 `RUN/ENTRY/AGENT/WORKFLOW/STEP/LLM/TOOL/...` 类型与原始
 `trace_id/span_id/parent_span_id`；OTel SDK/OTLP 仍保持为外层可选依赖。
 
 ### OpenTelemetry OTLP/HTTP 导出（可选）

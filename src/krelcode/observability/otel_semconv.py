@@ -150,6 +150,7 @@ class OTelSemanticMapper:
     def map_span(self, span: AgentSemanticSpan) -> Mapping[str, object]:
         kind = AgentSemanticKind(span.kind)
         name = {
+            AgentSemanticKind.RUN: "run",
             AgentSemanticKind.ENTRY: "entry",
             AgentSemanticKind.AGENT: "invoke_agent",
             AgentSemanticKind.WORKFLOW: "invoke_workflow",

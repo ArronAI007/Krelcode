@@ -170,7 +170,7 @@ def test_health_separates_first_failure_from_final_result() -> None:
     assert failure.is_timeout is True
     assert failure.continued_after_failure is True
     assert [item.kind for item in failure.propagation] == [
-        "TOOL", "STEP", "AGENT", "ENTRY"]
+        "TOOL", "STEP", "AGENT", "ENTRY", "RUN"]
 
 
 def test_visibility_tpot_and_usage_are_derived_without_changing_source() -> None:

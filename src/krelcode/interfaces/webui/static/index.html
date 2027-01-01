@@ -66,7 +66,7 @@
 
       <section id="panel-trace" class="panel">
         <article class="card">
-          <div class="card-title">Agent Execution Semantics</div>
+          <div class="card-title">Agent Execution Semantics · RUN → ENTRY(turn) → AGENT</div>
           <div id="semantic-trace" class="semantic-trace empty">选择 Run 查看语义 Trace</div>
         </article>
       </section>
@@ -105,7 +105,7 @@
               <option value="">全部 trace</option>
             </select>
           </div>
-          <span class="card-title">run → trace → turn → step → span</span>
+          <span class="card-title">Run journal → turn → step → span（事件链）</span>
           <button id="export-trace" class="ghost">导出 JSON</button>
           <button id="export-failure" class="ghost" title="只导出含错误的链路">失败快照</button>
         </div>

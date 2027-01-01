@@ -462,6 +462,20 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   数据来自 `GET /api/v1/reliability`。
 
 
+## 可观测性语义分层（RUN / ENTRY / turn）
+
+- 事件名 `RunStarted/RunFinished/RunFailed/RunCancelled` 仍按每个用户 turn 发射，
+  保持 wire 协议兼容；`RunManifest.run_id` 与 `events.jsonl` 是 journal（RUN）作用域。
+- `contracts/agent_semantics.py` 新增 `AgentSemanticKind.RUN`；
+  `observability/semantic_trace.py` 把同一 `run_id` 的多次 `RunStarted` 合并到
+  单一 `RUN` 根 span，每次 `RunStarted` 生成独立的 `ENTRY` 子 span（属性带
+  `turn_id`/`run_id`），主 Agent / Workflow / Step span id 含 turn 后缀，避免多 turn
+  重新打开 root 产生多根或 span id 冲突；`RunStarted` 事件自带的 span id 复用给
+  `RUN` 根，`ENTRY` 使用稳定合成 id。
+- `observability/otel_semconv.py` 将 `RUN` 映射为 OTel operation `run`；
+  Web UI `Semantic Trace` 展示 `RUN → ENTRY(turn) → AGENT`，`Trace Tree` 仍展示原始
+  事件 span 链（`run → trace → turn → step → span`）。
+
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

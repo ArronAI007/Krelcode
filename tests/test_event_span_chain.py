@@ -186,7 +186,9 @@ def test_semantic_trace_prefers_event_spans() -> None:
         ),
     ])
 
+    run = [span for span in trace.spans if span.kind.value == "RUN"]
     entry = [span for span in trace.spans if span.kind.value == "ENTRY"]
     tools = [span for span in trace.spans if span.kind.value == "TOOL"]
-    assert entry and entry[0].span_id == entry_span
+    assert run and run[0].span_id == entry_span
+    assert entry and entry[0].parent_span_id == entry_span
     assert tools and tools[0].span_id == tool_span

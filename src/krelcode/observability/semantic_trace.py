@@ -39,6 +39,7 @@ class _Builder:
         self.run_id = next(
             (item.run_id for item in events if item.run_id), seed)
         self.drafts: list[_Draft] = []
+        self.run: _Draft | None = None
         self.entry: _Draft | None = None
         self.main_agent: _Draft | None = None
         self.workflow: _Draft | None = None
@@ -99,6 +100,13 @@ class _Builder:
                 end,
                 status if self.terminal else AgentSemanticStatus.UNKNOWN,
                 source_event_id=last.event_id,
+            )
+        if self.run is not None and not self.run.ended_at:
+            self.run.close(
+                end,
+                status if self.terminal else AgentSemanticStatus.UNKNOWN,
+                source_event_id=last.event_id,
+                output_summary=status.value if self.terminal else AgentSemanticStatus.UNKNOWN.value,
             )
         return AgentSemanticTrace(
             trace_id=self.trace_id,
@@ -166,47 +174,39 @@ class _Builder:
             self._run_ended(event, at)
 
     def _run_started(self, event: EventEnvelope, at: float) -> None:
+        if self.run is None:
+            self.run = self._add(
+                event.span_id or self._span_id("run", self.run_id), "",
+                AgentSemanticKind.RUN, "run", at, event,
+                {"run_id": self.run_id, "session_id": self.session_id},
+                input_summary=f"run {self.run_id}")
+        turn_id = str(event.turn_id or event.payload.get("turn_id") or "")
+        suffix = f":{turn_id}" if turn_id else ""
+        self.workflow = self.current_step = self.current_tool = None
+        self.tools.clear()
         self.entry = self._add(
-            event.span_id or self._span_id("entry", self.run_id),
-            "",
-            AgentSemanticKind.ENTRY,
-            "entry",
-            at,
-            event,
-            {
-                "input_chars": event.payload.get("input_chars", 0),
-                "task_id": event.payload.get("task_id", ""),
-            },
+            self._span_id("entry", f"{self.run_id}{suffix}"),
+            self.run.span_id, AgentSemanticKind.ENTRY,
+            f"entry {turn_id}" if turn_id else "entry", at, event,
+            {"turn_id": turn_id, "run_id": self.run_id,
+             "input_chars": event.payload.get("input_chars", 0), "task_id": event.payload.get("task_id", "")},
             links=event.trace_links,
-            input_summary=(
-                f"{event.payload.get('input_chars', 0)} input chars"),
-        )
+            input_summary=f"{event.payload.get('input_chars', 0)} input chars")
         self.main_agent = self._add(
-            self._span_id("agent", "main"),
-            self.entry.span_id,
-            AgentSemanticKind.AGENT,
-            "invoke_agent main",
-            at,
-            event,
-            {
-                "agent_role": "main",
-                "run_id": self.run_id,
-            },
-            links=event.trace_links,
-            input_summary="main agent execution",
-        )
+            self._span_id("agent", f"main{suffix}" if turn_id else "main"),
+            self.entry.span_id, AgentSemanticKind.AGENT,
+            "invoke_agent main", at, event,
+            {"agent_role": "main", "run_id": self.run_id, "turn_id": turn_id},
+            links=event.trace_links, input_summary="main agent execution")
         workflow = event.payload.get("workflow")
         if isinstance(workflow, Mapping) and workflow.get("id"):
+            workflow_id = str(workflow["id"])
             self.workflow = self._add(
-                self._span_id("workflow", str(workflow["id"])),
-                self.main_agent.span_id,
-                AgentSemanticKind.WORKFLOW,
-                f"workflow {workflow.get('id')}",
-                at,
-                event,
-                dict(workflow),
-                input_summary=str(workflow.get("title") or workflow["id"]),
-            )
+                self._span_id("workflow", f"{turn_id}:{workflow_id}" if turn_id else workflow_id),
+                self.main_agent.span_id, AgentSemanticKind.WORKFLOW,
+                f"workflow {workflow_id}", at, event,
+                {**dict(workflow), "turn_id": turn_id, "run_id": self.run_id},
+                input_summary=str(workflow.get("title") or workflow_id))
 
     def _step_started(self, event: EventEnvelope, at: float) -> None:
         self._close_step(at, AgentSemanticStatus.SUCCEEDED, event.event_id)
@@ -624,6 +624,8 @@ class _Builder:
                     status,
                     source_event_id=event.event_id,
                 )
+        if self.workflow is not None and not self.workflow.ended_at:
+            self.workflow.close(at, status, source_event_id=event.event_id)
         if self.main_agent is not None:
             self.main_agent.close(
                 at,

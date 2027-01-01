@@ -11,6 +11,7 @@ from .trace import TraceLink
 
 
 class AgentSemanticKind(str, Enum):
+    RUN = "RUN"
     ENTRY = "ENTRY"
     AGENT = "AGENT"
     WORKFLOW = "WORKFLOW"

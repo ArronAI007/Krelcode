@@ -107,9 +107,10 @@ def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
 
     assert trace["trace_id"] == "a" * 32
     root = trace["tree"][0]
-    assert root["kind"] == "ENTRY"
-    assert root["children"][0]["kind"] == "AGENT"
-    workflow = root["children"][0]["children"][0]
+    assert root["kind"] == "RUN"
+    assert root["children"][0]["kind"] == "ENTRY"
+    assert root["children"][0]["children"][0]["kind"] == "AGENT"
+    workflow = root["children"][0]["children"][0]["children"][0]
     step = workflow["children"][0]
     tool = step["children"][0]
     assert workflow["kind"] == "WORKFLOW"

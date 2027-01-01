@@ -139,6 +139,7 @@ def test_semantic_trace_matches_real_call_hierarchy() -> None:
     ]
 
     trace = build_semantic_trace(events)
+    run = by_kind(trace, "RUN")[0]
     entry = by_kind(trace, "ENTRY")[0]
     agent = by_kind(trace, "AGENT")[0]
     workflow = by_kind(trace, "WORKFLOW")[0]
@@ -152,7 +153,8 @@ def test_semantic_trace_matches_real_call_hierarchy() -> None:
     compaction = by_kind(trace, "COMPACTION")[0]
     compaction_llm = by_kind(trace, "LLM")[1]
 
-    assert entry.parent_span_id == ""
+    assert run.parent_span_id == ""
+    assert entry.parent_span_id == run.span_id
     assert agent.parent_span_id == entry.span_id
     assert workflow.parent_span_id == agent.span_id
     assert step.parent_span_id == workflow.span_id
@@ -272,6 +274,47 @@ def test_subagent_agent_and_children_are_nested_under_dispatch_tool() -> None:
     assert len(child_tool) == 1
     assert child_tool[0].started_at == 2.15
     assert child.status.value == "succeeded"
+
+
+def test_multi_turn_entries_share_one_run_root_under_distinct_parents() -> None:
+    def turn_event(sequence: int, turn_id: str, name: str, timestamp: float,
+                   kind: str, payload: dict[str, object] | None = None) -> EventEnvelope:
+        return EventEnvelope(
+            run_id="run-1",
+            sequence=sequence,
+            timestamp=timestamp,
+            source_timestamp=timestamp,
+            observed_at=timestamp,
+            event_id=f"event-{sequence}",
+            trace_id=TRACE_ID,
+            session_id="session-1",
+            turn_id=turn_id,
+            kind=kind,
+            name=name,
+            payload=payload or {},
+        )
+
+    trace = build_semantic_trace([
+        turn_event(1, "turn-1", "run_started", 1.0, "run"),
+        turn_event(2, "turn-1", "step_started", 1.1, "step", {"step": 1}),
+        turn_event(3, "turn-1", "run_finished", 2.0, "run"),
+        turn_event(4, "turn-2", "run_started", 3.0, "run"),
+        turn_event(5, "turn-2", "step_started", 3.1, "step", {"step": 1}),
+        turn_event(6, "turn-2", "run_finished", 4.0, "run"),
+    ])
+
+    runs = by_kind(trace, "RUN")
+    entries = by_kind(trace, "ENTRY")
+    steps = by_kind(trace, "STEP")
+    assert len(runs) == 1
+    assert len(entries) == 2
+    assert len(steps) == 2
+    assert {entry.parent_span_id for entry in entries} == {runs[0].span_id}
+    assert {entry.attributes["turn_id"] for entry in entries} == {"turn-1", "turn-2"}
+    assert len({span.span_id for span in trace.spans}) == len(trace.spans)
+    assert steps[0].parent_span_id != steps[1].parent_span_id
+    assert [node["kind"] for node in trace.to_dict()["tree"]] == ["RUN"]
+    assert len(trace.to_dict()["tree"][0]["children"]) == 2
 
 
 def test_cross_request_hitl_is_waiting_and_recovery_link_is_preserved() -> None:
