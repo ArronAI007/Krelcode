@@ -219,6 +219,34 @@ RUN（Run journal 容器，唯一根）
 `target_span_id` 指向被保护的 LLM、TOOL 或 AGENT。子 Agent 的模型与工具节点来自
 带父 `tool_call_id` 的子事件 Feed，并真实挂在派发 TOOL 下。
 
+### 业务流视图（Business Flow）
+
+语义 Trace 是技术调用树；业务流视图是在它之上增加的可读聚合层：
+
+```text
+Session（session_id 关联维度，不是 Span 根）
+├── Business Flow #1（workflow / turn）
+│   ├── 业务阶段：模型调用 · …
+│   ├── 业务阶段：工具调用 · …
+│   └── 业务阶段：安全决策 / 审批 / 检索 / 压缩 …
+└── Business Flow #2
+```
+
+- 边界：每个语义 `ENTRY`（turn）生成一条 Business Flow；若 `RunStarted.workflow`
+  （或 `RunStarted.payload`）携带显式 `business_flow_id`，同一 `run_id` 内相同 id 的
+  turn 会合并成同一条流程；
+- 阶段：取 `ENTRY` 子树下除 `RUN/ENTRY/AGENT/WORKFLOW/STEP/INFRASTRUCTURE` 之外的
+  语义操作 Span（`LLM/TOOL/RETRIEVAL/MEMORY/GUARDRAIL/COMPACTION/HITL/INTERRUPT`），
+  保留 `span_id` 用于下钻 Semantic Trace；阶段名默认按类型 + 工具/模型推导，事件
+  payload 中的 `business_stage` / `stage_name` 可覆盖显示名；
+- 归属：流程携带 `session_id/run_id/trace_id/turn_id/workflow_id/task_id/task_type`、
+  状态、耗时和阶段列表；Session 只作为关联来源，因此同一 Session 可以有跨 Run 的
+  多条业务流；
+- 只读：`contracts/agent_semantics.py` 定义 `BusinessFlowStage/BusinessFlow/BusinessFlowReport`，
+  `observability/health_stats.py::build_business_flow_report()` 从语义 Trace 投影，
+  不修改事件、Span 或任务状态；Web UI `Business Flows` 页签和
+  `GET /api/v1/business-flows?session_id=…&run_id=…` 消费同一结构。
+
 ### 事件到渲染的最小字段表
 
 任一前端（TUI / Web / SDK / 审计）只订阅事件即可重建一次任务。最小字段集与
@@ -271,6 +299,9 @@ RUN（Run journal 容器，唯一根）
   `tests/test_webui_live_empty_state.py` 钉住两端一致；
 - **Trace Tree**：独立标签页（也可从 Semantic Trace 点 span 跳入），展示
   事件 span 链（Run journal → trace → turn → step → span）；支持导出 JSON 与只含错误的失败快照；
+- **Business Flows**：独立标签页，按当前 Session 或当前 Run 展示
+  `Session → Business Flow → 业务阶段` 视图，可下钻到语义 Trace；阶段保留原始
+  `span_id`，默认取 LLM/TOOL/Guardrail/审批/检索/压缩等业务操作；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
   用户可见首输出、TPOT/吞吐、Run/Agent/Session Token 与成本、重复工具和失败等
   可行动效率信号；
@@ -314,6 +345,7 @@ GET /api/v1/runs/{run_id}/events?after=N
 GET /api/v1/runs/{run_id}/stream?after=N
 GET /api/v1/runs/{run_id}/trace
 GET /api/v1/runs/{run_id}/health
+GET /api/v1/business-flows?session_id=…&run_id=…
 PUT /api/v1/runs/{run_id}/visible-output
 GET /api/v1/experiments/knobs
 GET /api/v1/experiments/active
@@ -410,7 +442,9 @@ OpenTelemetry 映射位于 `observability/otel_semconv.py`，使用固定映射�
 
 `OTelSemanticMapper.map_span()` 将规范语义 Span 映射为 OpenTelemetry 风格的
 operation 属性，保留 `RUN/ENTRY/AGENT/WORKFLOW/STEP/LLM/TOOL/...` 类型与原始
-`trace_id/span_id/parent_span_id`；OTel SDK/OTLP 仍保持为外层可选依赖。
+`trace_id/span_id/parent_span_id`；OTel SDK/OTLP 仍保持为外层可选依赖。Session
+通过资源/属性 `krelcode.session_id` 与 `gen_ai.conversation.id` 关联多条 Trace，
+而不是作为 Trace 根 Span。
 
 ### OpenTelemetry OTLP/HTTP 导出（可选）
 

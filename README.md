@@ -550,6 +550,11 @@ TOOL / GUARDRAIL / COMPACTION / HITL / INTERRUPT`。`RUN` 是一次 Run journal 
 审批等待不计入 TOOL 的实际执行窗口。Web **Semantic Trace** 页签和
 `GET /api/v1/runs/{run_id}/trace` 使用同一规范结构。
 
+Web **Business Flows** 页签和 `GET /api/v1/business-flows` 在语义 Trace 上增加
+`Session → Business Flow → 业务阶段` 的可读视图：每个 Turn/Workflow 对应业务流，
+阶段映射到 LLM/TOOL/Guardrail/审批/检索/压缩等语义操作并保留 `span_id` 下钻；
+Session 只作为关联维度（OTel 同时导出 `gen_ai.conversation.id`）。
+
 Web **Execution Health** 页签和 `GET /api/v1/runs/{run_id}/health` 在语义 Trace 上生成
 只读诊断：分别展示首次失败与最终运行/业务结果，区分模型 TTFT、用户可见首输出、
 TPOT 与输出吞吐，并按 Run、Agent、Session 汇总 Token 和成本。浏览器通过单独的

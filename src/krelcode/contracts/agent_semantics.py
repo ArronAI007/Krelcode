@@ -200,9 +200,176 @@ class AgentSemanticTrace:
         }
 
 
+
+
+@dataclass(frozen=True)
+class BusinessFlowStage:
+    """One business-meaningful stage inside a business flow."""
+
+    stage_id: str
+    span_id: str
+    name: str
+    kind: str
+    status: str = "unknown"
+    started_at: float = 0.0
+    ended_at: float = 0.0
+    input_summary: str = ""
+    output_summary: str = ""
+    error: str = ""
+    attributes: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "attributes", MappingProxyType(dict(self.attributes)))
+        for name in (
+            "stage_id", "span_id", "name", "kind", "status",
+            "input_summary", "output_summary", "error",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "started_at", max(0.0, float(self.started_at)))
+        object.__setattr__(
+            self, "ended_at", max(0.0, float(self.ended_at)))
+
+    @property
+    def duration_ms(self) -> float | None:
+        if self.started_at <= 0 or self.ended_at <= 0:
+            return None
+        return max(0.0, (self.ended_at - self.started_at) * 1000.0)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "stage_id": self.stage_id,
+            "span_id": self.span_id,
+            "name": self.name,
+            "kind": self.kind,
+            "status": self.status,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "duration_ms": self.duration_ms,
+            "input_summary": self.input_summary,
+            "output_summary": self.output_summary,
+            "error": self.error,
+            "attributes": dict(self.attributes),
+        }
+
+
+@dataclass(frozen=True)
+class BusinessFlow:
+    """A business-flow view over one or more semantic ENTRY (turn) spans.
+
+    This is a derived, read-only projection: technical semantic spans remain
+    the source of truth and ``stages`` keep their ``span_id`` for drill-down.
+    """
+
+    flow_id: str
+    name: str
+    session_id: str = ""
+    run_id: str = ""
+    trace_id: str = ""
+    turn_id: str = ""
+    turn_ids: tuple[str, ...] = ()
+    workflow_id: str = ""
+    task_id: str = ""
+    task_type: str = ""
+    status: str = "unknown"
+    started_at: float = 0.0
+    ended_at: float = 0.0
+    stages: tuple[BusinessFlowStage, ...] = ()
+    attributes: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "attributes", MappingProxyType(dict(self.attributes)))
+        object.__setattr__(
+            self, "stages", tuple(self.stages))
+        turns = tuple(dict.fromkeys(
+            str(item).strip() for item in self.turn_ids if str(item).strip()))
+        if not turns and self.turn_id:
+            turns = (self.turn_id,)
+        object.__setattr__(self, "turn_ids", turns)
+        for name in (
+            "flow_id", "name", "session_id", "run_id", "trace_id",
+            "turn_id", "workflow_id", "task_id", "task_type", "status",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.turn_id and turns:
+            object.__setattr__(self, "turn_id", turns[0])
+        object.__setattr__(
+            self, "started_at", max(0.0, float(self.started_at)))
+        object.__setattr__(
+            self, "ended_at", max(0.0, float(self.ended_at)))
+
+    @property
+    def duration_ms(self) -> float | None:
+        if self.started_at <= 0 or self.ended_at <= 0:
+            return None
+        return max(0.0, (self.ended_at - self.started_at) * 1000.0)
+
+    @property
+    def stage_count(self) -> int:
+        return len(self.stages)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "flow_id": self.flow_id,
+            "name": self.name,
+            "session_id": self.session_id,
+            "run_id": self.run_id,
+            "trace_id": self.trace_id,
+            "turn_id": self.turn_id,
+            "turn_ids": list(self.turn_ids),
+            "workflow_id": self.workflow_id,
+            "task_id": self.task_id,
+            "task_type": self.task_type,
+            "status": self.status,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "duration_ms": self.duration_ms,
+            "stage_count": self.stage_count,
+            "stages": [stage.to_dict() for stage in self.stages],
+            "attributes": dict(self.attributes),
+        }
+
+
+@dataclass(frozen=True)
+class BusinessFlowReport:
+    """Read-only collection of business flows, optionally scoped to a session."""
+
+    session_id: str = ""
+    run_id: str = ""
+    flows: tuple[BusinessFlow, ...] = ()
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "flows", tuple(self.flows))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "session_id": self.session_id,
+            "run_id": self.run_id,
+            "flow_count": len(self.flows),
+            "flows": [flow.to_dict() for flow in self.flows],
+            "metadata": {
+                "read_only_projection": True,
+                "source": "agent_semantic_trace",
+                "session_is_correlation_dimension": True,
+                "stages_drill_down_to_semantic_span": True,
+                **dict(self.metadata),
+            },
+        }
+
+
 __all__ = [
     "AgentSemanticKind",
     "AgentSemanticSpan",
     "AgentSemanticStatus",
     "AgentSemanticTrace",
+    "BusinessFlow",
+    "BusinessFlowReport",
+    "BusinessFlowStage",
 ]

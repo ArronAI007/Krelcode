@@ -53,6 +53,7 @@
 
       <nav class="tabs">
         <button class="tab" data-tab="trace">Semantic Trace</button>
+        <button class="tab" data-tab="business-flows">Business Flows</button>
         <button class="tab" data-tab="trace-tree">Trace Tree</button>
         <button class="tab" data-tab="health">Execution Health</button>
         <button class="tab active" data-tab="timeline">Live Timeline</button>
@@ -68,6 +69,21 @@
         <article class="card">
           <div class="card-title">Agent Execution Semantics · RUN → ENTRY(turn) → AGENT</div>
           <div id="semantic-trace" class="semantic-trace empty">选择 Run 查看语义 Trace</div>
+        </article>
+      </section>
+
+      <section id="panel-business-flows" class="panel">
+        <article class="card">
+          <div class="panel-toolbar">
+            <span class="card-title">Session Business Flows · Session → Flow → Stage</span>
+            <select id="business-flow-scope-filter" title="业务流作用域">
+              <option value="session">当前 Session</option>
+              <option value="run">当前 Run</option>
+              <option value="all">全部</option>
+            </select>
+            <button id="refresh-business-flows" class="ghost" type="button">刷新</button>
+          </div>
+          <div id="business-flows" class="business-flows empty">选择 Run 查看业务流</div>
         </article>
       </section>
 

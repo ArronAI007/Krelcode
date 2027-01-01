@@ -266,3 +266,15 @@ button { cursor: pointer; }
   .log-severity { grid-column: 2; justify-self: start; }
   .log-entry-main { grid-column: 1 / -1; }
 }
+
+
+/* Business flow view (Session -> Flow -> Stage) */
+.business-flows { display: flex; flex-direction: column; gap: 12px; }
+.business-flow { border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 12px; background: rgba(255,255,255,.02); }
+.business-flow-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.business-flow-name { font-weight: 700; font-size: 13px; }
+.business-flow-meta { margin-top: 4px; font-size: 11px; }
+.business-flow-stages { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.business-stage-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 8px; border-left: 2px solid rgba(122,167,255,.35); background: rgba(122,167,255,.04); border-radius: 0 5px 5px 0; }
+.business-stage-name { font-size: 12px; font-weight: 600; }
+.business-flow-actions { margin-top: 8px; display: flex; justify-content: flex-end; }

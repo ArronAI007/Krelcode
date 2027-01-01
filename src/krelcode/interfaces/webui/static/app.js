@@ -15,6 +15,8 @@ const state = {
   profile: null,
   channel: null,
   semanticTrace: null,
+  businessFlows: null,
+  businessFlowScope: "session",
   traceTree: null,
   highlightTrace: "",
   health: null,
@@ -118,6 +120,104 @@ async function checkServer() {
     $("server-status").textContent = "disconnected";
     $("server-dot").classList.remove("online");
     showError(`Web Gateway 连接失败：${error.message}`);
+  }
+}
+
+async function loadBusinessFlows() {
+  const root = $("business-flows");
+  if (!root) return;
+  const scopeSelect = $("business-flow-scope-filter");
+  const scope = scopeSelect ? scopeSelect.value : state.businessFlowScope;
+  state.businessFlowScope = scope;
+  const params = new URLSearchParams();
+  if (scope === "session" && state.currentSessionId) {
+    params.set("session_id", state.currentSessionId);
+  } else if (scope !== "all" && state.currentRunId) {
+    params.set("run_id", state.currentRunId);
+  } else if (scope === "session" && state.currentRunId) {
+    params.set("run_id", state.currentRunId);
+  }
+  if (!params.toString()) {
+    state.businessFlows = null;
+    renderBusinessFlows(null);
+    return;
+  }
+  root.className = "business-flows empty";
+  root.textContent = "正在加载业务流…";
+  try {
+    const payload = await fetchJSON(`/api/v1/business-flows?${params.toString()}`);
+    state.businessFlows = payload;
+    renderBusinessFlows(payload);
+  } catch (error) {
+    state.lastError = `业务流加载失败：${error.message}`;
+    showError(state.lastError);
+    renderBusinessFlows(null);
+  }
+}
+
+function renderBusinessFlows(payload) {
+  const root = $("business-flows");
+  if (!root) return;
+  root.replaceChildren();
+  const flows = payload && Array.isArray(payload.flows) ? payload.flows : [];
+  if (!flows.length) {
+    root.className = "business-flows empty";
+    root.textContent = payload && payload.session_id
+      ? `Session ${shortId(payload.session_id, 18)} 暂无业务流程`
+      : "暂无业务流程";
+    return;
+  }
+  root.className = "business-flows";
+  for (const flow of flows) {
+    const card = make("div", "business-flow");
+    const head = make("div", "business-flow-head");
+    head.append(
+      make("span", "business-flow-name", flow.name || flow.flow_id || "business flow"),
+      make("span", `semantic-status status-${String(flow.status || "unknown").toLowerCase()}`, flow.status || "unknown"),
+    );
+    if (flow.duration_ms !== null && flow.duration_ms !== undefined) {
+      head.append(make("span", "semantic-duration", formatDuration(flow.duration_ms)));
+    }
+    card.append(head);
+    card.append(make("div", "business-flow-meta muted", [
+      flow.workflow_id ? `workflow ${flow.workflow_id}` : "",
+      flow.task_type ? `type ${flow.task_type}` : "",
+      flow.turn_id ? `turn ${flow.turn_id}` : "",
+      flow.run_id ? `run ${shortId(flow.run_id, 16)}` : "",
+      flow.session_id ? `session ${shortId(flow.session_id, 14)}` : "",
+      flow.stage_count !== undefined ? `${flow.stage_count} stages` : "",
+    ].filter(Boolean).join(" · ")));
+    const stages = make("div", "business-flow-stages");
+    for (const stage of flow.stages || []) {
+      const row = make("div", "business-stage-row");
+      row.append(
+        make("span", `semantic-kind kind-${String(stage.kind || "").toLowerCase()}`, stage.kind || "—"),
+        make("span", "business-stage-name", stage.name || "—"),
+        make("span", `semantic-status status-${String(stage.status || "unknown").toLowerCase()}`, stage.status || "unknown"),
+      );
+      if (stage.duration_ms !== null && stage.duration_ms !== undefined) {
+        row.append(make("span", "semantic-duration", formatDuration(stage.duration_ms)));
+      }
+      const detail = stage.error || stage.output_summary || stage.input_summary;
+      if (detail) row.append(make("span", "semantic-detail", String(detail)));
+      stages.append(row);
+    }
+    if (!(flow.stages || []).length) {
+      stages.append(make("div", "empty", "该流程暂无可观测业务阶段"));
+    }
+    card.append(stages);
+    if (flow.run_id) {
+      const actions = make("div", "business-flow-actions");
+      const open = make("button", "ghost", "查看该 Run");
+      open.type = "button";
+      open.addEventListener("click", () => {
+        if (flow.run_id === state.currentRunId) switchTab("trace");
+        else selectRun(flow.run_id);
+      });
+      actions.append(open);
+      card.append(actions);
+    }
+    root.append(card);
   }
 }
 
@@ -1169,6 +1269,9 @@ async function selectRun(runId, target = {}) {
     if (document.getElementById("panel-logs")?.classList.contains("active")) {
       loadLogs();
     }
+    if (document.getElementById("panel-business-flows")?.classList.contains("active")) {
+      loadBusinessFlows();
+    }
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
     state.health = healthPayload;
@@ -2112,6 +2215,9 @@ function switchTab(name) {
   if (name === "logs") {
     loadLogs();
   }
+  if (name === "business-flows") {
+    loadBusinessFlows();
+  }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
   }
@@ -2133,6 +2239,8 @@ function bindUI() {
   $("log-source-filter")?.addEventListener("change", loadLogs);
   $("log-run-filter")?.addEventListener("change", loadLogs);
   $("log-search")?.addEventListener("input", loadLogs);
+  $("refresh-business-flows")?.addEventListener("click", loadBusinessFlows);
+  $("business-flow-scope-filter")?.addEventListener("change", loadBusinessFlows);
   $("save-profile").addEventListener("click", saveProfile);
   $("save-tool-policy").addEventListener("click", saveToolPolicy);
   $("rotate-role").addEventListener("click", rotateRole);
@@ -2209,6 +2317,7 @@ async function init() {
       loadCircuitBreakers();
     }
     if ($("panel-logs")?.classList.contains("active")) loadLogs();
+    if ($("panel-business-flows")?.classList.contains("active")) loadBusinessFlows();
   }, 15000);
 }
 

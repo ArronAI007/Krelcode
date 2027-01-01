@@ -222,6 +222,7 @@ def test_otel_exporter_maps_traces_and_metrics_through_backend() -> None:
     assert resources["service.name"] == "krelcode-test"
     assert resources["krelcode.run_id"] == "run-otel"
     assert resources["krelcode.session_id"] == "session-1"
+    assert resources["gen_ai.conversation.id"] == "session-1"
 
     observation = MetricObservation(
         "krelcode.scheduling.gateway.attempt.duration",

@@ -475,6 +475,14 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - `observability/otel_semconv.py` 将 `RUN` 映射为 OTel operation `run`；
   Web UI `Semantic Trace` 展示 `RUN → ENTRY(turn) → AGENT`，`Trace Tree` 仍展示原始
   事件 span 链（`run → trace → turn → step → span`）。
+- 业务流视图：`contracts/agent_semantics.py` 提供 `BusinessFlowStage / BusinessFlow /
+  BusinessFlowReport`；`observability/health_stats.py::build_business_flow_report()`
+  把每个语义 `ENTRY`（或显式 `business_flow_id` 合并的多个 turn）投影成 Business Flow，
+  阶段取非结构语义操作 Span（`LLM/TOOL/GUARDRAIL/HITL/RETRIEVAL/MEMORY/COMPACTION/
+  INTERRUPT`），`business_stage`/`stage_name` 可覆盖显示名；`interfaces/webui/
+  event_filters.py::business_flow_report()` 按 Session/Run 收集，
+  `DashboardStore.business_flows()` + `GET /api/v1/business-flows` 暴露给 Web UI
+  `Business Flows` 页签；OTel 资源/属性同时导出 `gen_ai.conversation.id` 关联 Session。
 
 ### Workspace inventory and rendering notes
 

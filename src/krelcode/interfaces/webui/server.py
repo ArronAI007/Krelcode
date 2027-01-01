@@ -74,7 +74,6 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         """
         del request, client_address
 
-
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "KrelcodeWeb/1"
     sys_version = ""
@@ -375,6 +374,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/slo":
                 self._send_json(self.dashboard.store.slo())
                 return
+            if path == "/api/v1/business-flows":
+                self._send_json(self.dashboard.store.business_flows(
+                    session_id=_query_string(query, "session_id"), run_id=_query_string(query, "run_id")))
+                return
             if path == "/api/v1/reliability":
                 self._send_json(self.dashboard.store.reliability())
                 return
@@ -434,7 +437,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 {"error": f"internal_error: {type(exc).__name__}"},
                 HTTPStatus.INTERNAL_SERVER_ERROR,
             )
-
     def _dispatch_put(self) -> None:
         parsed = urlsplit(self.path)
         query = parse_qs(parsed.query, keep_blank_values=True)
@@ -550,7 +552,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "warnings": list(profile_warnings(profile)),
             "applies_next_run": True,
         })
-
     def _dispatch_post(self) -> None:
         parsed = urlsplit(self.path)
         query = parse_qs(parsed.query, keep_blank_values=True)
@@ -587,7 +588,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"name": name, "changed": bool(ok)})
             return
         self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
-
     def _read_json_body(self) -> Mapping[str, Any]:
         try:
             length = int(self.headers.get("Content-Length", "0"))

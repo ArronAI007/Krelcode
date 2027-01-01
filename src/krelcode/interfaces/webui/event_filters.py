@@ -8,7 +8,16 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping, Sequence
 
-__all__ = ["filter_events", "group_traces", "trace_tree"]
+from krelcode.contracts.agent_semantics import BusinessFlow, BusinessFlowReport
+from krelcode.observability.health_stats import build_business_flow_report
+from krelcode.observability.semantic_trace import build_semantic_trace
+
+__all__ = [
+    "business_flow_report",
+    "filter_events",
+    "group_traces",
+    "trace_tree",
+]
 
 
 def _csv(query: Mapping[str, Sequence[str]], key: str) -> tuple[str, ...]:
@@ -217,3 +226,55 @@ def trace_tree(
             })
         output.append({**trace, "turns": turns})
     return sorted(output, key=lambda item: item["last_at"], reverse=True)
+
+
+def business_flow_report(
+    store: Any,
+    *,
+    session_id: str = "",
+    run_id: str = "",
+) -> dict[str, Any]:
+    """Build a session- or run-scoped business-flow view from persisted events."""
+    summaries: list[Mapping[str, object]] = []
+    for summary in store.list_runs(limit=1_000):
+        candidate = str(summary.get("run_id") or "")
+        if not candidate:
+            continue
+        if run_id and candidate != run_id:
+            continue
+        if session_id and str(summary.get("session_id") or "") != session_id:
+            continue
+        summaries.append(summary)
+    if run_id and not summaries:
+        run_payload = store.get_run(run_id)
+        manifest = run_payload.get("manifest")
+        if (
+            isinstance(manifest, Mapping)
+            and (
+                not session_id
+                or str(manifest.get("session_id") or "") == session_id
+            )
+        ):
+            summaries = [manifest]
+    flows: list[BusinessFlow] = []
+    for summary in summaries:
+        rid = str(summary.get("run_id") or "")
+        if not rid:
+            continue
+        events = store.events_after(rid, 0, limit=50_000)
+        trace = build_semantic_trace(events)
+        report = build_business_flow_report(
+            trace,
+            events,
+            session_id=str(summary.get("session_id") or ""),
+            run_id=rid,
+        )
+        flows.extend(report.flows)
+    flows.sort(key=lambda item: (item.started_at, item.flow_id))
+    resolved_session = session_id or next(
+        (item.session_id for item in flows if item.session_id), "")
+    return BusinessFlowReport(
+        session_id=resolved_session,
+        run_id=run_id,
+        flows=tuple(flows),
+    ).to_dict()

@@ -34,6 +34,7 @@ from krelcode.observability.models import (
     log_records_from_event,
 )
 from krelcode.observability.semantic_trace import build_semantic_trace
+from .event_filters import business_flow_report
 from krelcode.observability.execution_health import (
     build_execution_health,
     build_session_usage,
@@ -555,6 +556,10 @@ class DashboardStore:
         run_id = safe_run_id(run_id)
         events = self.events_after(run_id, 0, limit=50_000)
         return build_semantic_trace(events).to_dict()
+    def business_flows(self, *, session_id: str = "", run_id: str = "") -> dict[str, object]:
+        return business_flow_report(
+            self, session_id=session_id,
+            run_id=safe_run_id(run_id) if run_id else "")
     def execution_health(self, run_id: str) -> dict[str, object]:
         """Build a read-only health and efficiency projection for one run."""
         run_id = safe_run_id(run_id)

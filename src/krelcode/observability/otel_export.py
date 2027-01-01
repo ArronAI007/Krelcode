@@ -545,6 +545,9 @@ class OTelExporter:
             str(key): str(value)
             for key, value in dict(resource_attributes or {}).items()
         })
+        if trace.session_id:
+            resources.setdefault("krelcode.session_id", trace.session_id)
+            resources.setdefault("gen_ai.conversation.id", trace.session_id)
         try:
             self._backend.emit_trace(trace, resources)
         except Exception as exc:
@@ -572,6 +575,10 @@ class OTelExporter:
         resources = {
             "krelcode.run_id": manifest.run_id,
             "krelcode.session_id": manifest.session_id,
+            **(
+                {"gen_ai.conversation.id": manifest.session_id}
+                if manifest.session_id else {}
+            ),
             "krelcode.provider": manifest.provider,
             "krelcode.model": manifest.model,
             "krelcode.run_mode": manifest.run_mode,
