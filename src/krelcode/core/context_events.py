@@ -153,6 +153,16 @@ class MemoryLoaded(AgentEvent):
     principal_id: str = ""
     retrieval_ms: float = 0.0
     status: str = "ok"
+    read_kind: str = "context_index"
+    result_count: int = 0
+    query_digest: str = ""
+    query_chars: int = 0
+    turn_id: str = ""
+    step: int = 0
+    session_id: str = ""
+    run_id: str = ""
+    task_id: str = ""
+    agent_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,6 +190,13 @@ class MemoryCandidateObserved(AgentEvent):
     confidence: float = 0.0
     conflict_count: int = 0
     digest: str = ""
+    source: str = "auto-memory"
+    turn_id: str = ""
+    step: int = 0
+    session_id: str = ""
+    run_id: str = ""
+    task_id: str = ""
+    agent_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -196,6 +213,20 @@ class MemoryWritten(AgentEvent):
     previous_memory_id: str = ""
     reason: str = ""
     index_latency_ms: float = 0.0
+    confidence: float = 0.0
+    ttl_seconds: Optional[float] = None
+    valid_to: str = ""
+    expires_at: Optional[float] = None
+    memory_type: str = ""
+    origin: str = ""
+    stability_layer: str = ""
+    sensitivity: str = ""
+    turn_id: str = ""
+    step: int = 0
+    session_id: str = ""
+    run_id: str = ""
+    task_id: str = ""
+    agent_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -218,6 +249,21 @@ class MemoryGovernanceChanged(AgentEvent):
     policy_version: str = ""
     operator: str = ""
     index_latency_ms: float = 0.0
+    source: str = "memory-governance"
+    confidence: float = 0.0
+    ttl_seconds: Optional[float] = None
+    valid_to: str = ""
+    expires_at: Optional[float] = None
+    memory_type: str = ""
+    origin: str = ""
+    stability_layer: str = ""
+    sensitivity: str = ""
+    turn_id: str = ""
+    step: int = 0
+    session_id: str = ""
+    run_id: str = ""
+    task_id: str = ""
+    agent_id: str = ""
 
 
 @dataclass(frozen=True)

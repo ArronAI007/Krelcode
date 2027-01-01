@@ -664,11 +664,30 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
 `memory_lineage.py` 提供内容无关、追加式生命周期记录：
 
 - 文件：`<workspace>/.krelcode/memory/lineage.jsonl`，权限目标 `0600`；
-- 字段：`event_id/at/action/subject_id/memory_id/candidate_id/scope/kind/revision/source/principal_id/request_hash/related_ids/metadata`；单字段截断（≤512 字符），metadata 不保存正文；
+- 定位：Memory 操作的独立结构化可观测性流（`record_type="memory_operation"`，
+  `schema_version=1`），**不混入普通日志**；每次读、写、删除、候选与治理变更都是
+  单独一条记录；
+- 字段：`event_id/at/action/operation/subject_id/memory_id/candidate_id/scope/kind/
+  memory_type/origin/stability_layer/sensitivity/revision/source/confidence/
+  ttl_seconds/valid_to/expires_at/principal_id/request_hash/trace_id/span_id/
+  parent_span_id/turn_id/step/session_id/run_id/task_id/agent_id/read_kind/
+  query_digest/query_chars/result_count/related_ids/metadata`；单字段截断（≤512 字符），
+  metadata 不保存正文；
+- Trace/步骤上下文：`AgentLoop._emit` 在 `RunStarted/StepStarted/TaskStateChanged`
+  写入 `ExecutionTraceContext`；命令/TUI 通过 `execution_context_from_loop` 派生并绑定；
+  `MemoryLineageRecorder` 同时读取 `Event` 自带 `trace_id/span_id` 与当前执行上下文；
+- 触发：订阅 `MemoryLoaded / MemoryWritten / MemoryCandidateObserved /
+  MemoryGovernanceChanged` 总线事件；同时 `MemoryStore` 在 bootstrap 中
+  `attach_memory_operation_recorder()`，对 `memory_search` 工具、`/memory` 读命令、
+  TUI `#` 写入、AutoDream 合并/删除、Lifecycle Reaper 等路径显式写入 read/write/delete
+  记录；
+- 写元数据：写入/治理记录携带 `source`、`confidence`、`ttl_seconds`、`valid_to`、
+  `expires_at`、`memory_type/origin/stability_layer/sensitivity` 与 Trace/步骤上下文；
 - 容量边界：最近 20,000 条（写入时自动裁剪）；
-- 触发：订阅 `MemoryLoaded / MemoryWritten / MemoryCandidateObserved / MemoryGovernanceChanged` 等总线事件，`MemoryLineageRecorder` 在 `bootstrap/composition/foundation.py` 装配；
-- 作用：把候选、写入、召回注入、pin 以及后续治理动作串起来；`/memory trace <id>` 读取它展示完整链路，候选接受时的 bridge 会关联到最终 memory ID；
-- 指标：`index_latency_ms`（权威 JSONL 变更 → 元数据索引与 Markdown 视图刷新完成）与 revoke/delete 可见性延迟都进入 `/memory metrics` 的 P50/P95/P99/max 统计。
+- 作用：把候选、写入、召回、pin 以及后续治理动作串起来；`/memory trace <id>` 读取
+  它展示完整链路，`trace()` 也匹配 read 记录的 `related_ids`；
+- 指标：`index_latency_ms`（权威 JSONL 变更 → 元数据索引与 Markdown 视图刷新完成）与
+  revoke/delete 可见性延迟都进入 `/memory metrics` 的 P50/P95/P99/max 统计。
 
 ### 9.3 `/context` 与 TUI
 

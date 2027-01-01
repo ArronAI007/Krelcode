@@ -13,6 +13,7 @@ from .memory import MemoryStore
 from .memory_time_utils import parse_memory_timestamp
 from .memory_temporal import search_entry_allowed
 from .memory_utils import memory_topic_slug
+from .memory_context import record_read as _record_read
 from .memory_models import (
     coerce_memory_scope,
     memory_asset_active,
@@ -211,6 +212,14 @@ instructions.
             maximum_index_age_ms=maximum_index_age_ms,
         )
         if not read_decision.allowed:
+            _record_read(
+                store,
+                read_kind="tool_memory_search",
+                query=query,
+                status="denied",
+                source="memory_search",
+                principal_id=principal_id,
+            )
             return ToolResult(
                 content=(
                     "[Evidence: Memory]\n"
@@ -322,6 +331,20 @@ instructions.
                         capability_grant, "task_id", "") or ""),
                     execution_id=str(ctx.runtime.turn_id or ""),
                 )
+        read_kind = (
+            "tool_id" if entry_id
+            else "tool_topic" if topic_selector
+            else "tool_search"
+        )
+        _record_read(
+            store,
+            read_kind=read_kind,
+            entries=entries,
+            query=query,
+            status="ok" if entries else "not_found",
+            source="memory_search",
+            principal_id=principal_id,
+        )
         if not entries:
             metrics = store.metadata_index.metrics()
             return ToolResult(

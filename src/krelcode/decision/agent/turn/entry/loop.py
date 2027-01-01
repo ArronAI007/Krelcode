@@ -11,8 +11,8 @@ from krelcode.core.hooks import HookPort
 from krelcode.core.interactions import UserInputPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.context_usage import ContextUsageSnapshot
-from krelcode.core.events import EventBus, QueryPhaseChanged, RunStarted, TaskStateChanged, AgentEvent
-from krelcode.core.trace_spans import TraceSpanBinder
+from krelcode.core.events import EventBus, QueryPhaseChanged, RunStarted, StepStarted, TaskStateChanged, AgentEvent
+from krelcode.core.trace_spans import TraceSpanBinder, set_execution_trace_context
 from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.decision.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
@@ -314,6 +314,21 @@ class AgentLoop(
 
     async def _emit(self, event: AgentEvent) -> None:
         event = self._trace_binder.bind(event)
+        if isinstance(event, (RunStarted, StepStarted, TaskStateChanged)):
+            runtime = self._turn_tool_context.runtime
+            set_execution_trace_context(
+                trace_id=event.trace_id,
+                span_id=event.span_id,
+                parent_span_id=event.parent_span_id,
+                turn_id=(
+                    getattr(event, "turn_id", "")
+                    or self._current_turn_id),
+                step=event.step if isinstance(event, StepStarted) else 0,
+                session_id=str(runtime.session_id or ""),
+                task_id=str(
+                    self.current_task_id or self._current_turn_id or ""),
+                source="agent_turn",
+            )
         previous_state = self._routing_state_key()
         outcomes = self.routing_tracker.observe(event)
         for outcome in outcomes:

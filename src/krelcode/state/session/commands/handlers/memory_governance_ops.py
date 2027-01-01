@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import shlex
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Mapping, Optional, Sequence, TypedDict
 
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryGovernanceChanged
+from krelcode.core.trace_spans import ExecutionTraceContext, execution_trace_context
 from ....session.memory import MemoryStore
-from ....session.memory_lineage import MemoryLineageStore
+from ....session.memory_context import record_read as _record_read
+from ....session.memory_lineage import (
+    EntryOperationFields,
+    MemoryLineageStore,
+    entry_operation_fields,
+    execution_context_from_loop,
+)
 from ....session.memory_models import MemoryEntry, coerce_memory_scope
 from ..context import CommandContext
 from ..types import CommandResult
@@ -29,6 +36,75 @@ def entry_lines(entries: Iterable[MemoryEntry]) -> list[str]:
             f" · sensitivity={entry.sensitivity_value}"
             f" · {entry.text}")
     return lines
+
+
+class MemoryEventFields(TypedDict, total=False):
+    trace_id: str
+    span_id: str
+    parent_span_id: str
+    turn_id: str
+    step: int
+    session_id: str
+    run_id: str
+    task_id: str
+    agent_id: str
+    confidence: float
+    ttl_seconds: float | None
+    valid_to: str
+    expires_at: float | None
+    memory_type: str
+    origin: str
+    stability_layer: str
+    sensitivity: str
+
+
+def command_memory_context(ctx: CommandContext) -> ExecutionTraceContext:
+    return execution_context_from_loop(ctx.loop, source="memory_command")
+
+
+def memory_event_fields(
+    ctx: CommandContext,
+    entry: Optional[MemoryEntry] = None,
+) -> MemoryEventFields:
+    context = command_memory_context(ctx)
+    entry_fields: EntryOperationFields = entry_operation_fields(entry)
+    return {
+        "trace_id": context.trace_id,
+        "span_id": context.span_id,
+        "parent_span_id": context.parent_span_id,
+        "turn_id": context.turn_id,
+        "step": context.step,
+        "session_id": context.session_id,
+        "run_id": context.run_id,
+        "task_id": context.task_id,
+        "agent_id": context.agent_id,
+        **entry_fields,
+    }
+
+
+def record_read_result(
+    ctx: CommandContext,
+    store: MemoryStore,
+    *,
+    read_kind: str,
+    entries: Sequence[MemoryEntry] = (),
+    ids: Sequence[str] = (),
+    query: str = "",
+    tokens: int = 0,
+    status: str = "ok",
+) -> None:
+    _record_read(
+        store,
+        read_kind=read_kind,
+        entries=entries,
+        entry_ids=ids,
+        query=query,
+        tokens=tokens,
+        status=status,
+        source="memory_command",
+        context=execution_context_from_loop(
+            ctx.loop, source="memory_command"),
+    )
 
 
 def parse_correction(
@@ -81,6 +157,7 @@ async def governance_changed(
     reason: str = "",
     policy_version: str = "",
     index_latency_ms: float = 0.0,
+    entry: Optional[MemoryEntry] = None,
 ) -> None:
     await _emit(ctx, MemoryGovernanceChanged(
         memory_id=memory_id,
@@ -97,13 +174,17 @@ async def governance_changed(
         operator=str(
             getattr(getattr(ctx.tool_context, "principal", None),
                     "subject", "") or ""),
+        source="memory_command",
+        **memory_event_fields(ctx, entry),
     ))
 
 
-def trace_result(store: MemoryStore, rest: str) -> CommandResult:
+def trace_result(ctx: CommandContext, store: MemoryStore, rest: str) -> CommandResult:
     token = rest.split(maxsplit=1)[0] if rest else ""
     if not token:
         return ok("  用法: /memory trace <memory-id|candidate-id>")
+    record_read_result(
+        ctx, store, read_kind="command_trace", ids=(token,))
     records = MemoryLineageStore(
         store.memory_dir / "lineage.jsonl").trace(token)
     if not records:
@@ -195,7 +276,8 @@ def metrics_result(
 async def _emit(ctx: CommandContext, event: AgentEvent) -> None:
     bus = ctx.loop.services.core.bus
     if bus is not None:
-        await bus.emit(event)
+        with execution_trace_context(command_memory_context(ctx)):
+            await bus.emit(event)
 
 
 __all__ = [

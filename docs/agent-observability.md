@@ -304,6 +304,25 @@ API：`GET /api/v1/trace-diff?success_run_id=…&failed_run_id=…`；
 Web UI 的 **Trace Diff** 页签提供成功/失败 Run 选择、可比性摘要、分叉点高亮、
 对齐阶段列表和失败传播链。
 
+### Memory 操作可观测性（第一类公民）
+
+Memory 的读、写、删除不依赖普通日志，而是进入独立的
+`<workspace>/.krelcode/memory/lineage.jsonl` 结构化流（`record_type="memory_operation"`，
+权限 0600，最多 20,000 条），同时保留总线事件作为 Trace 投影来源：
+
+- 每条记录有 `operation`：`read / write / delete / candidate / governance`，并携带
+  `trace_id/span_id/parent_span_id/turn_id/step/session_id/run_id/task_id/agent_id`；
+- 写入/治理记录携带 `source/confidence/ttl_seconds/valid_to/expires_at/
+  memory_type/origin/stability_layer/sensitivity/revision`，以及 `memory_id/scope/kind`；
+- 读记录携带 `read_kind`（如 `context_index`、`tool_search`、`command_list`）与
+  `query_digest/query_chars/result_count/related_ids`；不记录记忆正文；
+- 上下文召回由 `MemoryLoaded` 事件投影；`memory_search` 工具、`/memory` 读命令、
+  TUI `#` 写入、AutoDream 和 Lifecycle Reaper 通过 `MemoryStore` 的 operation recorder
+  直接写入独立流；
+- Trace/步骤上下文由 `core/trace_spans.py::ExecutionTraceContext` 跨 AgentLoop 与命令层
+  传播；没有活动 turn 时生成独立 trace id，保证每条 Memory 操作都可关联到具体 Trace；
+- 普通日志 `logs.jsonl` 不承载 Memory 操作记录；`/memory trace` 读取独立流。
+
 ### 事件到渲染的最小字段表
 
 任一前端（TUI / Web / SDK / 审计）只订阅事件即可重建一次任务。最小字段集与

@@ -333,10 +333,15 @@ user → project → session 分组，保留 `Why` / `How to apply`，超过 200
 截断并说明），默认写到 `.krelcode/exports/memory-<ts>.md`。它面向审阅与跨工具
 共享；JSONL（`entries.jsonl`）仍是唯一权威，删改导出文件不会丢数据。
 `/memory trace` 读取 `.krelcode/memory/lineage.jsonl` 的内容无关生命周期记录，
-串起 candidate、写入、召回注入、固定和后续治理动作。记录只包含 memory/candidate ID、
-scope、kind、revision、principal、request hash 和 action，不包含记忆正文；candidate
-事件可通过接受时写入的 bridge 自动关联到最终 memory ID。lineage 文件权限目标为
-`0600`，边界为最近 20,000 条记录。
+串起 candidate、写入、召回注入、固定和后续治理动作。每条记录都是独立的
+`record_type="memory_operation"` 结构化记录（不混入普通日志），包含
+`operation`（read/write/delete/candidate/governance）、`trace_id/span_id/parent_span_id`、
+`turn_id/step`、`session_id/run_id/task_id/agent_id`、`source`、`confidence`、
+`ttl_seconds/valid_to/expires_at`、memory/candidate ID、scope、kind、revision、
+principal、request hash 和 action，但不包含记忆正文；candidate 事件可通过接受时写入的
+bridge 自动关联到最终 memory ID。读操作（上下文注入、`memory_search`、`/memory
+list/show/search` 等）也会记录 read 记录；每次 write/delete 都带 Trace 与步骤上下文。
+lineage 文件权限目标为 `0600`，边界为最近 20,000 条记录。
 
 Memory `AssetEnvelope.sensitivity` 现在参与真实召回过滤。无显式
 `MemoryAccessGrant` 时保留本地默认的 scope/identity 规则；存在 capability grant

@@ -12,6 +12,7 @@ from krelcode.contracts.tool import ToolContext
 from krelcode.core.tokens import estimate_text_tokens
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryCandidateObserved, MemoryWritten
+from krelcode.core.trace_spans import execution_trace_context
 from ....session.memory import MemoryStore, sync_memory_fragment
 from ....session.memory_candidate_coordinator import AutoMemoryCoordinator
 from ....session.memory_candidate_models import (
@@ -43,10 +44,13 @@ from .memory_export_ops import export_result
 from .memory_temporal_ops import invalidate_result, search_result
 from .memory_governance_ops import (
     access_result,
+    command_memory_context,
     entry_lines as _entry_lines,
     governance_changed as _governance_changed,
+    memory_event_fields,
     metrics_result,
     parse_correction as _parse_correction,
+    record_read_result,
     trace_result,
 )
 
@@ -103,7 +107,6 @@ def _candidate_lines(candidates: Sequence[MemoryCandidate]) -> list[str]:
             "  /memory review accept <id> 接受；/memory review reject <id> 拒绝")
     return lines
 
-
 def _admit_memory_change(
     *,
     change_type: ChangeType,
@@ -148,11 +151,11 @@ def _admit_memory_change(
             candidate, tool_context=tool_context),
     )
 
-
 async def _emit(ctx: CommandContext, event: AgentEvent) -> None:
     bus = ctx.loop.services.core.bus
     if bus is not None:
-        await bus.emit(event)
+        with execution_trace_context(command_memory_context(ctx)):
+            await bus.emit(event)
 
 
 async def _written(
@@ -168,6 +171,7 @@ async def _written(
     previous_memory_id: str = "",
     reason: str = "",
     index_latency_ms: float = 0.0,
+    entry: Optional[MemoryEntry] = None,
 ) -> None:
     await _emit(ctx, MemoryWritten(
         memory_id=memory_id,
@@ -180,6 +184,7 @@ async def _written(
         previous_memory_id=previous_memory_id,
         reason=reason,
         index_latency_ms=max(0.0, float(index_latency_ms)),
+        **memory_event_fields(ctx, entry),
     ))
 
 
@@ -277,6 +282,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             scopes = (scope,)
             label = SCOPE_LABELS[scope]
         entries = store.list(limit=50, scopes=scopes)
+        record_read_result(ctx, store, read_kind="command_list", entries=entries)
         if not entries:
             lines = [
                 f"  [memory] {label}作用域当前没有已确认记忆",
@@ -300,6 +306,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
 
     if operation == "scopes":
         summary = store.scope_summary()
+        record_read_result(ctx, store, read_kind="command_scopes")
         lines = ["  [memory scopes]"]
         for scope_name in ("user", "project", "session"):
             item = summary[scope_name]
@@ -325,6 +332,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             return _ok(
                 f"  [memory] 未找到: {token}" if token
                 else "  用法: /memory show <id>")
+        record_read_result(
+            ctx, store, read_kind="command_show", entries=(entry,))
         return _ok(
             f"  [memory] {entry.id}",
             f"  作用域: {entry.scope_value} · 类型: {entry.memory_type_value}"
@@ -347,7 +356,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         )
 
     if operation == "trace":
-        return trace_result(store, rest)
+        return trace_result(ctx, store, rest)
 
     if operation == "access":
         return access_result(ctx)
@@ -389,7 +398,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         await _written(
             ctx, memory_id=entry.id, action="added", scope=entry.scope_value,
             kind=entry.kind_value, tokens=estimate_text_tokens(entry.text),
-            index_latency_ms=store.mutation_latency_ms(entry.id))
+            index_latency_ms=store.mutation_latency_ms(entry.id), entry=entry)
         return _ok(
             f"  [memory] 已写入{SCOPE_LABELS[scope]}记忆 {entry.id}"
             f" · type={entry.memory_type_value}",
@@ -427,6 +436,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             revision=corrected.revision,
             reason=options.get("reason") or "user correction",
             index_latency_ms=store.mutation_latency_ms(corrected.id),
+            entry=corrected,
         )
         return _ok(
             f"  [memory] 已纠正: {corrected.id} · rev {corrected.revision}")
@@ -461,6 +471,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             revision=updated.revision,
             reason=f"sensitivity={sensitivity.value}",
             index_latency_ms=store.mutation_latency_ms(updated.id),
+            entry=updated,
         )
         return _ok(
             f"  [memory] 已分级: {updated.id}"
@@ -502,6 +513,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 "memory access revoked"
                 if operation == "revoke" else "memory restored"),
             index_latency_ms=store.mutation_latency_ms(updated.id),
+            entry=updated,
         )
         state = "已撤权" if operation == "revoke" else "已恢复"
         return _ok(f"  [memory] {state}: {updated.id}")
@@ -533,7 +545,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         await _written(
             ctx, memory_id=removed.id, action="removed",
             scope=removed.scope_value, kind=removed.kind_value,
-            index_latency_ms=store.mutation_latency_ms(removed.id))
+            index_latency_ms=store.mutation_latency_ms(removed.id), entry=removed)
         await _governance_changed(
             ctx,
             memory_id=removed.id,
@@ -549,6 +561,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 if deletion_report is not None else (removed.id,)),
             reason="user forget" if operation == "forget" else "user remove",
             index_latency_ms=store.mutation_latency_ms(removed.id),
+            entry=removed,
         )
         return _ok(f"  [memory] 已删除: {removed.id}")
 
@@ -577,7 +590,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             ctx, memory_id=entry.id,
             action="pinned" if entry.pinned else "unpinned",
             scope=entry.scope_value, kind=entry.kind_value,
-            index_latency_ms=store.mutation_latency_ms(entry.id))
+            index_latency_ms=store.mutation_latency_ms(entry.id), entry=entry)
         return _ok(f"  [memory] 已{state}: {entry.id}")
 
     if operation == "search":
@@ -619,6 +632,9 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         if suboperation in status_map:
             candidates = auto_memory.queue.list(
                 status=status_map[suboperation], limit=50)
+            record_read_result(
+                ctx, store, read_kind="command_review",
+                ids=tuple(candidate.id for candidate in candidates))
             return _ok(*_candidate_lines(candidates))
         if suboperation not in {"accept", "reject"}:
             return _ok(
@@ -658,6 +674,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 index_latency_ms=(
                     store.mutation_latency_ms(accepted.existing_memory_id or "")
                     if accepted.existing_memory_id else 0.0),
+                entry=accepted_entry,
             )
             return _ok(
                 f"  [memory] 已接受 {accepted.id}"
@@ -764,10 +781,11 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 return _ok(
                     f"  [dream] 合并未准入: {admission.status.value}"
                     f" · {admission.reason}")
-        result = (
-            dream.accept(token)
-            if suboperation == "accept" else dream.reject(token)
-        )
+        with execution_trace_context(command_memory_context(ctx)):
+            result = (
+                dream.accept(token)
+                if suboperation == "accept" else dream.reject(token)
+            )
         if result is None:
             return _ok(f"  [dream] 未找到提案: {token}")
         return _ok(

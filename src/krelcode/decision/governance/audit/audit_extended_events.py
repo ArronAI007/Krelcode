@@ -99,6 +99,18 @@ def extended_audit_record(
             "principal_id": event.principal_id,
             "retrieval_ms": event.retrieval_ms,
             "status": event.status,
+            "read_kind": event.read_kind,
+            "result_count": event.result_count,
+            "query_digest": event.query_digest,
+            "query_chars": event.query_chars,
+            "turn_id": event.turn_id,
+            "step": event.step,
+            "session_id": event.session_id,
+            "run_id": event.run_id,
+            "task_id": event.task_id,
+            "agent_id": event.agent_id,
+            "trace_id": event.trace_id,
+            "span_id": event.span_id,
         }
     if isinstance(event, MemoryCandidateObserved):
         return "memory_candidate", {
@@ -108,6 +120,15 @@ def extended_audit_record(
             "confidence": event.confidence,
             "conflict_count": event.conflict_count,
             "digest": event.digest,
+            "source": event.source,
+            "turn_id": event.turn_id,
+            "step": event.step,
+            "session_id": event.session_id,
+            "run_id": event.run_id,
+            "task_id": event.task_id,
+            "agent_id": event.agent_id,
+            "trace_id": event.trace_id,
+            "span_id": event.span_id,
         }
     if isinstance(event, MemoryWritten):
         return "memory_written", {
@@ -121,6 +142,22 @@ def extended_audit_record(
             "previous_memory_id": event.previous_memory_id,
             "reason": safe_text(event.reason, redactor=redactor),
             "index_latency_ms": event.index_latency_ms,
+            "confidence": event.confidence,
+            "ttl_seconds": event.ttl_seconds,
+            "valid_to": event.valid_to,
+            "expires_at": event.expires_at,
+            "memory_type": event.memory_type,
+            "origin": event.origin,
+            "stability_layer": event.stability_layer,
+            "sensitivity": event.sensitivity,
+            "turn_id": event.turn_id,
+            "step": event.step,
+            "session_id": event.session_id,
+            "run_id": event.run_id,
+            "task_id": event.task_id,
+            "agent_id": event.agent_id,
+            "trace_id": event.trace_id,
+            "span_id": event.span_id,
         }
     if isinstance(event, SubagentSpawned):
         return "subagent_spawned", {

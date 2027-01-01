@@ -15,7 +15,7 @@ from ....session.memory_models import (
 from ....session.memory_time_utils import parse_memory_timestamp
 from ..context import CommandContext
 from ..types import CommandResult
-from .memory_governance_ops import entry_lines, governance_changed
+from .memory_governance_ops import entry_lines, governance_changed, record_read_result
 
 
 def _ok(*output: str) -> CommandResult:
@@ -101,6 +101,7 @@ async def invalidate_result(
         revision=updated.revision,
         reason=reason or "memory invalidated",
         index_latency_ms=store.mutation_latency_ms(updated.id),
+        entry=updated,
     )
     return _ok(
         f"  [memory] 已关闭有效期: {updated.id}"
@@ -139,6 +140,9 @@ async def search_result(
         return _ok(usage)
     entries = store.search(
         query, limit=10, scopes=scopes, as_of=as_of_value or None)
+    record_read_result(
+        ctx, store, read_kind="command_search",
+        entries=entries, query=query)
     if not entries:
         return _ok(f"  [memory] 没有匹配: {query}")
     lines = [f"  [memory search] {len(entries)} 条"]

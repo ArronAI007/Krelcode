@@ -28,6 +28,8 @@ from krelcode.state.session.controller import SessionController
 from krelcode.state.session.input import InputAction, InputDelivery, InputEnvelope, InputKind, InputProcessor
 from krelcode.state.session.interactions import UserInputBroker
 from krelcode.state.session.memory import MemoryStore, memory_lines, sync_memory_fragment
+from krelcode.state.session.memory_context import record_entry_write
+from krelcode.state.session.memory_lineage import execution_context_from_loop
 from krelcode.state.session.memory_models import SCOPE_LABELS, parse_memory_note
 from krelcode.state.session.repl_session import ReplSessionRunner, SessionPrompt
 from krelcode.state.session.runtime_ports import CheckpointPort
@@ -631,6 +633,11 @@ class ConversationHost:
                     try:
                         scope, note_text = parse_memory_note(action.text)
                         entry = memory_store.add(note_text, scope=scope)
+                        record_entry_write(
+                            memory_store, entry, action="added",
+                            source="manual:tui_input",
+                            context=execution_context_from_loop(
+                                loop, source="tui_input"))
                     except (OSError, ValueError) as exc:
                         notice(f"⎿ 无法保存记忆: {exc}")
                         restore_prompt()

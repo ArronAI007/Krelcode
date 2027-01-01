@@ -28,6 +28,7 @@ from krelcode.contracts.derived_view import (
 )
 from krelcode.contracts.state_objects import DeletionMode
 from .memory import MemoryStore
+from .memory_context import record_entry_delete, record_entry_write
 from .memory_models import (
     MemoryEntry,
     MemoryKind,
@@ -493,6 +494,9 @@ class MemoryDreamCoordinator:
                         "merge_mode": "supersede",
                     },
                 )
+                record_entry_write(
+                    self.store, merged, action="accepted",
+                    source="auto-dream", reason=proposal.title)
                 for entry in entries:
                     if entry.id == merged.id:
                         continue
@@ -501,6 +505,9 @@ class MemoryDreamCoordinator:
                         mode=DeletionMode.SUPERSEDE,
                         reason=f"superseded by dream merge {proposal.id}",
                     )
+                    record_entry_write(
+                        self.store, entry, action="superseded",
+                        source="auto-dream", reason=proposal.title)
                     if hard_delete:
                         self.store.forget(
                             entry.id,
@@ -508,6 +515,9 @@ class MemoryDreamCoordinator:
                             mode="hard_delete",
                             reason=f"approved dream merge {proposal.id}",
                         )
+                        record_entry_delete(
+                            self.store, entry, action="deleted",
+                            reason=proposal.title)
         return self.dream_store.set_status(proposal_id, DreamStatus.ACCEPTED)
 
     def reject(self, proposal_id: str) -> Optional[MemoryDreamProposal]:

@@ -191,6 +191,7 @@ async def build_runtime_foundation(
     )
     memory_lineage = MemoryLineageRecorder(
         memory_store.memory_dir / "lineage.jsonl")
+    memory_store.attach_memory_operation_recorder(memory_lineage)
     bus.subscribe(memory_lineage.on_event)
     base_skill_paths = configured_skill_paths(args, config)
     custom_commands = build_custom_command_manager(config, workspace_root)

@@ -13,6 +13,7 @@ from krelcode.contracts.asset import AssetDeletionMode, AssetDeletionPlan, Asset
 from krelcode.contracts.state_objects import DeletionMode, StateObjectStatus
 from krelcode.decision.governance.asset_registry import AssetDependencyGraph
 from .memory_base import MemoryStoreBase
+from .memory_context import record_entry_delete, record_entry_write
 from .memory_models import (
     MEMORY_SCOPE_ORDER,
     MemoryDeletionReport,
@@ -302,6 +303,16 @@ class MemoryLifecycleReaper:
                         mode=decision.deletion_mode,
                         reason=decision.reason,
                     )
+                    if action is MemoryLifecycleAction.DELETE:
+                        record_entry_delete(
+                            self.store, entry, action="deleted",
+                            reason=decision.reason)
+                    else:
+                        record_entry_write(
+                            self.store, entry,
+                            action=MemoryLifecycleAction(action).value,
+                            source="memory_lifecycle",
+                            reason=decision.reason)
                 except Exception as exc:
                     errors.append(f"{entry.id}: {type(exc).__name__}: {exc}")
         return MemoryLifecycleReapResult(

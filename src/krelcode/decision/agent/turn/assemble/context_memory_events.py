@@ -9,6 +9,7 @@ from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryLoaded
+from krelcode.core.trace_spans import current_execution_trace_context
 from ...context.context_source import ContextAssembly
 from ...context.context_turn_observability import memory_selection
 
@@ -34,6 +35,7 @@ def memory_loaded_event(
     retrieval_ms: float = 0.0,
     status: str = "ok",
 ) -> MemoryLoaded:
+    context = current_execution_trace_context()
     return MemoryLoaded(
         entry_ids=memory_ids,
         scope_counts=tuple(sorted(memory_scopes.items())),
@@ -44,6 +46,17 @@ def memory_loaded_event(
         principal_id=principal_id,
         retrieval_ms=retrieval_ms,
         status=status,
+        read_kind="context_index",
+        result_count=len(memory_ids),
+        turn_id=context.turn_id,
+        step=context.step,
+        session_id=context.session_id,
+        run_id=context.run_id,
+        task_id=context.task_id,
+        agent_id=context.agent_id,
+        trace_id=context.trace_id,
+        span_id=context.span_id,
+        parent_span_id=context.parent_span_id,
     )
 
 

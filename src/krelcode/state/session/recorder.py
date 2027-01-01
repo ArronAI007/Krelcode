@@ -9,10 +9,8 @@ JSONL 格式，两类记录：
 文件：<workspace>/.krelcode/sessions/YYYYmmdd-HHMMSS-<pid>.jsonl
 """
 
-
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
-
 from krelcode.core.events import ActionInterrupted, ActionStateChanged, AcceptanceEvaluated, BudgetThresholdReached, BudgetUpdated, ApprovalRequested, ApprovalResolved, ArtifactLifecycleChanged, DirectiveApplied, ErrorClassified, EventBus, HookTriggered, InterruptAcknowledged, InterruptRequested, LoopPhaseChanged, MiddlewareEvaluated, ObservationRecorded, PlanUpdated, ProgressUpdated, PermissionDenied, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobStarted, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, TaskStateChanged, ToolCallCompleted, ToolCallStarted, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
@@ -21,8 +19,6 @@ from krelcode.core.redact import SecretRedactor
 from krelcode.core.codec import history_to_dicts
 from krelcode.state.storage.event_log import LocalEventLog
 from .entry_recorder import EntryRecorder
-
-
 def _as_int(value: object, default: int = 0) -> int:
     if isinstance(value, (int, float, str)):
         try:
@@ -30,7 +26,6 @@ def _as_int(value: object, default: int = 0) -> int:
         except (TypeError, ValueError):
             return default
     return default
-
 
 
 from krelcode.core.event_dispatch import SubscriberPolicy
@@ -45,7 +40,6 @@ from .session_files import (
     load_latest_context_checkpoint_id as load_latest_context_checkpoint_id,
     new_session_path as new_session_path,
 )
-
 class SessionRecorder:
     def __init__(
         self,
@@ -78,7 +72,6 @@ class SessionRecorder:
             self._write,
             lambda: self._current_session_id or self.path.stem,
         )
-
     def attach(
         self,
         bus: EventBus,
@@ -94,7 +87,6 @@ class SessionRecorder:
                 **self.metadata,
             })
             self._session_start_written = True
-
     def detach(self) -> None:
         if self._unsub is not None:
             self._unsub()  # type: ignore[operator]
@@ -111,7 +103,6 @@ class SessionRecorder:
             self.flush_history(turn_id=event.turn_id)
         elif isinstance(event, ContextCompressed):
             self.entries.record_compaction(event, self._get_history())
-
     def flush_history(self, *, turn_id: str = "") -> None:
         """持久化当前完整历史；取消/分叉/rewind 后均以最后一条为准。"""
         self.entries.record_new(self._get_history())
@@ -120,17 +111,14 @@ class SessionRecorder:
         if turn_id:
             record["turn_id"] = turn_id
         self._write(record)
-
     def set_inherited_parent(self, entry_id: str, history_count: int) -> None:
         self.entries.set_inherited_parent(entry_id, history_count)
-
     def record_compaction(self, event: object) -> None:
         self.entries.record_compaction(event, self._get_history())
 
     @property
     def current_entry_id(self) -> str:
         return self.entries.current_entry_id
-
     def record_branch_summary(
         self,
         summary: str,
@@ -140,7 +128,6 @@ class SessionRecorder:
     ) -> None:
         self.entries.record_branch_summary(
             summary, from_turn=from_turn, to_turn=to_turn)
-
     def record_repair(
         self,
         *,
@@ -150,7 +137,6 @@ class SessionRecorder:
         """打断修复：追加 repair 条目（原文保留在 raw 视图里）。"""
         self.entries.record_repair(
             dropped_count=dropped_count, reason=reason)
-
     def record_rewind(
         self,
         *,
@@ -178,12 +164,10 @@ class SessionRecorder:
             "deleted_files": deleted,
         })
         self.flush_history()
-
     def update_metadata(self, **metadata: Any) -> None:
         """追加一条可覆盖的会话元数据（当前用于 rename）。"""
         self.metadata.update(metadata)
         self._write({"type": "session_meta", "ts": _now(), **metadata})
-
     def record_context_checkpoint(self, record: dict[str, Any]) -> None:
         """Append a content-light ContextCheckpoint reference to this session."""
         checkpoint_id = str(record.get("id", record.get("checkpoint_id", "")) or "")
@@ -199,7 +183,6 @@ class SessionRecorder:
             },
         }
         self._write(payload)
-
     def _event_record(self, event: AgentEvent) -> Optional[dict[str, Any]]:
         ts = _now()
         if isinstance(event, RunStarted):
@@ -545,6 +528,20 @@ class SessionRecorder:
                 "source": event.source,
                 "request_hash": event.request_hash,
                 "principal_id": event.principal_id,
+                "retrieval_ms": event.retrieval_ms,
+                "status": event.status,
+                "read_kind": event.read_kind,
+                "result_count": event.result_count,
+                "query_digest": event.query_digest,
+                "query_chars": event.query_chars,
+                "turn_id": event.turn_id,
+                "step": event.step,
+                "session_id": event.session_id,
+                "run_id": event.run_id,
+                "task_id": event.task_id,
+                "agent_id": event.agent_id,
+                "trace_id": event.trace_id,
+                "span_id": event.span_id,
             }
         if isinstance(event, KnowledgeLoaded):
             return {
@@ -566,6 +563,15 @@ class SessionRecorder:
                 "confidence": event.confidence,
                 "conflict_count": event.conflict_count,
                 "digest": event.digest,
+                "source": event.source,
+                "turn_id": event.turn_id,
+                "step": event.step,
+                "session_id": event.session_id,
+                "run_id": event.run_id,
+                "task_id": event.task_id,
+                "agent_id": event.agent_id,
+                "trace_id": event.trace_id,
+                "span_id": event.span_id,
             }
         if isinstance(event, MemoryWritten):
             return {
@@ -581,6 +587,22 @@ class SessionRecorder:
                 "previous_memory_id": event.previous_memory_id,
                 "reason": event.reason,
                 "index_latency_ms": event.index_latency_ms,
+                "confidence": event.confidence,
+                "ttl_seconds": event.ttl_seconds,
+                "valid_to": event.valid_to,
+                "expires_at": event.expires_at,
+                "memory_type": event.memory_type,
+                "origin": event.origin,
+                "stability_layer": event.stability_layer,
+                "sensitivity": event.sensitivity,
+                "turn_id": event.turn_id,
+                "step": event.step,
+                "session_id": event.session_id,
+                "run_id": event.run_id,
+                "task_id": event.task_id,
+                "agent_id": event.agent_id,
+                "trace_id": event.trace_id,
+                "span_id": event.span_id,
             }
         if isinstance(event, MemoryGovernanceChanged):
             return {
@@ -598,6 +620,23 @@ class SessionRecorder:
                 "policy_version": event.policy_version,
                 "operator": event.operator,
                 "index_latency_ms": event.index_latency_ms,
+                "source": event.source,
+                "confidence": event.confidence,
+                "ttl_seconds": event.ttl_seconds,
+                "valid_to": event.valid_to,
+                "expires_at": event.expires_at,
+                "memory_type": event.memory_type,
+                "origin": event.origin,
+                "stability_layer": event.stability_layer,
+                "sensitivity": event.sensitivity,
+                "turn_id": event.turn_id,
+                "step": event.step,
+                "session_id": event.session_id,
+                "run_id": event.run_id,
+                "task_id": event.task_id,
+                "agent_id": event.agent_id,
+                "trace_id": event.trace_id,
+                "span_id": event.span_id,
             }
         if isinstance(event, ContextMicrocompacted):
             return {
@@ -718,7 +757,6 @@ class SessionRecorder:
                 record["turn_id"] = event.turn_id
             return record
         return None  # 其余事件（delta 等）不落盘，避免文件爆炸
-
     def _write(self, record: dict[str, Any]) -> None:
         record = dict(record)
         correlation = {

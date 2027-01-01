@@ -145,7 +145,7 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "decision": {"type": "string"},
     "approver": {"type": "string"},
     "grant_id": {"type": "string"},
-    "expires_at": {"type": "number"},
+    "expires_at": {"type": ["number", "null"]},
     "revalidation": {"type": "string"},
     "artifact_id": {"type": "string"},
     "media_type": {"type": "string"},

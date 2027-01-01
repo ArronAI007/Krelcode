@@ -22,6 +22,18 @@ def memory_event_payload(event: AgentEvent) -> dict[str, Any] | None:
             "principal_id": event.principal_id,
             "retrieval_ms": event.retrieval_ms,
             "status": event.status,
+            "read_kind": event.read_kind,
+            "result_count": event.result_count,
+            "query_digest": event.query_digest,
+            "query_chars": event.query_chars,
+            "turn_id": event.turn_id,
+            "step": event.step,
+            "session_id": event.session_id,
+            "run_id": event.run_id,
+            "task_id": event.task_id,
+            "agent_id": event.agent_id,
+            "trace_id": event.trace_id,
+            "span_id": event.span_id,
         }
     if isinstance(event, MemoryCandidateObserved):
         return {
@@ -34,6 +46,15 @@ def memory_event_payload(event: AgentEvent) -> dict[str, Any] | None:
             "confidence": event.confidence,
             "conflict_count": event.conflict_count,
             "digest": event.digest,
+            "source": event.source,
+            "turn_id": event.turn_id,
+            "step": event.step,
+            "session_id": event.session_id,
+            "run_id": event.run_id,
+            "task_id": event.task_id,
+            "agent_id": event.agent_id,
+            "trace_id": event.trace_id,
+            "span_id": event.span_id,
         }
     if isinstance(event, MemoryWritten):
         return {
@@ -50,6 +71,22 @@ def memory_event_payload(event: AgentEvent) -> dict[str, Any] | None:
             "previous_memory_id": event.previous_memory_id,
             "reason": event.reason,
             "index_latency_ms": event.index_latency_ms,
+            "confidence": event.confidence,
+            "ttl_seconds": event.ttl_seconds,
+            "valid_to": event.valid_to,
+            "expires_at": event.expires_at,
+            "memory_type": event.memory_type,
+            "origin": event.origin,
+            "stability_layer": event.stability_layer,
+            "sensitivity": event.sensitivity,
+            "turn_id": event.turn_id,
+            "step": event.step,
+            "session_id": event.session_id,
+            "run_id": event.run_id,
+            "task_id": event.task_id,
+            "agent_id": event.agent_id,
+            "trace_id": event.trace_id,
+            "span_id": event.span_id,
         }
     if isinstance(event, MemoryGovernanceChanged):
         return {
@@ -68,6 +105,23 @@ def memory_event_payload(event: AgentEvent) -> dict[str, Any] | None:
             "policy_version": event.policy_version,
             "operator": event.operator,
             "index_latency_ms": event.index_latency_ms,
+            "source": event.source,
+            "confidence": event.confidence,
+            "ttl_seconds": event.ttl_seconds,
+            "valid_to": event.valid_to,
+            "expires_at": event.expires_at,
+            "memory_type": event.memory_type,
+            "origin": event.origin,
+            "stability_layer": event.stability_layer,
+            "sensitivity": event.sensitivity,
+            "turn_id": event.turn_id,
+            "step": event.step,
+            "session_id": event.session_id,
+            "run_id": event.run_id,
+            "task_id": event.task_id,
+            "agent_id": event.agent_id,
+            "trace_id": event.trace_id,
+            "span_id": event.span_id,
         }
     return None
 

@@ -12,6 +12,7 @@ from krelcode.core.context_events import MemoryCandidateObserved, MemoryWritten
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 from .memory import MemoryStore
+from .memory_lineage import EntryOperationFields, entry_operation_fields
 from .memory_candidate_extractor import MemoryCandidateExtractor, MemoryTurnSnapshot
 from .memory_candidate_models import (
     DEFAULT_AUTO_THRESHOLD,
@@ -122,6 +123,21 @@ class AutoMemoryCoordinator:
                     digest=candidate.digest,
                 ))
             for candidate in report.accepted:
+                entry = next((
+                    item for item in self.store.list(limit=0)
+                    if item.id == candidate.existing_memory_id
+                ), None)
+                entry_fields = entry_operation_fields(entry)
+                fields: EntryOperationFields = {
+                    "confidence": candidate.confidence,
+                    "ttl_seconds": entry_fields["ttl_seconds"],
+                    "valid_to": entry_fields["valid_to"],
+                    "expires_at": entry_fields["expires_at"],
+                    "memory_type": entry_fields["memory_type"],
+                    "origin": entry_fields["origin"],
+                    "stability_layer": entry_fields["stability_layer"],
+                    "sensitivity": entry_fields["sensitivity"],
+                }
                 await self.loop.services.core.bus.emit(MemoryWritten(
                     memory_id=candidate.existing_memory_id or "",
                     action="accepted",
@@ -135,6 +151,7 @@ class AutoMemoryCoordinator:
                             candidate.existing_memory_id or "")
                         if candidate.existing_memory_id else 0.0
                     ),
+                    **fields,
                 ))
         except Exception as exc:  # Auto memory must never break the agent loop.
             self.log(f"[memory] 自动记忆提取失败: {type(exc).__name__}: {exc}")

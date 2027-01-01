@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Iterable, Mapping, Optional, Sequence
 
+from krelcode.core.trace_spans import ExecutionTraceContext
 from krelcode.decision.agent.prompt.fragments import GROUP_RUNTIME, LAYER_L7_EVIDENCE, STABILITY_TURN, PromptFragment, TRUST_UNTRUSTED
 from krelcode.core.tokens import estimate_text_tokens
 from krelcode.core.evidence import EvidenceRecord, EvidenceSource, evidence_metadata, evidence_record_from_memory, render_evidence_set
@@ -29,10 +30,27 @@ from .memory_models import (
     memory_asset_allowed,
     memory_lifecycle_score,
 )
+from .memory_lineage import (
+    MemoryLineageEvent,
+    MemoryLineageRecorder,
+)
 from .memory_utils import _entry_topic_slug
 
 
 class MemoryStoreContextMixin(MemoryStoreBase):
+    def attach_memory_operation_recorder(
+        self, recorder: MemoryLineageRecorder,
+    ) -> None:
+        self._memory_operation_recorder = recorder
+
+    def memory_operation_recorder(self) -> MemoryLineageRecorder:
+        recorder = getattr(self, "_memory_operation_recorder", None)
+        if not isinstance(recorder, MemoryLineageRecorder):
+            recorder = MemoryLineageRecorder(
+                self.memory_dir / "lineage.jsonl")
+            self._memory_operation_recorder = recorder
+        return recorder
+
     def refresh_index_views(self) -> None:
         """Refresh only MEMORY.md files; topic bodies are updated incrementally."""
         project_snapshot, user_snapshot = self._view_snapshots()
@@ -407,3 +425,85 @@ class MemoryStoreContextMixin(MemoryStoreBase):
             total_entries=len(entries),
             tokens=estimate_text_tokens(content) if content else 0,
         )
+
+def memory_operation_recorder(store: object) -> MemoryLineageRecorder | None:
+    getter = getattr(store, "memory_operation_recorder", None)
+    if callable(getter):
+        recorder = getter()
+        if isinstance(recorder, MemoryLineageRecorder):
+            return recorder
+    return None
+
+
+def record_read(
+    store: object,
+    *,
+    read_kind: str,
+    entry_ids: Sequence[str] = (),
+    entries: Sequence[object] = (),
+    query: str = "",
+    tokens: int = 0,
+    status: str = "ok",
+    source: str = "memory",
+    principal_id: str = "",
+    context: ExecutionTraceContext | None = None,
+    metadata: Mapping[str, object] | None = None,
+) -> MemoryLineageEvent | None:
+    recorder = memory_operation_recorder(store)
+    if recorder is None:
+        return None
+    ids = tuple(entry_ids) or tuple(
+        str(getattr(item, "id", "") or "") for item in entries)
+    return recorder.record_read(
+        read_kind=read_kind,
+        entry_ids=ids,
+        query=query,
+        tokens=tokens,
+        status=status,
+        source=source,
+        principal_id=principal_id,
+        context=context,
+        metadata=metadata,
+    )
+
+
+def record_entry_write(
+    store: object,
+    entry: object,
+    *,
+    action: str = "added",
+    source: str = "",
+    candidate_id: str = "",
+    reason: str = "",
+    context: ExecutionTraceContext | None = None,
+) -> MemoryLineageEvent | None:
+    recorder = memory_operation_recorder(store)
+    if recorder is None:
+        return None
+    return recorder.record_entry_write(
+        entry,
+        action=action,
+        source=source,
+        candidate_id=candidate_id,
+        reason=reason,
+        context=context,
+    )
+
+
+def record_entry_delete(
+    store: object,
+    entry: object,
+    *,
+    action: str = "deleted",
+    reason: str = "",
+    context: ExecutionTraceContext | None = None,
+) -> MemoryLineageEvent | None:
+    recorder = memory_operation_recorder(store)
+    if recorder is None:
+        return None
+    return recorder.record_entry_delete(
+        entry,
+        action=action,
+        reason=reason,
+        context=context,
+    )

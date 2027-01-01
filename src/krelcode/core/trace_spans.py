@@ -22,8 +22,10 @@ caller) are never overwritten; only empty fields are filled.
 
 from __future__ import annotations
 
-from dataclasses import replace
-from typing import Dict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
+from typing import Dict, Iterator
 
 from .events import (
     AgentEvent,
@@ -54,7 +56,88 @@ MODEL_EVENTS = (
 )
 TERMINAL_EVENTS = (RunFinished, RunFailed, RunCancelled)
 
-__all__ = ["TraceSpanBinder"]
+@dataclass(frozen=True)
+class ExecutionTraceContext:
+    """Current execution identity available to side-channel projections."""
+
+    trace_id: str = ""
+    span_id: str = ""
+    parent_span_id: str = ""
+    turn_id: str = ""
+    step: int = 0
+    session_id: str = ""
+    run_id: str = ""
+    task_id: str = ""
+    agent_id: str = ""
+    principal_id: str = ""
+    source: str = ""
+
+
+_CURRENT_EXECUTION_TRACE: ContextVar[ExecutionTraceContext] = ContextVar(
+    "krelcode_execution_trace_context", default=ExecutionTraceContext())
+
+
+def current_execution_trace_context() -> ExecutionTraceContext:
+    return _CURRENT_EXECUTION_TRACE.get()
+
+
+def set_execution_trace_context(**fields: object) -> ExecutionTraceContext:
+    current = current_execution_trace_context()
+    values = {
+        "trace_id": current.trace_id,
+        "span_id": current.span_id,
+        "parent_span_id": current.parent_span_id,
+        "turn_id": current.turn_id,
+        "step": current.step,
+        "session_id": current.session_id,
+        "run_id": current.run_id,
+        "task_id": current.task_id,
+        "agent_id": current.agent_id,
+        "principal_id": current.principal_id,
+        "source": current.source,
+        **{key: value for key, value in fields.items() if value is not None},
+    }
+    context = ExecutionTraceContext(
+        trace_id=str(values["trace_id"] or ""),
+        span_id=str(values["span_id"] or ""),
+        parent_span_id=str(values["parent_span_id"] or ""),
+        turn_id=str(values["turn_id"] or ""),
+        step=max(0, int(str(values["step"] or 0))),
+        session_id=str(values["session_id"] or ""),
+        run_id=str(values["run_id"] or ""),
+        task_id=str(values["task_id"] or ""),
+        agent_id=str(values["agent_id"] or ""),
+        principal_id=str(values["principal_id"] or ""),
+        source=str(values["source"] or ""),
+    )
+    _CURRENT_EXECUTION_TRACE.set(context)
+    return context
+
+
+@contextmanager
+def execution_trace_context(
+    context: ExecutionTraceContext | None = None,
+    **fields: object,
+) -> Iterator[ExecutionTraceContext]:
+    """Set current execution identity for the enclosed side-channel work."""
+    token = _CURRENT_EXECUTION_TRACE.set(
+        context if context is not None else ExecutionTraceContext())
+    try:
+        if fields:
+            yield set_execution_trace_context(**fields)
+        else:
+            yield current_execution_trace_context()
+    finally:
+        _CURRENT_EXECUTION_TRACE.reset(token)
+
+
+__all__ = [
+    "ExecutionTraceContext",
+    "TraceSpanBinder",
+    "current_execution_trace_context",
+    "execution_trace_context",
+    "set_execution_trace_context",
+]
 
 
 class TraceSpanBinder:

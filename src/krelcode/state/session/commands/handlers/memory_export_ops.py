@@ -13,6 +13,7 @@ from ....session.memory_export import render_memory_export
 from ....session.memory_models import SCOPE_LABELS, MemoryScope, coerce_memory_scope
 from ..context import CommandContext
 from ..types import CommandResult
+from .memory_governance_ops import record_read_result
 
 
 def _ok(*output: str) -> CommandResult:
@@ -46,6 +47,8 @@ async def export_result(
     scopes = (scope,) if scope is not None else None
     label = SCOPE_LABELS[scope] if scope is not None else "全部"
     entries = store.list(limit=0, scopes=scopes)
+    record_read_result(
+        ctx, store, read_kind="command_export", entries=entries)
     if not entries:
         return _ok(f"  [memory] {label}作用域当前没有已确认记忆可导出")
     text = render_memory_export(
