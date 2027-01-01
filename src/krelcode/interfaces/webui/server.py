@@ -20,7 +20,7 @@ from .event_filters import filter_events as _filter_events
 from .failure_bundle import build_failure_bundle
 from .event_filters import group_traces as _group_traces
 from .event_filters import trace_tree as _trace_tree
-from .event_filters import time_travel_fork, time_travel_replay, time_travel_report
+from .event_filters import time_travel_fork, time_travel_replay, time_travel_report, time_travel_workspace_preview, time_travel_workspace_restore
 from urllib.parse import parse_qs, urlsplit
 
 from krelcode.observability.experiments import (
@@ -262,11 +262,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(self.dashboard.store.span_health(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "time-travel":
                 raw_seq = _query_string(query, "sequence")
+                snapshot_id = _query_string(query, "workspace_snapshot")
                 try:
-                    seq = int(raw_seq) if raw_seq else None
-                    self._send_json(time_travel_report(
-                        self.dashboard.store.workspace_root,
-                        run_id=parts[3], sequence=seq))
+                    if snapshot_id:
+                        self._send_json(time_travel_workspace_preview(
+                            self.dashboard.store.workspace_root,
+                            snapshot_id=snapshot_id,
+                            include_diff=_query_string(query, "preview") != "0"))
+                    else:
+                        seq = int(raw_seq) if raw_seq else None
+                        self._send_json(time_travel_report(
+                            self.dashboard.store.workspace_root,
+                            run_id=parts[3], sequence=seq))
                 except (TypeError, ValueError) as exc:
                     self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
@@ -293,27 +300,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 after = _query_int(query, "after", 0, 0, 2_000_000_000)
                 self._stream_events(parts[3], after)
                 return
-            if path == "/api/v1/control/tools":
+            if path in {"/api/v1/control/tools", "/api/v1/control/tools/policy"}:
                 if not self._authorized(query):
                     return
                 control = self._control_for(query)
                 if control is None:
-                    self._send_json(
-                        {"error": "control_plane_unavailable"},
-                        HTTPStatus.NOT_FOUND)
+                    self._send_json({"error": "control_plane_unavailable"}, HTTPStatus.NOT_FOUND)
                     return
-                self._send_json(getattr(control, "snapshot_dict")())
-                return
-            if path == "/api/v1/control/tools/policy":
-                if not self._authorized(query):
-                    return
-                control = self._control_for(query)
-                if control is None:
-                    self._send_json(
-                        {"error": "control_plane_unavailable"},
-                        HTTPStatus.NOT_FOUND)
-                    return
-                self._send_json(getattr(control, "policy_dict")())
+                self._send_json(getattr(control, "snapshot_dict" if path.endswith("tools") else "policy_dict")())
                 return
             if path == "/api/v1/experiments/knobs":
                 self._send_json({
@@ -535,7 +529,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         parts = [part for part in parsed.path.split("/") if part]
         if (len(parts) == 6 and parts[:3] == ["api", "v1", "runs"]
-                and parts[4] == "time-travel" and parts[5] in {"replay", "fork"}):
+                and parts[4] == "time-travel"
+                and parts[5] in {"replay", "fork", "workspace-restore"}):
             try:
                 body = dict(self._read_json_body())
                 sequence = (int(body["sequence"])
@@ -544,7 +539,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     result = time_travel_replay(
                         self.dashboard.store.workspace_root,
                         run_id=parts[3], sequence=sequence)
-                else:
+                elif parts[5] == "fork":
                     if sequence is None:
                         raise ValueError("fork 需要 sequence")
                     result = time_travel_fork(
@@ -552,6 +547,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         run_id=parts[3], sequence=sequence,
                         edit=str(body.get("edit") or ""),
                         instruction=str(body.get("instruction") or ""))
+                else:
+                    snapshot_id = str(body.get("snapshot_id") or "")
+                    if not snapshot_id:
+                        raise ValueError("workspace-restore 需要 snapshot_id")
+                    result = time_travel_workspace_restore(
+                        self.dashboard.store.workspace_root,
+                        snapshot_id=snapshot_id,
+                        mode=str(body.get("mode") or "abort"),
+                        force=bool(body.get("force")),
+                        delete_extra=bool(body.get("delete_extra")))
             except (TypeError, ValueError) as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             except OSError as exc:

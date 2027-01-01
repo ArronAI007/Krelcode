@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import threading
 import time
 import urllib.request
 from pathlib import Path
+
+import pytest
 
 from krelcode.core.events import (
     LLMResponseReceived,
@@ -29,6 +32,9 @@ from krelcode.state.session.restore import (
 )
 from krelcode.state.session.rewind import create_time_travel_fork_plan
 from krelcode.state.session.session_files import TimeTravelRecorder
+from krelcode.state.session.controller import WorkspaceCheckpointRecorder
+from krelcode.state.session.lifecycle import WorkspaceSnapshotStore
+from krelcode.state.storage.state_store import ShadowGitStore
 
 TOKEN = "TEST-TOKEN-TIME-TRAVEL"
 
@@ -302,3 +308,238 @@ def test_cli_timeline_fork_returns_rerun_prompt(tmp_path: Path) -> None:
     assert result.run_prompt == "read docs instead"
     assert forked["history"]
     assert any("已从检查点创建并切换" in line for line in result.output)
+
+
+def test_workspace_snapshot_preview_conflict_safe_restore(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("v1\n", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.py").write_text("b1\n", encoding="utf-8")
+    store = WorkspaceSnapshotStore(tmp_path)
+    snap = store.snapshot(
+        session_id="session-ws", turn_id="turn-1", step=1,
+        event="tool_call_started", phase="pre_tool")
+    snapshot_id = str(snap["snapshot_id"])
+    assert snap["stats"]["file_count"] == 2  # type: ignore[index]
+
+    (tmp_path / "a.txt").write_text("v2\n", encoding="utf-8")
+    (tmp_path / "sub" / "b.py").unlink()
+    (tmp_path / "new.txt").write_text("created later\n", encoding="utf-8")
+    preview = store.preview_restore(snapshot_id)
+    assert preview["conflicts"] == ["a.txt"]
+    assert preview["missing_files"] == ["sub/b.py"]
+    assert preview["extras"] == ["new.txt"]
+    assert preview["requires_confirmation"] is True
+    assert "+v1" in preview["diffs"]["a.txt"]["preview"]
+    assert "-v2" in preview["diffs"]["a.txt"]["preview"]
+
+    aborted = store.restore(snapshot_id, mode="abort", session_id="session-ws")
+    assert aborted["status"] == "aborted"
+    assert (tmp_path / "a.txt").read_text() == "v2\n"
+    assert not (tmp_path / "sub" / "b.py").exists()
+
+    kept = store.restore(snapshot_id, mode="keep_current", session_id="session-ws")
+    assert kept["status"] == "applied"
+    assert kept["skipped_conflicts"] == ["a.txt"]
+    assert (tmp_path / "a.txt").read_text() == "v2\n"
+    assert (tmp_path / "sub" / "b.py").read_text() == "b1\n"
+    assert (tmp_path / "new.txt").exists()
+
+    needs_force = store.restore(snapshot_id, mode="apply")
+    assert needs_force["status"] == "conflict_requires_force"
+    applied = store.restore(
+        snapshot_id, mode="apply", force=True, delete_extra=True,
+        session_id="session-ws")
+    assert applied["status"] == "applied"
+    assert (tmp_path / "a.txt").read_text() == "v1\n"
+    assert (tmp_path / "sub" / "b.py").read_text() == "b1\n"
+    assert not (tmp_path / "new.txt").exists()
+    assert applied["safety_snapshot_id"]
+    safety = store.load(str(applied["safety_snapshot_id"]))
+    assert "new.txt" in safety["files"]
+
+
+def test_workspace_recorder_captures_command_file_changes(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("before\n", encoding="utf-8")
+    bus = EventBus()
+    recorder = WorkspaceCheckpointRecorder(tmp_path, lambda: "session-ws2")
+    recorder.attach(bus)
+    _emit(bus, RunStarted(
+        user_input="run command", session_id="session-ws2",
+        turn_id="turn-1", observed_at=10.0))
+    _emit(bus, StepStarted(step=1, observed_at=11.0))
+    call = ToolCall(id="cmd-1", name="run_command", arguments={"command": "fmt"})
+    _emit(bus, ToolCallStarted(call, observed_at=12.0))
+    (tmp_path / "app.py").write_text("after\n", encoding="utf-8")
+    _emit(bus, ToolCallCompleted(
+        call, "ok", False,
+        execution={"status": "success", "side_effect_observed": True},
+        observed_at=13.0))
+    _emit(bus, RunFinished(final_text="done", turn_id="turn-1", observed_at=14.0))
+    recorder.detach()
+    snapshots = recorder.store.list_snapshots(session_id="session-ws2")
+    phases = [(item["event"], item["phase"]) for item in snapshots]
+    assert ("tool_call_started", "pre_tool") in phases
+    assert ("tool_call_completed", "post_tool") in phases
+    pre = next(item for item in snapshots if item["phase"] == "pre_tool")
+    post = next(item for item in snapshots if item["phase"] == "post_tool")
+    assert pre["files"]["app.py"]["digest"] != post["files"]["app.py"]["digest"]
+    info = recorder.store.timeline_info("session-ws2", 13.0)
+    assert info["snapshot_id"] == post["snapshot_id"]
+    assert "app.py" in info["changed_files"]
+
+
+def test_fork_plan_materializes_isolated_workspace(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("print('base')\n", encoding="utf-8")
+    ws_store = WorkspaceSnapshotStore(tmp_path)
+    ws_store.snapshot(
+        session_id="session-tt", turn_id="turn-1", step=1,
+        event="baseline", phase="baseline", created_at=99.0)
+    _record_session(tmp_path)
+    report = build_time_travel_report(tmp_path, session_id="session-tt")
+    model_entry = next(
+        item for item in report["timeline"] if item["type"] == "llm_response")
+    checkpoint_report = build_time_travel_report(
+        tmp_path, session_id="session-tt", sequence=model_entry["sequence"])
+    workspace_state = checkpoint_report["state"]["checkpoints"]["workspace"]
+    assert workspace_state["snapshot_id"]
+    assert "a.py" in workspace_state["changed_files"]
+    plan = create_time_travel_fork_plan(
+        tmp_path, session_id="session-tt",
+        sequence=model_entry["sequence"], edit="change it",
+    )
+    isolated = plan["isolated_workspace"]
+    assert isolated["snapshot_id"]
+    target = Path(str(isolated["target"]))
+    assert target.is_dir()
+    assert (target / "a.py").read_text() == "print('base')\n"
+    assert isolated["file_count"] >= 1
+
+
+def test_shadow_git_sync_and_memory_index_without_touching_user_git(
+    tmp_path: Path,
+) -> None:
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
+    store = WorkspaceSnapshotStore(tmp_path)
+    first = store.snapshot(
+        session_id="session-git", turn_id="turn-1", step=1,
+        event="step_started", phase="baseline", created_at=20.0)
+    (tmp_path / "a.txt").write_text("two\n", encoding="utf-8")
+    second = store.snapshot(
+        session_id="session-git", turn_id="turn-1", step=2,
+        event="run_finished", phase="final", created_at=21.0)
+    shadow = ShadowGitStore(tmp_path)
+    synced = shadow.sync_snapshot(first)
+    assert synced["commit"]
+    assert synced["ref"].startswith("refs/krelcode/checkpoints/")
+    assert not (tmp_path / ".git").exists()
+    assert (tmp_path / ".krelcode" / "time-travel" / "shadow.git" / "HEAD").is_file()
+    shadow.sync_snapshot(second)
+    index = shadow.memory_index(session_id="session-git", limit=10)
+    assert index["source"] == "shadow_git"
+    assert index["count"] == 2
+    commits = index["commits"]
+    assert {item["checkpoint_id"] for item in commits} == {
+        first["snapshot_id"], second["snapshot_id"]}
+    assert all("a.txt" in item["changed_files"] for item in commits)
+    assert any(item["event"] == "run_finished" for item in commits)
+
+
+def test_time_travel_workspace_http_preview_and_restore(tmp_path: Path) -> None:
+    _record_session(tmp_path)
+    _write_manifest(tmp_path, "session-tt")
+    (tmp_path / "code.txt").write_text("base\n", encoding="utf-8")
+    ws_store = WorkspaceSnapshotStore(tmp_path)
+    snap = ws_store.snapshot(
+        session_id="session-tt", event="baseline", phase="baseline",
+        created_at=100.0)
+    snapshot_id = str(snap["snapshot_id"])
+    (tmp_path / "code.txt").write_text("changed\n", encoding="utf-8")
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-tt/time-travel?workspace_snapshot={snapshot_id}&token={TOKEN}")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            preview = json.loads(response.read().decode("utf-8"))
+        assert preview["conflicts"] == ["code.txt"]
+        assert preview["requires_confirmation"] is True
+
+        restore_request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-tt/time-travel/workspace-restore?token={TOKEN}",
+            data=json.dumps({
+                "snapshot_id": snapshot_id, "mode": "apply", "force": True,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(restore_request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result["status"] == "applied"
+        assert (tmp_path / "code.txt").read_text() == "base\n"
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)
+
+
+def test_workspace_three_way_merge_uses_parent_snapshot(tmp_path: Path) -> None:
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    path = tmp_path / "merge.txt"
+    path.write_text("a\nb\nc\nd\ne\n", encoding="utf-8")
+    store = WorkspaceSnapshotStore(tmp_path)
+    base = store.snapshot(
+        session_id="s-merge", event="baseline", phase="pre_tool",
+        created_at=10.0, force=True)
+    path.write_text("a\nB\nc\nd\ne\n", encoding="utf-8")
+    target = store.snapshot(
+        session_id="s-merge", event="post_tool", phase="post_tool",
+        created_at=11.0, force=True)
+    assert target["parent_snapshot_id"] == base["snapshot_id"]
+    path.write_text("a\nb\nc\nd\nE\n", encoding="utf-8")
+    result = store.restore(
+        str(target["snapshot_id"]), mode="merge", force=True,
+        session_id="s-merge")
+    assert result["status"] == "applied"
+    assert "merge.txt" in result["merged"]
+    assert path.read_text(encoding="utf-8") == "a\nB\nc\nd\nE\n"
+
+
+def test_cli_timeline_workspace_and_shadow_git(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from krelcode.state.session.commands.handlers.session_ops import handle_timeline
+
+    (tmp_path / "code.txt").write_text("base\n", encoding="utf-8")
+    ws_store = WorkspaceSnapshotStore(tmp_path)
+    snap = ws_store.snapshot(
+        session_id="session-cli", event="baseline", phase="baseline",
+        created_at=10.0, force=True)
+    snapshot_id = str(snap["snapshot_id"])
+    (tmp_path / "code.txt").write_text("changed\n", encoding="utf-8")
+
+    class Lifecycle:
+        session_path = tmp_path / ".krelcode" / "sessions" / "session-cli.jsonl"
+
+    def call(arguments: str):
+        ctx = SimpleNamespace(
+            session_lifecycle=Lifecycle(), session_path=None,
+            workspace_root=tmp_path,
+            request=SimpleNamespace(arguments=arguments),
+        )
+        return asyncio.run(handle_timeline(ctx))  # type: ignore[arg-type]
+
+    preview = call(f"workspace preview {snapshot_id}")
+    assert preview.handled is True
+    assert any("conflicts=1" in line for line in preview.output)
+    restored = call(f"workspace restore {snapshot_id} --mode apply --force")
+    assert any("status=applied" in line for line in restored.output)
+    assert (tmp_path / "code.txt").read_text() == "base\n"
+    if not shutil.which("git"):
+        return
+    synced = call("git sync")
+    assert any("synced" in line for line in synced.output)
+    log = call("git log")
+    assert any("shadow git memory index" in line for line in log.output)

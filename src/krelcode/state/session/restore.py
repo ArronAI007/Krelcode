@@ -618,6 +618,11 @@ def _tt_attach_checkpoints(
         ]
     except Exception as exc:
         output["state_bundles_error"] = f"{type(exc).__name__}: {exc}"
+    try:
+        from .checkpoint import workspace_timeline_info
+        output["workspace"] = workspace_timeline_info(workspace_root, session_id, timestamp)
+    except Exception as exc:
+        output["workspace_error"] = f"{type(exc).__name__}: {exc}"
     return output
 
 
@@ -702,6 +707,8 @@ def build_time_travel_report(
             "type": selected_entry.get("type"),
             "label": selected_entry.get("label"),
             "state": selected_state,
+            "workspace": (selected_state or {}).get("checkpoints", {}).get("workspace", {})
+            if isinstance((selected_state or {}).get("checkpoints"), Mapping) else {},
         }
     return {
         "schema": "time-travel-v1",

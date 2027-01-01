@@ -15,13 +15,13 @@
 
 from __future__ import annotations
 
-from krelcode.core.layout import CHECKPOINTS_SUBDIR, WORKSPACE_DIRNAME
+from krelcode.core.layout import CHECKPOINTS_SUBDIR, WORKSPACE_DIRNAME, WorkspaceLayout
 import json
 import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from krelcode.core.events import EventBus, RunCancelled, RunFinished, RunStarted, ToolCallStarted
 from krelcode.core.events import AgentEvent
@@ -400,3 +400,55 @@ class CheckpointManager:
                 ))
             except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
                 continue  # 损坏的组跳过
+
+
+def workspace_timeline_info(
+    workspace_root: Path, session_id: str, timestamp: float,
+) -> dict[str, object]:
+    """Read-only workspace snapshot summary for the selected checkpoint."""
+    layout = WorkspaceLayout.for_workspace(Path(workspace_root))
+    manifests = layout.workspace_checkpoints / "manifests"
+    records: list[dict[str, object]] = []
+    if manifests.is_dir():
+        for path in sorted(manifests.glob("*.json")):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(raw, Mapping):
+                continue
+            if session_id and raw.get("session_id") and raw.get("session_id") != session_id:
+                continue
+            if timestamp and float(str(raw.get("created_at") or 0.0)) > timestamp:
+                continue
+            records.append(dict(raw))
+    if not records:
+        return {}
+    records.sort(key=lambda item: (float(str(item.get("created_at") or 0.0)),
+                                   str(item.get("snapshot_id") or "")))
+    latest = records[-1]
+    previous = records[-2] if len(records) >= 2 else None
+    raw_files = latest.get("files")
+    files: Mapping[str, object] = raw_files if isinstance(raw_files, Mapping) else {}
+    raw_prev = previous.get("files") if previous is not None else None
+    prev_files: Mapping[str, object] = raw_prev if isinstance(raw_prev, Mapping) else {}
+    def _digest_for(source: Mapping[str, object], key: str) -> object:
+        item = source.get(key)
+        return item.get("digest") if isinstance(item, Mapping) else None
+    changed = [
+        path for path in sorted(set(files) | set(prev_files))
+        if _digest_for(files, path) != _digest_for(prev_files, path)
+    ]
+    raw_skipped = latest.get("skipped")
+    return {
+        "snapshot_id": latest.get("snapshot_id"),
+        "created_at": latest.get("created_at"),
+        "event": latest.get("event", ""), "phase": latest.get("phase", ""),
+        "tool_name": latest.get("tool_name", ""),
+        "workspace_digest": latest.get("workspace_digest"),
+        "file_count": len(files), "changed_files": changed[:50],
+        "changed_count": len(changed),
+        "coverage": latest.get("coverage", "full"),
+        "skipped_count": len(raw_skipped) if isinstance(raw_skipped, list) else 0,
+        "restore_preview_available": True,
+    }

@@ -356,8 +356,30 @@ Web UI **Time Travel** 页签和 CLI `/timeline` 提供基于录制事实的可�
   时 `reconcile`（复用同一幂等键），否则 `manual_review`，unknown 一律 `manual_review`；
   plan 写入 `.krelcode/time-travel/forks/`，CLI `/timeline fork <n> --edit … [--force]`
   可切换新会话并立即重跑；
-- **API**：`GET /api/v1/runs/{run_id}/time-travel?sequence=N`、`POST .../time-travel/replay`、
-  `POST .../time-travel/fork`；只读报告不修改历史或运行中任务。
+- **Workspace Checkpoint（P0）**：`state/session/controller.py` 的
+  `WorkspaceCheckpointRecorder` 在 `RunStarted`、每个 `StepStarted`、工具调用前后和
+  `RunFinished/Failed/Cancelled` 扫描工作区（排除 `.git/.krelcode/node_modules` 等，
+  内容寻址 blob + manifest，限制文件数/大小并显式记录 skipped/coverage），覆盖
+  `run_command`、脚本和插件造成的文件变化。`state/session/lifecycle.py` 的
+  `WorkspaceSnapshotStore` 提供 `preview_restore`（逐文件 unified diff、missing/conflicts/
+  extras 检测）与冲突安全 `restore`：`abort`、`keep_current`、`apply`（冲突需 `--force`）、
+  `merge`（基于 parent snapshot 的文本三方合并，失败则显式跳过），应用前先自动创建
+  safety snapshot；时间线检查点状态展示对应文件快照与差异摘要；
+- **隔离工作区 Fork（P1）**：fork plan 会把目标检查点对应的 workspace snapshot 物化到
+  `.krelcode/time-travel/workspaces/<fork_id>/`，记录在 `isolated_workspace`；CLI
+  `/timeline fork <n> --edit … --isolated` 不直接在当前工作区重跑，而是输出隔离目录与
+  `krelcode --workspace <dir> -m …` 命令；
+- **Shadow Git 后端（P2）与 Git 记忆索引（P3）**：`state/storage/state_store.py`
+  `ShadowGitStore` 在 `.krelcode/time-travel/shadow.git` 建立独立 bare repo，只写
+  `refs/krelcode/*`（不触碰用户 HEAD/index/branches），commit message 带结构化 trailer
+  （`Krelcode-Checkpoint/Session/Turn/Step/Event/Phase/Tool/Workspace-Digest`）；
+  `memory_index()` 从 shadow commits 生成只读 episodic memory 索引；CLI
+  `/timeline git sync|log` 可手动同步/查看；
+- **API**：`GET /api/v1/runs/{run_id}/time-travel?sequence=N`、
+  `GET /api/v1/runs/{run_id}/time-travel?workspace_snapshot=<id>&preview=1`、
+  `POST .../time-travel/replay`、`POST .../time-travel/fork`、
+  `POST .../time-travel/workspace-restore`；只读报告不修改历史或运行中任务，文件恢复必须
+  显式 mode/force 且先生成 safety snapshot。
 
 ### Memory 操作可观测性（第一类公民）
 

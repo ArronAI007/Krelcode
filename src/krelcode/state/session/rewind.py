@@ -695,6 +695,27 @@ def create_time_travel_fork_plan(
             + " --force"
         ),
     }
+    isolated: dict[str, object] = {}
+    try:
+        from krelcode.core.layout import WorkspaceLayout
+        from .lifecycle import WorkspaceSnapshotStore
+        layout = WorkspaceLayout.for_workspace(Path(workspace_root))
+        store = WorkspaceSnapshotStore(workspace_root)
+        snapshot, _previous = store.latest_before(
+            str(meta.get("session_id") or session_id),
+            float(target.get("timestamp") or 0.0))
+        if snapshot is not None:
+            workspace_path = layout.time_travel_workspaces / fork_id
+            isolated = {
+                **store.materialize(str(snapshot.get("snapshot_id") or ""), workspace_path),
+                "fully_isolated_execution": False,
+                "note": "materialized from workspace checkpoint; run in this directory for isolation",
+            }
+        else:
+            isolated = {"available": False, "reason": "no_workspace_snapshot_before_target"}
+    except Exception as exc:
+        isolated = {"available": False, "reason": f"{type(exc).__name__}: {exc}"}
+    plan["isolated_workspace"] = isolated
     if write:
         from krelcode.core.layout import WorkspaceLayout
         target_dir = WorkspaceLayout.for_workspace(

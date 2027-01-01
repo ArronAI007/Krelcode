@@ -179,6 +179,14 @@ class WorkspaceLayout:
         return self.time_travel / "forks"
 
     @property
+    def time_travel_workspaces(self) -> Path:
+        return self.time_travel / "workspaces"
+
+    @property
+    def workspace_checkpoints(self) -> Path:
+        return self.root / "workspace-checkpoints"
+
+    @property
     def subagent_checkpoints(self) -> Path:
         return self.context_checkpoints / "subagents"
 

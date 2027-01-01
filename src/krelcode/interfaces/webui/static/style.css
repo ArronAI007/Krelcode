@@ -334,3 +334,7 @@ button { cursor: pointer; }
 .tt-chip.kind-memory .tt-chip-kind { color: #8ab4ff; }
 .tt-field { display: block; font-size: 11px; color: var(--muted); margin: 8px 0; }
 .tt-field textarea, .tt-field input { width: 100%; margin-top: 4px; box-sizing: border-box; }
+
+.tt-check { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+.tt-diff { max-height: 260px; overflow: auto; margin-top: 8px; padding: 10px; border-radius: 6px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.08); font-size: 11px; line-height: 1.5; white-space: pre-wrap; }
+.tt-diff.hidden { display: none; }

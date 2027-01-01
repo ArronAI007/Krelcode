@@ -24,6 +24,8 @@ const state = {
   timeTravelFork: null,
   timeTravelTimer: null,
   timeTravelSequence: null,
+  workspaceSnapshotId: "",
+  workspacePreview: null,
   memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
@@ -2644,6 +2646,8 @@ function bindUI() {
   $("tt-play")?.addEventListener("click", toggleTimeTravelPlayback);
   $("tt-replay")?.addEventListener("click", replayTimeTravel);
   $("tt-fork")?.addEventListener("click", forkTimeTravel);
+  $("tt-ws-preview")?.addEventListener("click", previewWorkspaceRestore);
+  $("tt-ws-restore")?.addEventListener("click", restoreWorkspaceSnapshot);
   $("tt-slider")?.addEventListener("input", (event) => {
     const timeline = state.timeTravel?.timeline || [];
     const index = Number(event.target.value || 0);
@@ -2831,8 +2835,80 @@ function renderTimeTravel(payload) {
       `[${item.role}] ${item.preview || ""}${item.tool_calls?.length ? ` · tools ${item.tool_calls.join(", ")}` : ""}`,
     ));
   }
+  renderTimeTravelWorkspace(checkpoints.workspace || payload.workspace || {});
   renderTimeTravelReplay(state.timeTravelReplay);
   renderTimeTravelFork(state.timeTravelFork);
+}
+
+function renderTimeTravelWorkspace(workspace) {
+  const root = $("tt-workspace");
+  if (!root) return;
+  root.className = "kv";
+  root.replaceChildren();
+  state.workspaceSnapshotId = String(workspace.snapshot_id || "");
+  if (!workspace.snapshot_id) {
+    root.className = "kv empty";
+    root.textContent = "该检查点没有 workspace 文件快照";
+    return;
+  }
+  for (const [label, value] of [
+    ["Snapshot", workspace.snapshot_id],
+    ["Event / phase", `${workspace.event || "—"} / ${workspace.phase || "—"}`],
+    ["Files", `${workspace.file_count ?? 0} tracked · ${workspace.changed_count ?? 0} changed`],
+    ["Changed", (workspace.changed_files || []).join(", ") || "—"],
+    ["Coverage", workspace.coverage || "full"],
+    ["Skipped", workspace.skipped_count ?? 0],
+  ]) {
+    root.append(make("span", "key", label), make("span", "value", String(value ?? "—")));
+  }
+}
+
+async function previewWorkspaceRestore() {
+  if (!state.currentRunId || !state.workspaceSnapshotId) return;
+  try {
+    const preview = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/time-travel?workspace_snapshot=${encodeURIComponent(state.workspaceSnapshotId)}&preview=1`,
+    );
+    state.workspacePreview = preview;
+    const box = $("tt-ws-diff");
+    const status = $("tt-ws-status");
+    if (status) {
+      status.textContent = `restore ${(preview.restore_files || []).length} · conflicts ${(preview.conflicts || []).length} · extras ${(preview.extras || []).length}`;
+    }
+    if (!box) return;
+    const parts = [];
+    for (const [path, diff] of Object.entries(preview.diffs || {})) {
+      parts.push(`--- ${path} (${diff.status || (diff.binary ? "binary" : "diff")})`);
+      if (diff.preview) parts.push(diff.preview);
+      if (diff.error) parts.push(diff.error);
+    }
+    box.textContent = parts.join("\n") || "工作区与该检查点一致";
+    box.classList.remove("hidden");
+  } catch (error) {
+    showError(`Workspace preview 失败：${error.message}`);
+  }
+}
+
+async function restoreWorkspaceSnapshot() {
+  if (!state.currentRunId || !state.workspaceSnapshotId) return;
+  const mode = $("tt-restore-mode")?.value || "abort";
+  const force = Boolean($("tt-restore-force")?.checked);
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/time-travel/workspace-restore`,
+      { method: "POST", body: JSON.stringify({ snapshot_id: state.workspaceSnapshotId, mode, force }) },
+    );
+    const status = $("tt-ws-status");
+    if (status) {
+      status.textContent = `${result.status} · restored ${(result.restored || []).length} · skipped ${(result.skipped_conflicts || []).length}`;
+    }
+    if (result.status === "conflict_requires_force" || result.status === "aborted") {
+      showError("存在冲突：先 Preview diff，再选择 keep_current / merge / apply + force");
+    }
+    await loadTimeTravel(state.timeTravelSequence);
+  } catch (error) {
+    showError(`Workspace restore 失败：${error.message}`);
+  }
 }
 
 function renderTimeTravelReplay(result) {
@@ -2873,6 +2949,10 @@ function renderTimeTravelFork(plan) {
   }
   if (plan.artifact_path) {
     root.append(make("div", "mini-event", `artifact: ${shortId(plan.artifact_path, 48)}`));
+  }
+  const isolated = plan.isolated_workspace || {};
+  if (isolated.target) {
+    root.append(make("div", "mini-event", `isolated workspace: ${isolated.target} (${isolated.file_count || 0} files)`));
   }
   root.append(make("div", "mini-event",
     "执行：在交互终端运行 /timeline fork 或在 CLI 粘贴同样的 --edit 参数即可切换分叉并重跑。"));

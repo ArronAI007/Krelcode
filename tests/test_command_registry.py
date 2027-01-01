@@ -7,7 +7,7 @@ from krelcode.state.session.commands import CommandKind, CommandRegistry, Comman
 
 def test_builtin_catalog_has_expected_commands_and_run_subset():
     registry = builtin_command_registry()
-    assert len(registry.specs) == 49
+    assert len(registry.specs) == 50
     assert [spec.name for spec in registry.list(running=True)] == [
         "status", "thinking", "plan", "tool-output", "queue", "agents", "jobs",
         "permissions", "stop", "exit",

@@ -853,6 +853,16 @@ compact_checkpoint context_compressed context_microcompacted
 - **Web UI**：`GET /api/v1/runs/{id}/time-travel`、`POST .../time-travel/replay`、
   `POST .../time-travel/fork`；**Time Travel** 页签提供可播放/拖动的时间线播放器、
   检查点完整状态查看、确定性回放校验与分叉计划生成（含副作用对账矩阵）。
+- **Workspace Checkpoint 与代码文件时间旅行**：`WorkspaceCheckpointRecorder` 捕获 step /
+  工具前后（含 `run_command` 等非 write 工具）的工作区内容寻址快照；`preview_restore`
+  给出 unified diff 与 missing/conflicts/extras，`restore` 支持 `abort / keep_current /
+  apply / merge`，冲突应用需显式 `--force`，恢复前自动生成 safety snapshot；CLI
+  `/timeline workspace list|preview|restore` 与 Web UI Workspace Checkpoint 区块使用同一
+  恢复接口。
+- **隔离工作区与 git 记忆**：fork plan 物化 `.krelcode/time-travel/workspaces/<fork_id>/`
+  并在 `isolated_workspace` 暴露；`ShadowGitStore` 使用独立
+  `.krelcode/time-travel/shadow.git` + `refs/krelcode/*` 保存带 trailer 的 commit，
+  `/timeline git sync|log` 提供只读 git memory index；不触碰用户 git 分支/HEAD。
 - 业务计划、测试批次、审查 findings 等多 Task 状态使用有类型的
   `BusinessDocument`，以 baseline + field patch 保存；checkpoint 只引用其 schema version、
   generation 和 digest，不把完整业务文档重复塞回上下文。

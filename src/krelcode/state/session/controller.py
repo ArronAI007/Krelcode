@@ -8,9 +8,10 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast, Optional, Sequence
+from typing import Any, Callable, cast, Optional, Sequence
 
 from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.decision.agent.context.context_checkpoint_ports import CheckpointLoopPort
@@ -22,10 +23,11 @@ from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.execution.safety.runtime import PlanApprovalCoordinator, RuntimePermissionManager
 from krelcode.contracts.tool import CommandDescriptor, ToolResult, ToolServices
+from krelcode.core.events import AgentEvent, EventBus, RunCancelled, RunFailed, RunFinished, RunStarted, StepStarted, ToolCallCompleted, ToolCallStarted
 from krelcode.core.messages import ImageRef, SteeringInput
 from .continuation import SessionContinuationAdapter
 from .recovery_resources import RuntimeResourceInventory
-from .lifecycle import SessionLifecycle
+from .lifecycle import SessionLifecycle, WorkspaceSnapshotStore
 from .rewind import RewindCoordinator
 from .runtime_ports import CheckpointPort
 from .commands import (
@@ -451,3 +453,69 @@ class SessionController:
             runtime_snapshot=getattr(
                 self.loop.services.core, "runtime_snapshot_port", None),
         )
+
+
+class WorkspaceCheckpointRecorder:
+    """Capture pre/post tool workspace snapshots for step-level time travel."""
+
+    def __init__(self, workspace_root: Path, session_id_getter: Optional[Callable[[], str]] = None) -> None:
+        self.store = WorkspaceSnapshotStore(workspace_root)
+        self._session_id_getter = session_id_getter
+        self._session_id = ""
+        self._turn_id = ""
+        self._step = 0
+        self._unsubscribe: Optional[Callable[[], None]] = None
+        self.last_error = ""
+
+    def attach(self, bus: EventBus) -> None:
+        if self._unsubscribe is None:
+            self._unsubscribe = bus.subscribe(self.on_event)
+
+    def detach(self) -> None:
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+            self._unsubscribe = None
+
+    def _sid(self, event: AgentEvent) -> str:
+        raw = event
+        sid = str(getattr(raw, "session_id", "") or "")
+        if not sid and self._session_id_getter is not None:
+            try:
+                sid = str(self._session_id_getter() or "")
+            except Exception:
+                sid = ""
+        if sid:
+            self._session_id = sid
+        return self._session_id
+
+    def _capture(self, event: AgentEvent, event_name: str, phase: str,
+                 tool_name: str = "", tool_call_id: str = "") -> None:
+        try:
+            self.store.snapshot(
+                session_id=self._sid(event), turn_id=self._turn_id,
+                step=self._step, event=event_name, phase=phase,
+                tool_name=tool_name, tool_call_id=tool_call_id,
+                created_at=float(getattr(event, "observed_at", 0.0) or time.time()),
+                force=phase in {"pre_tool", "post_tool", "final"})
+            self.last_error = ""
+        except (OSError, ValueError, TypeError) as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+
+    def on_event(self, event: AgentEvent) -> None:
+        if isinstance(event, RunStarted):
+            self._turn_id = event.turn_id
+            self._step = 0
+            self._capture(event, "run_started", "baseline")
+        elif isinstance(event, StepStarted):
+            self._step = max(0, int(event.step))
+            self._capture(event, "step_started", "baseline")
+        elif isinstance(event, ToolCallStarted):
+            self._capture(event, "tool_call_started", "pre_tool",
+                          event.tool_call.name, event.tool_call.id)
+        elif isinstance(event, ToolCallCompleted):
+            self._capture(event, "tool_call_completed", "post_tool",
+                          event.tool_call.name, event.tool_call.id)
+        elif isinstance(event, (RunFinished, RunCancelled, RunFailed)):
+            self._capture(event, "run_finished", "final")
+            self._turn_id = ""
+            self._step = 0

@@ -516,6 +516,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `.krelcode/time-travel/forks/`；`SessionController` 注册 `/timeline` 命令；
   Web UI `Time Travel` 页签与 `GET /api/v1/runs/{run_id}/time-travel`、
   `POST .../time-travel/replay`、`POST .../time-travel/fork` 对接。
+  `state/session/controller.py::WorkspaceCheckpointRecorder` + `state/session/lifecycle.py::WorkspaceSnapshotStore`
+  补齐 step 级工作区内容寻址快照、diff 预览与冲突安全恢复（`workspace-restore`）；fork plan
+  物化隔离工作区；`state/storage/state_store.py::ShadowGitStore` 提供独立 shadow bare repo
+  与 `/timeline git sync|log` 的 git-as-memory 索引（只写 `refs/krelcode/*`）。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

@@ -17,6 +17,7 @@ from krelcode.observability.semantic_subagent import build_trace_diff_report
 from krelcode.observability.semantic_trace import build_semantic_trace
 from krelcode.state.session.restore import build_time_travel_report, replay_time_travel
 from krelcode.state.session.rewind import create_time_travel_fork_plan
+from krelcode.state.session.lifecycle import WorkspaceSnapshotStore
 
 __all__ = [
     "business_flow_report",
@@ -587,3 +588,25 @@ def time_travel_fork(
     return create_time_travel_fork_plan(
         workspace_root, run_id=run_id, sequence=sequence,
         edit=edit, instruction=instruction)
+
+
+def time_travel_workspace_preview(
+    workspace_root: Path,
+    *,
+    snapshot_id: str,
+    include_diff: bool = True,
+) -> dict[str, object]:
+    return WorkspaceSnapshotStore(workspace_root).preview_restore(
+        snapshot_id, include_diff=include_diff)
+
+
+def time_travel_workspace_restore(
+    workspace_root: Path,
+    *,
+    snapshot_id: str,
+    mode: str = "abort",
+    force: bool = False,
+    delete_extra: bool = False,
+) -> dict[str, object]:
+    return WorkspaceSnapshotStore(workspace_root).restore(
+        snapshot_id, mode=mode, force=force, delete_extra=delete_extra)

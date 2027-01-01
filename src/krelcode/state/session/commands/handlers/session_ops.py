@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 
 from krelcode.core.codec import history_from_dicts
@@ -442,6 +443,88 @@ async def handle_timeline(ctx: CommandContext) -> CommandResult:
             target = int(parts[1])
         except ValueError:
             target = None
+    if command == "workspace":
+        from ...lifecycle import WorkspaceSnapshotStore
+        store = WorkspaceSnapshotStore(ctx.workspace_root)
+        sub = parts[1] if len(parts) > 1 else "list"
+        if sub == "list":
+            snapshots = store.list_snapshots(session_id=session_id, limit=50)
+            if not snapshots:
+                return _ok("  （没有 workspace checkpoint）")
+            lines = ["  workspace checkpoints:"]
+            for snapshot_item in snapshots:
+                lines.append(
+                    f"  {snapshot_item.get('snapshot_id')} · {float(snapshot_item.get('created_at') or 0):.0f} · "
+                    f"step={snapshot_item.get('step')} · {snapshot_item.get('event')}/{snapshot_item.get('phase')} · "
+                    f"{snapshot_item.get('stats', {}).get('file_count')} files · {snapshot_item.get('coverage')}")
+            return _ok(*lines)
+        if sub == "preview" and len(parts) >= 3:
+            try:
+                preview = store.preview_restore(parts[2], include_diff=True)
+            except ValueError as exc:
+                return _ok(f"  [timeline workspace] {exc}")
+            lines = [
+                f"  snapshot {preview.get('snapshot_id')} · restore={len(preview.get('restore_files') or [])} conflicts={len(preview.get('conflicts') or [])} extras={len(preview.get('extras') or [])}",
+                f"  requires_confirmation={preview.get('requires_confirmation')} · coverage={preview.get('coverage')}",
+            ]
+            for rel, diff in (preview.get("diffs") or {}).items():
+                lines.append(f"  --- {rel} ({diff.get('status') or diff.get('binary')})")
+                if diff.get("preview"):
+                    lines.extend("    " + line for line in str(diff["preview"]).splitlines()[:20])
+            return _ok(*lines)
+        if sub == "restore" and len(parts) >= 3:
+            mode = "abort"
+            force = "--force" in parts
+            delete_extra = "--delete-extra" in parts
+            if "--mode" in parts:
+                idx = parts.index("--mode")
+                if idx + 1 < len(parts):
+                    mode = parts[idx + 1]
+            try:
+                result = store.restore(
+                    parts[2], mode=mode, force=force,
+                    delete_extra=delete_extra, session_id=session_id)
+            except ValueError as exc:
+                return _ok(f"  [timeline workspace] {exc}")
+            lines = [
+                f"  status={result.get('status')} · restored={len(result.get('restored') or [])} "
+                f"merged={len(result.get('merged') or [])} deleted={len(result.get('deleted') or [])} "
+                f"skipped={len(result.get('skipped_conflicts') or [])}",
+                f"  safety_snapshot={result.get('safety_snapshot_id') or '-'}",
+            ]
+            if result.get("status") in {"conflict_requires_force", "aborted"}:
+                lines.append("  存在冲突或未确认恢复；请先 preview，显式 --mode apply --force 覆盖或 --mode keep_current")
+            return _ok(*lines)
+        return _ok("  用法: /timeline workspace [list|preview <snapshot>|restore <snapshot> --mode abort|keep_current|apply|merge [--force] [--delete-extra]]")
+    if command == "git":
+        from krelcode.state.storage.state_store import ShadowGitStore
+        from ...lifecycle import WorkspaceSnapshotStore
+        shadow = ShadowGitStore(ctx.workspace_root)
+        sub = parts[1] if len(parts) > 1 else "log"
+        if sub == "sync":
+            try:
+                if len(parts) >= 3:
+                    snapshot = WorkspaceSnapshotStore(ctx.workspace_root).load(parts[2])
+                else:
+                    snapshot = None
+                result = shadow.sync_latest_snapshot(snapshot)
+            except Exception as exc:
+                return _ok(f"  [timeline git] {exc}")
+            return _ok(
+                f"  [timeline git] synced {result.get('snapshot_id')} -> {result.get('commit')}",
+                f"  ref={result.get('ref')} (isolated shadow repo; user git untouched)")
+        limit = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 20
+        git_index = shadow.memory_index(session_id=session_id, limit=limit)
+        if not git_index.get("commits"):
+            return _ok("  （shadow git 尚无记录；先运行 /timeline git sync）")
+        lines = [f"  shadow git memory index · session={session_id} · {git_index.get('count')} commits"]
+        raw_commits = git_index.get("commits")
+        for entry in raw_commits if isinstance(raw_commits, list) else []:
+            if isinstance(entry, Mapping):
+                lines.append(
+                    f"  {str(entry.get('commit') or '')[:12]} · {entry.get('event')}/{entry.get('phase')} "
+                    f"step={entry.get('step')} · {len(entry.get('changed_files') or [])} files · {entry.get('checkpoint_id')}")
+        return _ok(*lines)
     if command == "list":
         report = build_time_travel_report(ctx.workspace_root, session_id=session_id)
         raw_timeline = report.get("timeline")
@@ -451,10 +534,10 @@ async def handle_timeline(ctx: CommandContext) -> CommandResult:
         if not timeline:
             return _ok("  （没有可用的时间旅行记录；会话尚未产生事件或 recorder 未启用）")
         lines = [f"  session {session_id} · source={report.get('source')} · records={len(timeline)}"]
-        for item in timeline:
+        for timeline_entry in timeline:
             lines.append(
-                f"  [{item.get('index')}] seq={item.get('sequence')} step={item.get('step')} "
-                f"{str(item.get('kind') or ''):<9} {str(item.get('status') or ''):<9} {item.get('label')}")
+                f"  [{timeline_entry.get('index')}] seq={timeline_entry.get('sequence')} step={timeline_entry.get('step')} "
+                f"{str(timeline_entry.get('kind') or ''):<9} {str(timeline_entry.get('status') or ''):<9} {timeline_entry.get('label')}")
         lines.append("  用法: /timeline inspect <n> | replay [n] | fork <n> --edit <文本> [--force]")
         return _ok(*lines)
     if command == "inspect":
@@ -502,6 +585,7 @@ async def handle_timeline(ctx: CommandContext) -> CommandResult:
         edit = ""
         instruction = ""
         force = "--force" in parts
+        isolated = "--isolated" in parts
         title = ""
         index = 2
         while index < len(parts):
@@ -546,6 +630,20 @@ async def handle_timeline(ctx: CommandContext) -> CommandResult:
             return CommandResult(
                 handled=True, output=tuple(lines),
                 data={"time_travel_fork": plan.get("fork_id")})
+        raw_isolated = plan.get("isolated_workspace")
+        isolated_info: Mapping[str, Any] = raw_isolated if isinstance(raw_isolated, Mapping) else {}
+        if isolated:
+            target_dir = str(isolated_info.get("target") or "")
+            prompt = str(plan.get("instruction") or instruction or edit or "")
+            if target_dir:
+                lines.append(f"  隔离工作区已物化: {target_dir}")
+                lines.append(f"  下一步: krelcode --workspace {target_dir} -m {json.dumps(prompt, ensure_ascii=False)}")
+            else:
+                lines.append("  未找到可用于隔离物化的 workspace checkpoint")
+            return CommandResult(
+                handled=True, output=tuple(lines),
+                data={"time_travel_fork": plan.get("fork_id"),
+                      "isolated_workspace": target_dir})
         if ctx.session_lifecycle is None:
             return _ok(*lines, "  （会话分叉不可用）")
         raw_history = plan.get("base_history")

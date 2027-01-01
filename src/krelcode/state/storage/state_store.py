@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from krelcode.core.layout import WorkspaceLayout
+import hashlib
 import json
 import os
 import shutil
+import subprocess
 import threading
 import time
 import uuid
+import zlib
 from pathlib import Path
-from typing import Mapping, Optional, Protocol
+from typing import Any, Mapping, Optional, Protocol, Sequence
 
 from krelcode.contracts.state import (
     StateCheckpointBundle,
@@ -503,3 +506,243 @@ LocalStateStore = LocalTransactionalStateStore
 
 def _layout(root: Path) -> WorkspaceLayout:
     return WorkspaceLayout.for_workspace(root)
+
+
+class ShadowGitStore:
+    """Optional git object backend for workspace checkpoints.
+
+    Commits live in an isolated bare repository under
+    ``<workspace>/.krelcode/time-travel/shadow.git`` and only update
+    ``refs/krelcode/*``; the user's repository, HEAD, index and branches are
+    never touched.
+    """
+
+    def __init__(self, workspace_root: Path) -> None:
+        self.root = Path(workspace_root).resolve()
+        self.layout = WorkspaceLayout.for_workspace(self.root)
+        self.repo = self.layout.time_travel / "shadow.git"
+        self.blobs = self.layout.workspace_checkpoints / "blobs"
+
+    def _git(self) -> str:
+        executable = shutil.which("git")
+        if not executable:
+            raise StateStoreError("git 不可用，无法使用 shadow git 后端")
+        return executable
+
+    def _run(
+        self,
+        args: Sequence[str],
+        *,
+        env: Optional[Mapping[str, str]] = None,
+        input_bytes: Optional[bytes] = None,
+    ) -> subprocess.CompletedProcess[str]:
+        full_env = dict(os.environ)
+        full_env.update(env or {})
+        full_env.setdefault("GIT_AUTHOR_NAME", "Krelcode Time Travel")
+        full_env.setdefault("GIT_AUTHOR_EMAIL", "krelcode@local")
+        full_env.setdefault("GIT_COMMITTER_NAME", "Krelcode Time Travel")
+        full_env.setdefault("GIT_COMMITTER_EMAIL", "krelcode@local")
+        result = subprocess.run(
+            [self._git(), f"--git-dir={self.repo}", *args],
+            capture_output=True, input=input_bytes, env=full_env, check=False,
+        )
+        stdout = result.stdout.decode("utf-8", errors="replace") if result.stdout else ""
+        stderr = result.stderr.decode("utf-8", errors="replace") if result.stderr else ""
+        if result.returncode != 0:
+            raise StateStoreError(
+                f"shadow git {' '.join(args[:2])} 失败: {stderr.strip()[:300]}")
+        return subprocess.CompletedProcess(
+            result.args, result.returncode, stdout, stderr)
+
+    def ensure(self) -> bool:
+        if (self.repo / "HEAD").is_file():
+            return False
+        self.repo.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            [self._git(), "init", "--bare", "--quiet", str(self.repo)],
+            capture_output=True, check=False)
+        if result.returncode != 0:
+            stderr = result.stderr.decode("utf-8", errors="replace")
+            raise StateStoreError(f"shadow git init 失败: {stderr.strip()[:300]}")
+        return True
+
+    def _write_object(self, data: bytes) -> str:
+        header = f"blob {len(data)}\0".encode("utf-8")
+        raw = header + data
+        digest = hashlib.sha1(raw).hexdigest()
+        target = self.repo / "objects" / digest[:2] / digest[2:]
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(target.name + f".tmp-{uuid.uuid4().hex[:6]}")
+            tmp.write_bytes(zlib.compress(raw))
+            try:
+                tmp.replace(target)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+        return digest
+
+    @staticmethod
+    def _safe_path(path: str) -> bool:
+        if not path or path.startswith("/") or "\x00" in path:
+            return False
+        if "\n" in path or "\t" in path:
+            return False
+        return ".." not in Path(path).parts
+
+    def sync_snapshot(
+        self,
+        snapshot: Mapping[str, Any],
+        *,
+        update_session_ref: bool = True,
+    ) -> dict[str, object]:
+        self.ensure()
+        snapshot_id = str(snapshot.get("snapshot_id") or "")
+        if not snapshot_id:
+            raise ValueError("snapshot 缺少 snapshot_id")
+        files = snapshot.get("files")
+        files_map = files if isinstance(files, Mapping) else {}
+        index_lines: list[bytes] = []
+        skipped: list[str] = []
+        for rel, entry in sorted(files_map.items()):
+            if not isinstance(entry, Mapping) or not self._safe_path(str(rel)):
+                skipped.append(str(rel))
+                continue
+            if entry.get("kind") == "symlink":
+                data = str(entry.get("target") or "").encode("utf-8")
+                mode = "120000"
+            else:
+                digest = str(entry.get("digest") or "")
+                blob_path = self.blobs / digest[:2] / digest
+                if not blob_path.is_file():
+                    raise StateStoreError(f"缺少 workspace blob: {digest}")
+                data = blob_path.read_bytes()
+                mode = "100755" if int(str(entry.get("mode") or 0o644)) & 0o111 else "100644"
+            sha = self._write_object(data)
+            index_lines.append(f"{mode} {sha}\t{rel}\0".encode("utf-8"))
+        index_path = self.layout.time_travel / f".shadow-index-{uuid.uuid4().hex[:8]}"
+        env = {"GIT_INDEX_FILE": str(index_path)}
+        try:
+            self._run(["read-tree", "--empty"], env=env)
+            if index_lines:
+                self._run(
+                    ["update-index", "-z", "--index-info"],
+                    env=env, input_bytes=b"".join(index_lines))
+            tree = self._run(["write-tree"], env=env).stdout.strip()
+        finally:
+            index_path.unlink(missing_ok=True)
+        session_id = str(snapshot.get("session_id") or "")
+        safe_session = "".join(
+            ch for ch in session_id if ch.isalnum() or ch in "-_.") or "unknown"
+        session_ref = f"refs/krelcode/sessions/{safe_session}"
+        parent_commit = ""
+        try:
+            parent_commit = self._run(
+                ["rev-parse", "--verify", session_ref]).stdout.strip()
+        except StateStoreError:
+            parent_commit = ""
+        trailers = [
+            f"Krelcode-Checkpoint: {snapshot_id}",
+            f"Krelcode-Session: {session_id}",
+            f"Krelcode-Turn: {snapshot.get('turn_id', '')}",
+            f"Krelcode-Step: {snapshot.get('step', 0)}",
+            f"Krelcode-Event: {snapshot.get('event', '')}",
+            f"Krelcode-Phase: {snapshot.get('phase', '')}",
+            f"Krelcode-Tool: {snapshot.get('tool_name', '')}",
+            f"Krelcode-Workspace-Digest: {snapshot.get('workspace_digest', '')}",
+            f"Krelcode-Parent-Snapshot: {snapshot.get('parent_snapshot_id', '')}",
+        ]
+        message = (
+            f"krelcode workspace checkpoint {snapshot_id}\n\n"
+            + "\n".join(trailers) + "\n")
+        args = ["commit-tree", tree, "-m", message]
+        if parent_commit:
+            args.extend(["-p", parent_commit])
+        commit = self._run(args).stdout.strip()
+        checkpoint_ref = f"refs/krelcode/checkpoints/{snapshot_id}"
+        self._run(["update-ref", checkpoint_ref, commit])
+        if update_session_ref:
+            self._run(["update-ref", session_ref, commit])
+        return {
+            "schema": "shadow-git-checkpoint-v1",
+            "snapshot_id": snapshot_id,
+            "commit": commit, "tree": tree,
+            "ref": checkpoint_ref,
+            "session_ref": session_ref if update_session_ref else "",
+            "skipped_paths": skipped,
+        }
+
+    def sync_latest_snapshot(
+        self, snapshot: Mapping[str, Any] | None = None,
+    ) -> dict[str, object]:
+        if snapshot is not None:
+            return self.sync_snapshot(snapshot)
+        manifests = self.layout.workspace_checkpoints / "manifests"
+        paths = sorted(manifests.glob("*.json"), key=lambda item: item.stat().st_mtime)
+        if not paths:
+            raise ValueError("没有 workspace checkpoint 可同步")
+        raw = json.loads(paths[-1].read_text(encoding="utf-8"))
+        if not isinstance(raw, Mapping):
+            raise ValueError("workspace checkpoint 格式错误")
+        return self.sync_snapshot(raw)
+
+    def memory_index(
+        self, *, session_id: str = "", limit: int = 50,
+    ) -> dict[str, object]:
+        """Read-only git-as-episodic-memory projection over shadow commits."""
+        if not (self.repo / "HEAD").is_file():
+            return {
+                "schema": "shadow-git-memory-v1", "session_id": session_id,
+                "commits": [], "count": 0, "source": "shadow_git_absent",
+            }
+        refs = ["--all"]
+        safe_session = "".join(
+            ch for ch in session_id if ch.isalnum() or ch in "-_.")
+        if safe_session:
+            refs = [f"refs/krelcode/sessions/{safe_session}"]
+        try:
+            revs = self._run(
+                ["rev-list", *refs, f"--max-count={max(1, int(limit))}"]
+            ).stdout.splitlines()
+        except StateStoreError:
+            revs = []
+        commits: list[dict[str, object]] = []
+        for commit in revs:
+            try:
+                meta = self._run(
+                    ["show", "-s", "--format=%ct%x1f%B", commit]).stdout
+                timestamp, _, message = meta.partition("\x1f")
+                changed = self._run([
+                    "diff-tree", "--no-commit-id", "--name-only", "-r",
+                    "--root", commit]).stdout.splitlines()
+            except StateStoreError:
+                continue
+            trailers: dict[str, str] = {}
+            for line in message.splitlines():
+                if line.startswith("Krelcode-") and ":" in line:
+                    key, _, value = line.partition(":")
+                    trailers[key.strip()] = value.strip()
+            commits.append({
+                "commit": commit,
+                "created_at": float(timestamp or 0.0),
+                "checkpoint_id": trailers.get("Krelcode-Checkpoint", ""),
+                "session_id": trailers.get("Krelcode-Session", ""),
+                "turn_id": trailers.get("Krelcode-Turn", ""),
+                "step": int(trailers.get("Krelcode-Step", "0") or 0),
+                "event": trailers.get("Krelcode-Event", ""),
+                "phase": trailers.get("Krelcode-Phase", ""),
+                "tool_name": trailers.get("Krelcode-Tool", ""),
+                "workspace_digest": trailers.get("Krelcode-Workspace-Digest", ""),
+                "parent_snapshot_id": trailers.get("Krelcode-Parent-Snapshot", ""),
+                "changed_files": changed[:100],
+                "message": message.strip(),
+            })
+        return {
+            "schema": "shadow-git-memory-v1",
+            "session_id": session_id,
+            "source": "shadow_git",
+            "repo_ref": "refs/krelcode/*",
+            "commits": commits, "count": len(commits),
+        }
+
+
+__all__ += ["ShadowGitStore"]
