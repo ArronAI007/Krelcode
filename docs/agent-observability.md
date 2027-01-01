@@ -264,6 +264,46 @@ Session（session_id 关联维度，不是 Span 根）
   不修改事件、Span 或任务状态；Web UI `Business Flows` 页签和
   `GET /api/v1/business-flows?session_id=…&run_id=…` 消费同一结构。
 
+### Trace Diff 与分叉点分析（Divergence Analysis）
+
+业务流和 Semantic Trace 解决“单条执行怎么看”；Trace Diff 解决“为什么这条失败、
+成功那条成功”。它是**只读对比投影**，不会重放模型、工具或副作用：
+
+```text
+成功 Run ──┐
+           ├── 可比性检查（session / workflow / input / task_type / config）
+失败 Run ──┘
+           ↓
+     阶段序列对齐（Business Flow / 语义 operation Span）
+           ↓
+  共享前缀 + 第一个结构分叉 + 失败传播链反推的因果分叉
+```
+
+- 输入：`success_run_id`、`failed_run_id`；
+- 可比性：比较 `session_id`、`workflow_id`/`task_type`、输入指纹和
+  `RunManifest` 的 provider/model/config/tool catalog；不一致写入 `warnings`
+  并降低 `comparable` 与置信度，不阻塞只读报告；
+- 对齐单位：语义 `ENTRY` 子树下的 `role=operation` 阶段（LLM/TOOL/GUARDRAIL/HITL/
+  RETRIEVAL/MEMORY/COMPACTION/INTERRUPT），用业务阶段名和语义 Span 双重证据；
+  重试的物理 `attempt_id` 会被折叠为逻辑阶段的差异，工具参数只比较 digest；
+- 分叉点：
+  - `structural divergence`：第一个非 `match` 的对齐阶段（`changed` /
+    `only_success` / `only_failed`）；
+  - `causal divergence`：从失败侧首个 `failed/denied` 操作 Span 沿父链得到
+    `failure_propagation`，再选择位于失败传播链或失败之前的差异作为候选；
+  - 类型包括 `tool_selection / tool_arguments / tool_failure / model_route /
+    model_outcome / guardrail_decision / approval / retrieval / memory /
+    compaction / interrupt / runtime_outcome / acceptance_outcome`；
+- 输出包含 `comparability`、`alignments`、`shared_prefix`、`divergence`、
+  `failure_propagation` 与 `diff.only_in_success/only_in_failed/changed`；
+  证据保留两侧 `span_id` 与 `source_event_ids` 用于下钻；
+- 边界：不自动重试/重放；如需验证候选修复，仍使用 `trace_replay` 的副作用安全门禁；
+  报告只给带证据的候选分叉，不声明与原执行等价。
+
+API：`GET /api/v1/trace-diff?success_run_id=…&failed_run_id=…`；
+Web UI 的 **Trace Diff** 页签提供成功/失败 Run 选择、可比性摘要、分叉点高亮、
+对齐阶段列表和失败传播链。
+
 ### 事件到渲染的最小字段表
 
 任一前端（TUI / Web / SDK / 审计）只订阅事件即可重建一次任务。最小字段集与
@@ -319,6 +359,8 @@ Session（session_id 关联维度，不是 Span 根）
 - **Business Flows**：独立标签页，按当前 Session 或当前 Run 展示
   `Session → Business Flow → 业务阶段` 视图，可下钻到语义 Trace；阶段保留原始
   `span_id`，默认取 LLM/TOOL/Guardrail/审批/检索/压缩等业务操作；
+- **Trace Diff**：独立标签页，选择成功 Run 与失败 Run，展示可比性检查、共享前缀、
+  结构/因果分叉点、阶段对齐和失败传播链；只读分析，不自动重放；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
   用户可见首输出、TPOT/吞吐、Run/Agent/Session Token 与成本、重复工具和失败等
   可行动效率信号；
@@ -363,6 +405,7 @@ GET /api/v1/runs/{run_id}/stream?after=N
 GET /api/v1/runs/{run_id}/trace
 GET /api/v1/runs/{run_id}/health
 GET /api/v1/business-flows?session_id=…&run_id=…
+GET /api/v1/trace-diff?success_run_id=…&failed_run_id=…
 PUT /api/v1/runs/{run_id}/visible-output
 GET /api/v1/experiments/knobs
 GET /api/v1/experiments/active

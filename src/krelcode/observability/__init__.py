@@ -55,6 +55,7 @@ from .retention import (
     load_slo_alert_state,
 )
 from .settings import SLOAlertRoute, SLOConfig, SLONotifier
+from .semantic_subagent import build_trace_diff_report
 from .semantic_trace import build_semantic_trace
 from .tool_diagnostics import (
     build_loop_depth_report,
@@ -98,6 +99,7 @@ __all__ = [
     "SLOScope",
     "SLOSnapshot",
     "SLOThresholds",
+    "build_trace_diff_report",
     "TraceRetentionPolicy",
     "ToolSandboxMetricRecorder",
     "build_agent_reliability_report",

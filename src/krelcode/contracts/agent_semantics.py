@@ -474,6 +474,238 @@ class BusinessFlowReport:
         }
 
 
+@dataclass(frozen=True)
+class TraceDiffStage:
+    """Comparable stage/evidence extracted from one semantic trace."""
+
+    stage_id: str
+    span_id: str
+    name: str
+    kind: str
+    role: str = "operation"
+    subtype: str = ""
+    status: str = "unknown"
+    started_at: float = 0.0
+    ended_at: float = 0.0
+    input_summary: str = ""
+    output_summary: str = ""
+    error: str = ""
+    source_event_ids: tuple[str, ...] = ()
+    attributes: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "attributes", MappingProxyType(dict(self.attributes)))
+        object.__setattr__(
+            self, "source_event_ids",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.source_event_ids
+                if str(item).strip())))
+        for name in (
+            "stage_id", "span_id", "name", "kind", "role", "subtype",
+            "status", "input_summary", "output_summary", "error",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "started_at", max(0.0, float(self.started_at)))
+        object.__setattr__(
+            self, "ended_at", max(0.0, float(self.ended_at)))
+
+    @property
+    def duration_ms(self) -> float | None:
+        if self.started_at <= 0 or self.ended_at <= 0:
+            return None
+        return max(0.0, (self.ended_at - self.started_at) * 1000.0)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "stage_id": self.stage_id,
+            "span_id": self.span_id,
+            "name": self.name,
+            "kind": self.kind,
+            "role": self.role,
+            "subtype": self.subtype,
+            "status": self.status,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "duration_ms": self.duration_ms,
+            "input_summary": self.input_summary,
+            "output_summary": self.output_summary,
+            "error": self.error,
+            "source_event_ids": list(self.source_event_ids),
+            "attributes": dict(self.attributes),
+        }
+
+
+@dataclass(frozen=True)
+class TraceDiffComparability:
+    success_run_id: str = ""
+    failed_run_id: str = ""
+    success_trace_id: str = ""
+    failed_trace_id: str = ""
+    same_session: bool = False
+    same_workflow: bool = False
+    same_input: bool = False
+    same_task_type: bool = False
+    success_status: str = ""
+    failed_status: str = ""
+    success_business_status: str = ""
+    failed_business_status: str = ""
+    success_input_fingerprint: str = ""
+    failed_input_fingerprint: str = ""
+    config_differences: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    comparable: bool = True
+
+    def __post_init__(self) -> None:
+        for name in (
+            "success_run_id", "failed_run_id", "success_trace_id",
+            "failed_trace_id", "success_status", "failed_status",
+            "success_business_status", "failed_business_status",
+            "success_input_fingerprint", "failed_input_fingerprint",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "config_differences",
+            tuple(str(item) for item in self.config_differences))
+        object.__setattr__(
+            self, "warnings", tuple(str(item) for item in self.warnings))
+        object.__setattr__(self, "comparable", bool(self.comparable))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "success_run_id": self.success_run_id,
+            "failed_run_id": self.failed_run_id,
+            "success_trace_id": self.success_trace_id,
+            "failed_trace_id": self.failed_trace_id,
+            "same_session": self.same_session,
+            "same_workflow": self.same_workflow,
+            "same_input": self.same_input,
+            "same_task_type": self.same_task_type,
+            "success_status": self.success_status,
+            "failed_status": self.failed_status,
+            "success_business_status": self.success_business_status,
+            "failed_business_status": self.failed_business_status,
+            "success_input_fingerprint": self.success_input_fingerprint,
+            "failed_input_fingerprint": self.failed_input_fingerprint,
+            "config_differences": list(self.config_differences),
+            "warnings": list(self.warnings),
+            "comparable": self.comparable,
+        }
+
+
+@dataclass(frozen=True)
+class TraceDiffPair:
+    index: int = 0
+    relation: str = "match"
+    success: TraceDiffStage | None = None
+    failed: TraceDiffStage | None = None
+    divergence_type: str = ""
+    reasons: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "index", max(0, int(self.index)))
+        object.__setattr__(self, "relation", str(self.relation or "match"))
+        object.__setattr__(
+            self, "divergence_type", str(self.divergence_type or ""))
+        object.__setattr__(
+            self, "reasons", tuple(str(item) for item in self.reasons))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "index": self.index,
+            "relation": self.relation,
+            "success": self.success.to_dict() if self.success else None,
+            "failed": self.failed.to_dict() if self.failed else None,
+            "divergence_type": self.divergence_type,
+            "reasons": list(self.reasons),
+        }
+
+
+@dataclass(frozen=True)
+class TraceDiffDivergence:
+    index: int = 0
+    type: str = ""
+    reason: str = ""
+    causal: bool = False
+    confidence: float = 0.0
+    success: TraceDiffStage | None = None
+    failed: TraceDiffStage | None = None
+    evidence: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "index", max(0, int(self.index)))
+        object.__setattr__(self, "type", str(self.type or ""))
+        object.__setattr__(self, "reason", str(self.reason or ""))
+        object.__setattr__(self, "causal", bool(self.causal))
+        object.__setattr__(
+            self, "confidence", max(0.0, min(1.0, float(self.confidence))))
+        object.__setattr__(
+            self, "evidence", MappingProxyType(dict(self.evidence)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "index": self.index,
+            "type": self.type,
+            "reason": self.reason,
+            "causal": self.causal,
+            "confidence": self.confidence,
+            "success": self.success.to_dict() if self.success else None,
+            "failed": self.failed.to_dict() if self.failed else None,
+            "evidence": dict(self.evidence),
+        }
+
+
+@dataclass(frozen=True)
+class TraceDiffReport:
+    success_run_id: str = ""
+    failed_run_id: str = ""
+    success_trace_id: str = ""
+    failed_trace_id: str = ""
+    comparability: TraceDiffComparability = field(
+        default_factory=TraceDiffComparability)
+    alignments: tuple[TraceDiffPair, ...] = ()
+    shared_prefix: tuple[TraceDiffPair, ...] = ()
+    divergence: TraceDiffDivergence | None = None
+    failure_propagation: tuple[TraceDiffStage, ...] = ()
+    only_in_success: tuple[TraceDiffPair, ...] = ()
+    only_in_failed: tuple[TraceDiffPair, ...] = ()
+    changed: tuple[TraceDiffPair, ...] = ()
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("alignments", "shared_prefix", "failure_propagation",
+                     "only_in_success", "only_in_failed", "changed"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "success_run_id": self.success_run_id,
+            "failed_run_id": self.failed_run_id,
+            "success_trace_id": self.success_trace_id,
+            "failed_trace_id": self.failed_trace_id,
+            "comparability": self.comparability.to_dict(),
+            "alignments": [item.to_dict() for item in self.alignments],
+            "shared_prefix": [item.to_dict() for item in self.shared_prefix],
+            "divergence": (
+                self.divergence.to_dict() if self.divergence else None),
+            "failure_propagation": [
+                item.to_dict() for item in self.failure_propagation],
+            "diff": {
+                "only_in_success": [
+                    item.to_dict() for item in self.only_in_success],
+                "only_in_failed": [
+                    item.to_dict() for item in self.only_in_failed],
+                "changed": [item.to_dict() for item in self.changed],
+            },
+            "metadata": dict(self.metadata),
+        }
+
+
 __all__ = [
     "AgentSemanticKind",
     "AgentSemanticRole",
@@ -484,6 +716,11 @@ __all__ = [
     "BusinessFlowReport",
     "BusinessFlowStage",
     "CONTAINER_SPAN_KINDS",
+    "TraceDiffComparability",
+    "TraceDiffDivergence",
+    "TraceDiffPair",
+    "TraceDiffReport",
+    "TraceDiffStage",
     "INFRASTRUCTURE_SPAN_KINDS",
     "OPERATION_SPAN_KINDS",
     "semantic_kind_role",

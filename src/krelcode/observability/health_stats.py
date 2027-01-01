@@ -439,5 +439,4 @@ def _default_stage_name(
         return "中断处理"
     return span.name or kind.value
 
-
 __all__ = ["build_business_flow_report"]

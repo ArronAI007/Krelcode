@@ -552,6 +552,12 @@ TOOL / GUARDRAIL / COMPACTION / HITL / INTERRUPT`。`RUN` 是一次 Run journal 
 `container / operation / infrastructure`，宽泛操作通过 `subtype` 细分
 （GUARDRAIL/HITL/MEMORY）；业务流阶段只投影 `operation` 角色。
 
+
+Web **Trace Diff** 页签和 `GET /api/v1/trace-diff?success_run_id=…&failed_run_id=…`
+在两条 Trace 上做只读对比：先检查 session/workflow/input/config 可比性，再对齐
+operation 阶段，给出共享前缀、结构分叉点、从失败传播链反推的候选因果分叉和证据
+`span_id/source_event_ids`。它不重放模型、工具或副作用。
+
 Web **Business Flows** 页签和 `GET /api/v1/business-flows` 在语义 Trace 上增加
 `Session → Business Flow → 业务阶段` 的可读视图：每个 Turn/Workflow 对应业务流，
 阶段映射到 LLM/TOOL/Guardrail/审批/检索/压缩等语义操作并保留 `span_id` 下钻；

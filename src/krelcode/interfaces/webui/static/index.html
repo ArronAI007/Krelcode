@@ -54,6 +54,7 @@
       <nav class="tabs">
         <button class="tab" data-tab="trace">Semantic Trace</button>
         <button class="tab" data-tab="business-flows">Business Flows</button>
+        <button class="tab" data-tab="trace-diff">Trace Diff</button>
         <button class="tab" data-tab="trace-tree">Trace Tree</button>
         <button class="tab" data-tab="health">Execution Health</button>
         <button class="tab active" data-tab="timeline">Live Timeline</button>
@@ -84,6 +85,21 @@
             <button id="refresh-business-flows" class="ghost" type="button">刷新</button>
           </div>
           <div id="business-flows" class="business-flows empty">选择 Run 查看业务流</div>
+        </article>
+      </section>
+
+      <section id="panel-trace-diff" class="panel">
+        <article class="card">
+          <div class="panel-toolbar">
+            <span class="card-title">Trace Diff · Success vs Failed · Divergence Analysis</span>
+          </div>
+          <div class="trace-diff-controls">
+            <label>成功 Run <select id="diff-success-run"></select></label>
+            <label>失败 Run <select id="diff-failed-run"></select></label>
+            <button id="compare-traces" class="ghost" type="button">对比</button>
+          </div>
+          <div id="trace-diff-summary" class="kv empty">选择成功与失败 Run 开始只读对比</div>
+          <div id="trace-diff-result" class="trace-diff empty"></div>
         </article>
       </section>
 

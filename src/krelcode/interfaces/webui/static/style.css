@@ -278,3 +278,28 @@ button { cursor: pointer; }
 .business-stage-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 8px; border-left: 2px solid rgba(122,167,255,.35); background: rgba(122,167,255,.04); border-radius: 0 5px 5px 0; }
 .business-stage-name { font-size: 12px; font-weight: 600; }
 .business-flow-actions { margin-top: 8px; display: flex; justify-content: flex-end; }
+
+
+/* Trace Diff / divergence analysis */
+.trace-diff-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 10px 0; }
+.trace-diff-controls label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.trace-diff-controls select { max-width: 320px; }
+.trace-diff { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.trace-diff-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.trace-diff-divergence { border: 1px solid rgba(255,107,129,.35); border-radius: 10px; padding: 12px; background: rgba(255,107,129,.05); }
+.trace-diff-reason { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.trace-diff-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.trace-diff-stage { border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 8px; background: rgba(255,255,255,.02); }
+.trace-diff-side-label { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.trace-diff-evidence { font-size: 10px; color: var(--muted); margin-top: 4px; }
+.trace-diff-propagation { border: 1px solid rgba(255,201,107,.25); border-radius: 10px; padding: 12px; background: rgba(255,201,107,.04); }
+.trace-diff-chain { margin-top: 6px; font-size: 11px; line-height: 1.6; }
+.trace-diff-alignments { display: flex; flex-direction: column; gap: 4px; }
+.trace-diff-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 5px 8px; border-radius: 6px; border-left: 2px solid rgba(255,255,255,.12); font-size: 11px; }
+.trace-diff-row.relation-match { opacity: .72; }
+.trace-diff-row.relation-changed { border-left-color: rgba(255,201,107,.65); background: rgba(255,201,107,.05); }
+.trace-diff-row.relation-only_success { border-left-color: rgba(103,232,184,.65); background: rgba(103,232,184,.04); }
+.trace-diff-row.relation-only_failed { border-left-color: rgba(255,107,129,.65); background: rgba(255,107,129,.04); }
+.trace-diff-row.divergent { box-shadow: 0 0 0 1px rgba(255,107,129,.55) inset; }
+.trace-diff-marker { font-size: 10px; color: var(--muted); }
+.trace-diff-left, .trace-diff-right { overflow-wrap: anywhere; }

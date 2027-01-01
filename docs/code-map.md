@@ -488,6 +488,16 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   business_flow_report()` 按 Session/Run 收集，`DashboardStore.business_flows()` +
   `GET /api/v1/business-flows` 暴露给 Web UI `Business Flows` 页签；OTel 同时导出
   `krelcode.semantic.role/subtype` 与 Session 关联属性 `gen_ai.conversation.id`。
+- Trace Diff / 分叉点分析：`contracts/agent_semantics.py` 提供 `TraceDiffStage /
+  TraceDiffPair / TraceDiffDivergence / TraceDiffComparability / TraceDiffReport`；
+  `observability/semantic_subagent.py::build_trace_diff_report()` 对齐两条语义
+  Trace 的 operation 阶段（SequenceMatcher + 阶段 key/参数 digest/状态差异），
+  输出共享前缀、结构分叉、从失败侧首个 failed/denied 操作 Span 的父链
+  `failure_propagation` 反推的候选因果分叉，并给出 span/event 证据；不改写事件或
+  重放副作用。`interfaces/webui/event_filters.py::trace_diff_report()` 按 Run 读取
+  manifest/events/outcome，`DashboardStore.trace_diff()` + `GET /api/v1/trace-diff`
+  暴露给 Web UI `Trace Diff` 页签；`observability/health_stats.py` 继续提供业务流
+  阶段解析（`semantic_subagent` 复用其 `_business_stage`）。
 
 ### Workspace inventory and rendering notes
 

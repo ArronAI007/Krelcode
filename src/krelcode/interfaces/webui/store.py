@@ -1,8 +1,6 @@
 """Read-only workspace store behind the Web UI API."""
 from __future__ import annotations
-
 from krelcode.core.layout import WorkspaceLayout
-
 import json
 import math
 import os
@@ -11,7 +9,6 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
-
 from krelcode.contracts.application import (
     ApplicationRequest,
     ApplicationRequestFactory,
@@ -34,7 +31,7 @@ from krelcode.observability.models import (
     log_records_from_event,
 )
 from krelcode.observability.semantic_trace import build_semantic_trace
-from .event_filters import business_flow_report
+from .event_filters import business_flow_report, trace_diff_report
 from krelcode.observability.execution_health import (
     build_execution_health,
     build_session_usage,
@@ -560,6 +557,9 @@ class DashboardStore:
         return business_flow_report(
             self, session_id=session_id,
             run_id=safe_run_id(run_id) if run_id else "")
+    def trace_diff(self, success_run_id: str, failed_run_id: str) -> dict[str, object]:
+        return trace_diff_report(self, success_run_id=safe_run_id(success_run_id),
+                                 failed_run_id=safe_run_id(failed_run_id))
     def execution_health(self, run_id: str) -> dict[str, object]:
         """Build a read-only health and efficiency projection for one run."""
         run_id = safe_run_id(run_id)

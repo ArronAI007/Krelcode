@@ -17,6 +17,7 @@ const state = {
   semanticTrace: null,
   businessFlows: null,
   businessFlowScope: "session",
+  traceDiff: null,
   traceTree: null,
   highlightTrace: "",
   health: null,
@@ -121,6 +122,195 @@ async function checkServer() {
     $("server-dot").classList.remove("online");
     showError(`Web Gateway 连接失败：${error.message}`);
   }
+}
+
+function populateTraceDiffRuns() {
+  const success = $("diff-success-run");
+  const failed = $("diff-failed-run");
+  if (!success || !failed) return;
+  const fill = (select, preferred) => {
+    const previous = select.value || preferred;
+    select.replaceChildren();
+    for (const run of state.runs) {
+      const option = make("option", "",
+        `${providerModelLabel(run.provider, run.model)} · ${shortId(run.run_id, 16)} · ${formatDate(run.started_at)}`);
+      option.value = run.run_id;
+      select.append(option);
+    }
+    if (previous && state.runs.some((run) => run.run_id === previous)) {
+      select.value = previous;
+    } else if (state.runs.length) {
+      select.value = state.runs[0].run_id;
+    }
+  };
+  const successPreferred = success.value || state.currentRunId || state.runs[0]?.run_id;
+  const failedPreferred = failed.value || state.runs.find((run) => run.run_id !== successPreferred)?.run_id || state.currentRunId;
+  fill(success, successPreferred);
+  fill(failed, failedPreferred);
+  if (success.value && success.value === failed.value && state.runs.length > 1) {
+    const other = state.runs.find((run) => run.run_id !== success.value);
+    if (other) failed.value = other.run_id;
+  }
+}
+
+async function loadTraceDiff() {
+  populateTraceDiffRuns();
+  const successId = $("diff-success-run")?.value || "";
+  const failedId = $("diff-failed-run")?.value || "";
+  const summary = $("trace-diff-summary");
+  const result = $("trace-diff-result");
+  if (!summary || !result) return;
+  if (!successId || !failedId) {
+    state.traceDiff = null;
+    summary.className = "kv empty";
+    summary.textContent = "请选择成功与失败 Run";
+    result.className = "trace-diff empty";
+    result.replaceChildren();
+    return;
+  }
+  if (successId === failedId) {
+    state.traceDiff = null;
+    summary.className = "kv empty";
+    summary.textContent = "成功 Run 和失败 Run 需要选择两个不同的条目";
+    result.className = "trace-diff empty";
+    result.replaceChildren();
+    return;
+  }
+  summary.className = "kv empty";
+  summary.textContent = "正在对比两条 Trace…";
+  result.className = "trace-diff empty";
+  result.replaceChildren();
+  try {
+    const payload = await fetchJSON(
+      `/api/v1/trace-diff?success_run_id=${encodeURIComponent(successId)}&failed_run_id=${encodeURIComponent(failedId)}`);
+    state.traceDiff = payload;
+    renderTraceDiff(payload);
+  } catch (error) {
+    state.lastError = `Trace Diff 加载失败：${error.message}`;
+    showError(state.lastError);
+    summary.className = "kv empty";
+    summary.textContent = state.lastError;
+  }
+}
+
+function renderTraceDiffStage(label, stage) {
+  const box = make("div", "trace-diff-stage");
+  box.append(make("div", "trace-diff-side-label", label));
+  if (!stage) {
+    box.append(make("div", "empty", "该侧无对应阶段"));
+    return box;
+  }
+  const row = make("div", "semantic-row");
+  row.append(
+    make("span", `semantic-kind kind-${String(stage.kind || "").toLowerCase()}`, stage.kind || "—"),
+    make("span", "semantic-name", stage.name || "—"),
+    make("span", `semantic-status status-${String(stage.status || "unknown").toLowerCase()}`, stage.status || "unknown"),
+  );
+  if (stage.duration_ms !== null && stage.duration_ms !== undefined) {
+    row.append(make("span", "semantic-duration", formatDuration(stage.duration_ms)));
+  }
+  box.append(row);
+  const detail = [stage.error || stage.output_summary || stage.input_summary, stage.subtype]
+    .filter(Boolean).join(" · ");
+  if (detail) box.append(make("div", "muted", detail));
+  if (stage.span_id) {
+    box.append(make("div", "trace-diff-evidence", `span ${shortId(stage.span_id, 30)}`));
+  }
+  return box;
+}
+
+function renderTraceDiff(payload) {
+  const summary = $("trace-diff-summary");
+  const root = $("trace-diff-result");
+  summary.replaceChildren();
+  root.replaceChildren();
+  if (!payload) {
+    summary.className = "kv empty";
+    summary.textContent = "暂无 Trace Diff 数据";
+    root.className = "trace-diff empty";
+    return;
+  }
+  const comp = payload.comparability || {};
+  summary.className = "kv";
+  const entries = [
+    ["Comparable", comp.comparable ? "yes" : "no"],
+    ["Same session", comp.same_session ? "yes" : "no"],
+    ["Same workflow", comp.same_workflow ? "yes" : "no"],
+    ["Same input", comp.same_input ? "yes" : "no"],
+    ["Success runtime", comp.success_status || "unknown"],
+    ["Failed runtime", comp.failed_status || "unknown"],
+    ["Success business", comp.success_business_status || "—"],
+    ["Failed business", comp.failed_business_status || "—"],
+    ["Warnings", (comp.warnings || []).join(" · ") || "none"],
+    ["Config differences", (comp.config_differences || []).join(" · ") || "none"],
+    ["Alignment", `${formatNumber((payload.alignments || []).length)} stages · ${formatNumber((payload.shared_prefix || []).length)} shared prefix`],
+  ];
+  for (const [label, value] of entries) {
+    summary.append(make("span", "key", label), make("span", "value", String(value)));
+  }
+  root.className = "trace-diff";
+  const actions = make("div", "trace-diff-actions");
+  for (const [label, runId] of [
+    ["查看成功 Run", payload.success_run_id],
+    ["查看失败 Run", payload.failed_run_id],
+  ]) {
+    if (!runId) continue;
+    const button = make("button", "ghost", label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      if (runId === state.currentRunId) switchTab("trace");
+      else selectRun(runId);
+    });
+    actions.append(button);
+  }
+  root.append(actions);
+
+  const divergence = payload.divergence;
+  if (divergence) {
+    const box = make("div", "trace-diff-divergence");
+    box.append(make("div", "card-title",
+      `分叉点 #${divergence.index} · ${divergence.type || "stage_diff"} · ${divergence.causal ? "causal" : "structural"} · confidence ${Number(divergence.confidence || 0).toFixed(2)}`));
+    if (divergence.reason) box.append(make("div", "trace-diff-reason", divergence.reason));
+    const sides = make("div", "trace-diff-sides");
+    sides.append(
+      renderTraceDiffStage("成功侧", divergence.success),
+      renderTraceDiffStage("失败侧", divergence.failed),
+    );
+    box.append(sides);
+    root.append(box);
+  } else {
+    root.append(make("div", "empty", "两条 Trace 没有可识别的分叉点"));
+  }
+
+  const propagation = payload.failure_propagation || [];
+  if (propagation.length) {
+    const box = make("div", "trace-diff-propagation");
+    box.append(make("div", "card-title", "Failure Propagation"));
+    box.append(make("div", "trace-diff-chain", propagation.map((stage) =>
+      `${stage.kind}${stage.subtype ? `:${stage.subtype}` : ""} ${stage.name} [${stage.status}]`).join(" → ")));
+    root.append(box);
+  }
+
+  const timeline = make("div", "trace-diff-alignments");
+  timeline.append(make("div", "card-title", "Aligned Stages"));
+  for (const pair of payload.alignments || []) {
+    const row = make("div", `trace-diff-row relation-${pair.relation}`);
+    if (divergence && pair.index === divergence.index) row.classList.add("divergent");
+    const marker = make("span", "trace-diff-marker",
+      divergence && pair.index === divergence.index ? "◆" : pair.relation);
+    const left = pair.success
+      ? `${pair.success.kind}${pair.success.subtype ? `:${pair.success.subtype}` : ""} · ${pair.success.name} [${pair.success.status}]`
+      : "—";
+    const right = pair.failed
+      ? `${pair.failed.kind}${pair.failed.subtype ? `:${pair.failed.subtype}` : ""} · ${pair.failed.name} [${pair.failed.status}]`
+      : "—";
+    row.append(marker, make("span", "trace-diff-left", left), make("span", "trace-diff-right", right));
+    if ((pair.reasons || []).length) {
+      row.title = pair.reasons.join("; ");
+    }
+    timeline.append(row);
+  }
+  root.append(timeline);
 }
 
 async function loadBusinessFlows() {
@@ -2219,6 +2409,9 @@ function switchTab(name) {
   if (name === "business-flows") {
     loadBusinessFlows();
   }
+  if (name === "trace-diff") {
+    loadTraceDiff();
+  }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
   }
@@ -2242,6 +2435,9 @@ function bindUI() {
   $("log-search")?.addEventListener("input", loadLogs);
   $("refresh-business-flows")?.addEventListener("click", loadBusinessFlows);
   $("business-flow-scope-filter")?.addEventListener("change", loadBusinessFlows);
+  $("compare-traces")?.addEventListener("click", loadTraceDiff);
+  $("diff-success-run")?.addEventListener("change", loadTraceDiff);
+  $("diff-failed-run")?.addEventListener("change", loadTraceDiff);
   $("save-profile").addEventListener("click", saveProfile);
   $("save-tool-policy").addEventListener("click", saveToolPolicy);
   $("rotate-role").addEventListener("click", rotateRole);

@@ -10,12 +10,14 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from krelcode.contracts.agent_semantics import BusinessFlow, BusinessFlowReport
 from krelcode.observability.health_stats import build_business_flow_report
+from krelcode.observability.semantic_subagent import build_trace_diff_report
 from krelcode.observability.semantic_trace import build_semantic_trace
 
 __all__ = [
     "business_flow_report",
     "filter_events",
     "group_traces",
+    "trace_diff_report",
     "trace_tree",
 ]
 
@@ -277,4 +279,80 @@ def business_flow_report(
         session_id=resolved_session,
         run_id=run_id,
         flows=tuple(flows),
+    ).to_dict()
+
+
+def _manifest_mapping(store: Any, run_id: str) -> dict[str, object] | None:
+    payload = store.get_run(run_id)
+    manifest = payload.get("manifest")
+    if not isinstance(manifest, Mapping):
+        return None
+    return {str(key): value for key, value in manifest.items()}
+
+
+def _event_task_id(events: Sequence[Any]) -> str:
+    for event in events:
+        if getattr(event, "name", "") != "run_started":
+            continue
+        payload = getattr(event, "payload", {})
+        if isinstance(payload, Mapping):
+            return str(payload.get("task_id") or "")
+    return ""
+
+
+def _business_outcome_status(
+    store: Any,
+    *,
+    trace_id: str,
+    task_id: str,
+) -> str:
+    matches = [
+        item for item in store.outcomes()
+        if (
+            (trace_id and item.trace_id == trace_id)
+            or (task_id and item.task_id == task_id)
+        )
+    ]
+    if not matches:
+        return ""
+    latest = max(matches, key=lambda item: (
+        item.recorded_at, item.outcome_id))
+    status = latest.status
+    return str(getattr(status, "value", status) or "")
+
+
+def trace_diff_report(
+    store: Any,
+    *,
+    success_run_id: str,
+    failed_run_id: str,
+) -> dict[str, Any]:
+    """Compare two persisted runs without replaying models/tools/side effects."""
+    if not success_run_id or not failed_run_id:
+        raise ValueError("trace-diff 需要 success_run_id 和 failed_run_id")
+    if success_run_id == failed_run_id:
+        raise ValueError("trace-diff 需要两个不同的 run_id")
+    success_events = tuple(
+        store.events_after(success_run_id, 0, limit=50_000))
+    failed_events = tuple(
+        store.events_after(failed_run_id, 0, limit=50_000))
+    success_trace = build_semantic_trace(success_events)
+    failed_trace = build_semantic_trace(failed_events)
+    return build_trace_diff_report(
+        success_trace,
+        failed_trace,
+        success_events=success_events,
+        failed_events=failed_events,
+        success_manifest=_manifest_mapping(store, success_run_id),
+        failed_manifest=_manifest_mapping(store, failed_run_id),
+        success_business_status=_business_outcome_status(
+            store,
+            trace_id=success_trace.trace_id,
+            task_id=_event_task_id(success_events),
+        ),
+        failed_business_status=_business_outcome_status(
+            store,
+            trace_id=failed_trace.trace_id,
+            task_id=_event_task_id(failed_events),
+        ),
     ).to_dict()

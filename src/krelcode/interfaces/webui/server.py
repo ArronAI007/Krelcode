@@ -122,17 +122,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             })
             payload = {**payload, "metrics": metrics, "live": live}
         return payload
-
     def _control_for(self, query: Mapping[str, list[str]]) -> object | None:
         del query
         return self.dashboard.control
-
     def do_GET(self) -> None:
         self._dispatch_get()
-
     def do_PUT(self) -> None:
         self._dispatch_put()
-
     def do_POST(self) -> None:
         self._dispatch_post()
 
@@ -377,6 +373,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/business-flows":
                 self._send_json(self.dashboard.store.business_flows(
                     session_id=_query_string(query, "session_id"), run_id=_query_string(query, "run_id")))
+                return
+            if path == "/api/v1/trace-diff":
+                self._send_json(self.dashboard.store.trace_diff(
+                    _query_string(query, "success_run_id"), _query_string(query, "failed_run_id")))
                 return
             if path == "/api/v1/reliability":
                 self._send_json(self.dashboard.store.reliability())
