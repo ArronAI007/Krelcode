@@ -959,6 +959,8 @@ async function loadMemoryOperations() {
   } else if (scope === "session" && state.currentRunId) {
     const run = state.runs.find((item) => item.run_id === state.currentRunId);
     if (run?.session_id) params.set("session_id", String(run.session_id));
+  } else if (scope === "all-user") {
+    params.set("include_user", "1");
   }
   const operation = $("memory-op-operation-filter")?.value || "";
   const memoryId = $("memory-op-memory-filter")?.value?.trim() || "";

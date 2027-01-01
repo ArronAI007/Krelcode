@@ -399,7 +399,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     trace_id=_query_string(query, "trace_id"), turn_id=_query_string(query, "turn_id"),
                     operation=_query_string(query, "operation"), action=_query_string(query, "action"),
                     memory_id=_query_string(query, "memory_id"), status=_query_string(query, "status"),
-                    order=_query_string(query, "order") or "desc", limit=_query_int(query, "limit", 500, 1, 2000)))
+                    order=_query_string(query, "order") or "desc", include_user=_query_string(query, "include_user") in {"1", "true", "yes"}, limit=_query_int(query, "limit", 500, 1, 2000)))
                 return
             if path == "/api/v1/logs":
                 self._send_json({"logs": self.dashboard.store.logs(

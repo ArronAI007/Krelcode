@@ -358,7 +358,10 @@ def test_blocked_write_is_recorded_as_first_class_failure(
         encoding="utf-8")
 
 
-def test_memory_operations_api_and_store_filters(tmp_path: Path) -> None:
+def test_memory_operations_api_and_store_filters(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     loop, store, recorder, _events = _loop_and_store(tmp_path)
     controller = SessionController(loop, workspace_root=tmp_path)
 
@@ -400,6 +403,38 @@ def test_memory_operations_api_and_store_filters(tmp_path: Path) -> None:
         trace_id=TRACE_ID, order="asc", limit=10)
     assert len(ordered["operations"]) <= 10
     assert ordered["order"] == "asc"
+
+    user_home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(user_home))
+    user_ledger = user_home / ".krelcode" / "memory" / "lineage.jsonl"
+    user_ledger.parent.mkdir(parents=True, exist_ok=True)
+    user_ledger.write_text(json.dumps({
+        "schema_version": 1,
+        "record_type": "memory_operation",
+        "event_id": "memlin-user-global",
+        "at": "2099-01-01T00:00:00+00:00",
+        "action": "added",
+        "operation": "write",
+        "subject_id": "user-memory-1",
+        "memory_id": "user-memory-1",
+        "scope": "user",
+        "source": "manual",
+        "trace_id": TRACE_ID,
+        "step": 1,
+        "metadata": {"status": "ok"},
+    }) + "\n", encoding="utf-8")
+    without_user = dashboard.memory_operations(operation="write")
+    assert all(
+        item.get("event_id") != "memlin-user-global"
+        for item in without_user["operations"]
+    )
+    with_user = dashboard.memory_operations(
+        operation="write", include_user=True)
+    assert any(
+        item.get("event_id") == "memlin-user-global"
+        for item in with_user["operations"]
+    )
+    assert with_user["filters"]["include_user"] is True
 
     server = DashboardHTTPServer(("127.0.0.1", 0), dashboard, "TOKEN")
     thread = threading.Thread(target=server.serve_forever, daemon=True)

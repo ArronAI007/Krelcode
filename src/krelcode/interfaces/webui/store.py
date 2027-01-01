@@ -558,8 +558,8 @@ class DashboardStore:
     def trace_diff(self, success_run_id: str, failed_run_id: str) -> dict[str, object]:
         return trace_diff_report(self, success_run_id=safe_run_id(success_run_id),
                                  failed_run_id=safe_run_id(failed_run_id))
-    def memory_operations(self, *, run_id: str = "", session_id: str = "", trace_id: str = "", turn_id: str = "", operation: str = "", action: str = "", memory_id: str = "", status: str = "", order: str = "desc", limit: int = 500) -> dict[str, object]:
-        return memory_operations_report(self.workspace_root, run_id=run_id, session_id=session_id, trace_id=trace_id, turn_id=turn_id, operation=operation, action=action, memory_id=memory_id, status=status, order=order, limit=limit)
+    def memory_operations(self, *, run_id: str = "", session_id: str = "", trace_id: str = "", turn_id: str = "", operation: str = "", action: str = "", memory_id: str = "", status: str = "", order: str = "desc", include_user: bool = False, limit: int = 500) -> dict[str, object]:
+        return memory_operations_report(self.workspace_root, run_id=run_id, session_id=session_id, trace_id=trace_id, turn_id=turn_id, operation=operation, action=action, memory_id=memory_id, status=status, order=order, include_user=include_user, limit=limit)
     def execution_health(self, run_id: str) -> dict[str, object]:
         """Build a read-only health and efficiency projection for one run."""
         run_id = safe_run_id(run_id)

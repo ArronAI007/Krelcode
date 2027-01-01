@@ -373,15 +373,25 @@ def memory_operations_report(
     status: str = "",
     order: str = "desc",
     limit: int = 500,
+    include_user: bool = False,
 ) -> dict[str, Any]:
     """Read-only filter over the dedicated memory operation ledger."""
-    path = WorkspaceLayout.for_workspace(workspace_root).memory / "lineage.jsonl"
+    paths = [
+        WorkspaceLayout.for_workspace(workspace_root).memory / "lineage.jsonl",
+    ]
+    if include_user:
+        paths.append(
+            WorkspaceLayout.for_workspace(Path.home()).memory
+            / "lineage.jsonl")
     records: list[dict[str, Any]] = []
-    if path.is_file():
+    seen_ids: set[str] = set()
+    for path in dict.fromkeys(paths):
+        if not path.is_file():
+            continue
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
-            lines = []
+            continue
         for line in lines:
             if not line.strip():
                 continue
@@ -389,8 +399,15 @@ def memory_operations_report(
                 raw = json.loads(line)
             except (TypeError, ValueError):
                 continue
-            if isinstance(raw, Mapping):
-                records.append({str(key): value for key, value in raw.items()})
+            if not isinstance(raw, Mapping):
+                continue
+            item = {str(key): value for key, value in raw.items()}
+            event_id = str(item.get("event_id") or "")
+            if event_id and event_id in seen_ids:
+                continue
+            if event_id:
+                seen_ids.add(event_id)
+            records.append(item)
     target_operation = operation.strip().lower()
     target_action = action.strip().lower()
     target_status = status.strip().lower()
@@ -492,6 +509,7 @@ def memory_operations_report(
             "action": action,
             "memory_id": memory_id,
             "status": status,
+            "include_user": bool(include_user),
         },
         "summary": {
             "by_operation": by_operation,
