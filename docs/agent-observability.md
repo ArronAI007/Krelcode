@@ -381,6 +381,9 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
 - **Business Flows**：独立标签页，按当前 Session 或当前 Run 展示
   `Session → Business Flow → 业务阶段` 视图，可下钻到语义 Trace；阶段保留原始
   `span_id`，默认取 LLM/TOOL/Guardrail/审批/检索/压缩等业务操作；
+- **Memory Ops**：独立标签页，只读查询独立 Memory operation ledger，按会话/Run/
+  operation/memory id/trace 过滤，展示 source、confidence、TTL、Trace/步骤上下文、
+  失败状态与 deletion manifest；不展示记忆正文；
 - **Trace Diff**：独立标签页，选择成功 Run 与失败 Run，展示可比性检查、共享前缀、
   结构/因果分叉点、阶段对齐和失败传播链；只读分析，不自动重放；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
@@ -427,6 +430,7 @@ GET /api/v1/runs/{run_id}/stream?after=N
 GET /api/v1/runs/{run_id}/trace
 GET /api/v1/runs/{run_id}/health
 GET /api/v1/business-flows?session_id=…&run_id=…
+GET /api/v1/memory-operations?run_id=…&session_id=…&trace_id=…&turn_id=…&operation=…&memory_id=…&status=…
 GET /api/v1/trace-diff?success_run_id=…&failed_run_id=…
 PUT /api/v1/runs/{run_id}/visible-output
 GET /api/v1/experiments/knobs

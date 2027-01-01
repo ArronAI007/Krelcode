@@ -18,6 +18,7 @@ const state = {
   businessFlows: null,
   businessFlowScope: "session",
   traceDiff: null,
+  memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
   health: null,
@@ -946,6 +947,97 @@ function renderToolExecutionBody(item) {
   return wrap;
 }
 
+async function loadMemoryOperations() {
+  const root = $("memory-operations");
+  if (!root) return;
+  const scope = $("memory-op-scope-filter")?.value || "session";
+  const params = new URLSearchParams();
+  if (scope === "session" && state.currentSessionId) {
+    params.set("session_id", state.currentSessionId);
+  } else if (scope === "run" && state.currentRunId) {
+    params.set("run_id", state.currentRunId);
+  } else if (scope === "session" && state.currentRunId) {
+    const run = state.runs.find((item) => item.run_id === state.currentRunId);
+    if (run?.session_id) params.set("session_id", String(run.session_id));
+  }
+  const operation = $("memory-op-operation-filter")?.value || "";
+  const memoryId = $("memory-op-memory-filter")?.value?.trim() || "";
+  const traceId = $("memory-op-trace-filter")?.value?.trim() || "";
+  const order = $("memory-op-order-filter")?.value || "desc";
+  if (operation) params.set("operation", operation);
+  if (memoryId) params.set("memory_id", memoryId);
+  if (traceId) params.set("trace_id", traceId);
+  params.set("order", order);
+  root.className = "memory-ops empty";
+  root.textContent = "正在加载 Memory 操作…";
+  try {
+    const payload = await fetchJSON(`/api/v1/memory-operations?${params.toString()}`);
+    state.memoryOperations = payload;
+    renderMemoryOperations(payload);
+  } catch (error) {
+    state.lastError = `Memory 操作加载失败：${error.message}`;
+    showError(state.lastError);
+    root.className = "memory-ops empty";
+    root.textContent = state.lastError;
+  }
+}
+
+function renderMemoryOperations(payload) {
+  const root = $("memory-operations");
+  const summary = $("memory-operations-summary");
+  if (!root || !summary) return;
+  const operations = payload && Array.isArray(payload.operations) ? payload.operations : [];
+  summary.className = "kv";
+  summary.replaceChildren(
+    make("span", "key", "Count"),
+    make("span", "value", `${formatNumber(payload?.count || 0)} / ${formatNumber(payload?.total || 0)}`),
+    make("span", "key", "Order"),
+    make("span", "value", payload?.order || "desc"),
+  );
+  if (!operations.length) {
+    root.className = "memory-ops empty";
+    root.textContent = "当前过滤条件下没有 Memory 操作";
+    return;
+  }
+  root.className = "memory-ops";
+  root.replaceChildren();
+  for (const op of operations) {
+    const row = make("div", "memory-op-row");
+    const head = make("div", "memory-op-head");
+    const status = String(op.status || "ok");
+    head.append(
+      make("span", "memory-op-time", String(op.at || "—")),
+      make("span", `semantic-status status-${status.toLowerCase()}`, status),
+      make("span", "memory-op-op", `${op.operation || "—"} · ${op.action || "—"}`),
+    );
+    row.append(head);
+    const ids = [
+      op.memory_id ? `memory ${shortId(op.memory_id, 24)}` : "",
+      op.candidate_id ? `candidate ${shortId(op.candidate_id, 24)}` : "",
+    ].filter(Boolean);
+    const meta = [
+      op.source ? `source ${op.source}` : "",
+      op.scope ? `scope ${op.scope}` : "",
+      op.confidence !== null && op.confidence !== undefined ? `confidence ${Number(op.confidence).toFixed(2)}` : "",
+      op.ttl_seconds !== null && op.ttl_seconds !== undefined ? `ttl ${formatDuration(Number(op.ttl_seconds) * 1000)}` : "",
+      op.read_kind ? `read ${op.read_kind}` : "",
+      op.result_count ? `result ${op.result_count}` : "",
+      op.trace_id ? `trace ${shortId(op.trace_id, 16)}` : "",
+      op.turn_id ? `turn ${shortId(op.turn_id, 18)}` : "",
+      op.step ? `step ${op.step}` : "",
+      op.session_id ? `session ${shortId(op.session_id, 14)}` : "",
+    ].filter(Boolean);
+    if (meta.length) row.append(make("div", "muted", meta.join(" · ")));
+    if (ids.length) row.append(make("div", "memory-op-ids", ids.join(" · ")));
+    const manifest = op.metadata?.deletion_manifest;
+    if (manifest && typeof manifest === "object") {
+      row.append(make("div", "memory-op-manifest",
+        `deletion ${manifest.deletion_id || "—"} · mode ${manifest.mode || "—"} · status ${manifest.status || "—"} · residual ${(manifest.residual_stores || []).join(", ") || "none"}`));
+    }
+    root.append(row);
+  }
+}
+
 async function loadLogs() {
   const summaryRoot = $("logs-summary");
   const listRoot = $("logs-list");
@@ -1462,6 +1554,9 @@ async function selectRun(runId, target = {}) {
     }
     if (document.getElementById("panel-business-flows")?.classList.contains("active")) {
       loadBusinessFlows();
+    }
+    if (document.getElementById("panel-memory-operations")?.classList.contains("active")) {
+      loadMemoryOperations();
     }
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
@@ -2409,6 +2504,9 @@ function switchTab(name) {
   if (name === "business-flows") {
     loadBusinessFlows();
   }
+  if (name === "memory-operations") {
+    loadMemoryOperations();
+  }
   if (name === "trace-diff") {
     loadTraceDiff();
   }
@@ -2435,6 +2533,12 @@ function bindUI() {
   $("log-search")?.addEventListener("input", loadLogs);
   $("refresh-business-flows")?.addEventListener("click", loadBusinessFlows);
   $("business-flow-scope-filter")?.addEventListener("change", loadBusinessFlows);
+  $("refresh-memory-ops")?.addEventListener("click", loadMemoryOperations);
+  $("memory-op-scope-filter")?.addEventListener("change", loadMemoryOperations);
+  $("memory-op-operation-filter")?.addEventListener("change", loadMemoryOperations);
+  $("memory-op-order-filter")?.addEventListener("change", loadMemoryOperations);
+  $("memory-op-memory-filter")?.addEventListener("change", loadMemoryOperations);
+  $("memory-op-trace-filter")?.addEventListener("change", loadMemoryOperations);
   $("compare-traces")?.addEventListener("click", loadTraceDiff);
   $("diff-success-run")?.addEventListener("change", loadTraceDiff);
   $("diff-failed-run")?.addEventListener("change", loadTraceDiff);
@@ -2514,6 +2618,7 @@ async function init() {
       loadCircuitBreakers();
     }
     if ($("panel-logs")?.classList.contains("active")) loadLogs();
+    if ($("panel-memory-operations")?.classList.contains("active")) loadMemoryOperations();
     if ($("panel-business-flows")?.classList.contains("active")) loadBusinessFlows();
   }, 15000);
 }

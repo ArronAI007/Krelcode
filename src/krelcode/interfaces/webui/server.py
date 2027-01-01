@@ -131,14 +131,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self._dispatch_put()
     def do_POST(self) -> None:
         self._dispatch_post()
-
     def do_OPTIONS(self) -> None:
         self.send_error(HTTPStatus.METHOD_NOT_ALLOWED)
-
     def log_message(self, format: str, *args: object) -> None:
         # Keep normal operation quiet; startup and explicit errors are enough.
         return
-
     def _dispatch_get(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path
@@ -396,6 +393,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/loop-depth":
                 self._send_json(self.dashboard.store.loop_depth())
                 return
+            if path == "/api/v1/memory-operations":
+                self._send_json(self.dashboard.store.memory_operations(
+                    run_id=_query_string(query, "run_id"), session_id=_query_string(query, "session_id"),
+                    trace_id=_query_string(query, "trace_id"), turn_id=_query_string(query, "turn_id"),
+                    operation=_query_string(query, "operation"), action=_query_string(query, "action"),
+                    memory_id=_query_string(query, "memory_id"), status=_query_string(query, "status"),
+                    order=_query_string(query, "order") or "desc", limit=_query_int(query, "limit", 500, 1, 2000)))
+                return
             if path == "/api/v1/logs":
                 self._send_json({"logs": self.dashboard.store.logs(
                     limit=_query_int(query, "limit", 500, 1, 2000),
@@ -602,7 +607,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not isinstance(raw, Mapping):
             raise ValueError("body must be an object")
         return raw
-
     def _stream_events(self, run_id: str, after: int) -> None:
         run_id = safe_run_id(run_id)
         self.send_response(HTTPStatus.OK)
@@ -646,7 +650,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 time.sleep(0.35)
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
-
     def _supplied_token(self, query: Mapping[str, Sequence[str]]) -> str:
         authorization = self.headers.get("Authorization", "")
         if authorization.startswith("Bearer "):
@@ -663,18 +666,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return morsel.value
         values = query.get("token") or ()
         return str(values[0]) if values else ""
-
     def _authorized(self, query: Mapping[str, Sequence[str]]) -> bool:
         supplied = self._supplied_token(query)
         return hmac.compare_digest(supplied, self.dashboard.token)
-
     def _query_token_valid(self, query: Mapping[str, Sequence[str]]) -> bool:
         """只在 URL 里带了正确 token 时才为真（cookie/header 不算）。"""
         values = query.get("token") or ()
         supplied = str(values[0]) if values else ""
         return bool(supplied) and hmac.compare_digest(
             supplied, self.dashboard.token)
-
     def _same_origin(self) -> bool:
         origin = self.headers.get("Origin")
         if not origin:

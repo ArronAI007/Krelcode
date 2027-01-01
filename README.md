@@ -553,6 +553,9 @@ TOOL / GUARDRAIL / COMPACTION / HITL / INTERRUPT`。`RUN` 是一次 Run journal 
 （GUARDRAIL/HITL/MEMORY）；业务流阶段只投影 `operation` 角色。
 
 
+Web **Memory Ops** 页签和 `GET /api/v1/memory-operations` 只读查询独立 Memory 操作
+ledger（读/写/删除/失败/治理、Trace/步骤上下文、confidence/TTL/deletion manifest，不含正文）。
+
 Web **Trace Diff** 页签和 `GET /api/v1/trace-diff?success_run_id=…&failed_run_id=…`
 在两条 Trace 上做只读对比：先检查 session/workflow/input/config 可比性，再对齐
 operation 阶段，给出共享前缀、结构分叉点、从失败传播链反推的候选因果分叉和证据

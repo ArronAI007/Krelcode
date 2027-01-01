@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import urllib.request
 from pathlib import Path
 
 from krelcode.core.context_events import MemoryWritten
@@ -13,6 +15,8 @@ from krelcode.decision.llm.providers.mock import MockProvider
 from krelcode.execution.safety.policy import AllowAllPolicy
 from krelcode.execution.safety.tool_context import ToolContext
 from krelcode.execution.tools.registry import ToolRegistry
+from krelcode.interfaces.webui.server import DashboardHTTPServer
+from krelcode.interfaces.webui.store import DashboardStore
 from krelcode.state.session.controller import SessionController
 from krelcode.state.session.memory import MemoryStore
 from krelcode.state.session.memory_lineage import (
@@ -345,3 +349,64 @@ def test_blocked_write_is_recorded_as_first_class_failure(
     assert failure.metadata["error_type"] == "MemoryTombstoneBlocked"
     assert "remember only once" not in (store.memory_dir / "lineage.jsonl").read_text(
         encoding="utf-8")
+
+
+def test_memory_operations_api_and_store_filters(tmp_path: Path) -> None:
+    loop, store, recorder, _events = _loop_and_store(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+
+    async def scenario() -> str:
+        with execution_trace_context(
+            trace_id=TRACE_ID,
+            span_id=SPAN_ID,
+            turn_id="turn-ops",
+            step=2,
+            session_id="session-ops",
+            task_id="task-ops",
+            source="memory_test",
+        ):
+            added = await controller.execute_command(
+                "/memory add ops ledger memory --scope project")
+            assert "已写入" in added.output[0]
+            entry = store.list(scopes=("project",))[0]
+            await controller.execute_command("/memory list project")
+            await controller.execute_command(f"/memory forget {entry.id}")
+            return entry.id
+
+    entry_id = asyncio.run(scenario())
+    dashboard = DashboardStore(tmp_path)
+    writes = dashboard.memory_operations(
+        session_id="session-ops", operation="write")
+    assert writes["total"] >= 1
+    assert writes["operations"][0]["operation"] == "write"
+    assert writes["operations"][0]["trace_id"] == TRACE_ID
+    assert writes["operations"][0]["turn_id"] == "turn-ops"
+    assert writes["metadata"]["content_free"] is True
+    reads = dashboard.memory_operations(
+        memory_id=entry_id, operation="read")
+    assert reads["total"] >= 1
+    assert reads["operations"][0]["read_kind"] == "command_list"
+    ordered = dashboard.memory_operations(
+        trace_id=TRACE_ID, order="asc", limit=10)
+    assert len(ordered["operations"]) <= 10
+    assert ordered["order"] == "asc"
+
+    server = DashboardHTTPServer(("127.0.0.1", 0), dashboard, "TOKEN")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with urllib.request.urlopen(
+            f"{base}/api/v1/memory-operations?session_id=session-ops"
+            f"&operation=delete&token=TOKEN",
+            timeout=5,
+        ) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert body["total"] >= 1
+        assert body["operations"][0]["operation"] == "delete"
+        assert body["operations"][0]["status"] == "ok"
+        assert body["metadata"]["read_only_projection"] is True
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)

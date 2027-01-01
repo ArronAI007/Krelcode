@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from krelcode.core.layout import WorkspaceLayout
 from krelcode.contracts.agent_semantics import BusinessFlow, BusinessFlowReport
 from krelcode.observability.health_stats import build_business_flow_report
 from krelcode.observability.semantic_subagent import build_trace_diff_report
@@ -17,6 +20,7 @@ __all__ = [
     "business_flow_report",
     "filter_events",
     "group_traces",
+    "memory_operations_report",
     "trace_diff_report",
     "trace_tree",
 ]
@@ -356,3 +360,112 @@ def trace_diff_report(
             task_id=_event_task_id(failed_events),
         ),
     ).to_dict()
+def memory_operations_report(
+    workspace_root: Path | str,
+    *,
+    run_id: str = "",
+    session_id: str = "",
+    trace_id: str = "",
+    turn_id: str = "",
+    operation: str = "",
+    action: str = "",
+    memory_id: str = "",
+    status: str = "",
+    order: str = "desc",
+    limit: int = 500,
+) -> dict[str, Any]:
+    """Read-only filter over the dedicated memory operation ledger."""
+    path = WorkspaceLayout.for_workspace(workspace_root).memory / "lineage.jsonl"
+    records: list[dict[str, Any]] = []
+    if path.is_file():
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                raw = json.loads(line)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(raw, Mapping):
+                records.append({str(key): value for key, value in raw.items()})
+    target_operation = operation.strip().lower()
+    target_action = action.strip().lower()
+    target_status = status.strip().lower()
+    target_memory = memory_id.strip()
+    filtered: list[dict[str, Any]] = []
+    for record in records:
+        metadata = record.get("metadata")
+        metadata_map = metadata if isinstance(metadata, Mapping) else {}
+        record_action = str(record.get("action") or "")
+        record_status = str(
+            metadata_map.get("status")
+            or (
+                "failed" if record_action.endswith("_failed")
+                else "blocked" if record_action.endswith("_blocked")
+                else "ok"
+            )
+        )
+        record["status"] = record_status
+        if run_id and str(record.get("run_id") or "") != run_id:
+            continue
+        if session_id and str(record.get("session_id") or "") != session_id:
+            continue
+        if trace_id and str(record.get("trace_id") or "") != trace_id:
+            continue
+        if turn_id and str(record.get("turn_id") or "") != turn_id:
+            continue
+        if target_operation and str(record.get("operation") or "").lower() != target_operation:
+            continue
+        if target_action and record_action.lower() != target_action:
+            continue
+        if target_status and record_status.lower() != target_status:
+            continue
+        if target_memory:
+            related = record.get("related_ids")
+            related_values = (
+                {str(item) for item in related}
+                if isinstance(related, (list, tuple)) else set()
+            )
+            if not (
+                str(record.get("memory_id") or "") == target_memory
+                or str(record.get("subject_id") or "") == target_memory
+                or str(record.get("candidate_id") or "") == target_memory
+                or target_memory in related_values
+            ):
+                continue
+        filtered.append(record)
+    reverse = str(order or "desc").strip().lower() != "asc"
+    filtered.sort(
+        key=lambda item: (
+            str(item.get("at") or ""), str(item.get("event_id") or "")),
+        reverse=reverse,
+    )
+    capped = max(1, min(int(limit), 2_000))
+    selected = filtered[:capped]
+    return {
+        "operations": selected,
+        "count": len(selected),
+        "total": len(filtered),
+        "limit": capped,
+        "order": "desc" if reverse else "asc",
+        "filters": {
+            "run_id": run_id,
+            "session_id": session_id,
+            "trace_id": trace_id,
+            "turn_id": turn_id,
+            "operation": operation,
+            "action": action,
+            "memory_id": memory_id,
+            "status": status,
+        },
+        "metadata": {
+            "read_only_projection": True,
+            "source": "memory_operation_ledger",
+            "record_type": "memory_operation",
+            "schema_version": 1,
+            "content_free": True,
+        },
+    }

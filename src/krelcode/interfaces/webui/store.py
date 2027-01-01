@@ -31,7 +31,7 @@ from krelcode.observability.models import (
     log_records_from_event,
 )
 from krelcode.observability.semantic_trace import build_semantic_trace
-from .event_filters import business_flow_report, trace_diff_report
+from .event_filters import business_flow_report, memory_operations_report, trace_diff_report
 from krelcode.observability.execution_health import (
     build_execution_health,
     build_session_usage,
@@ -60,8 +60,6 @@ from krelcode.contracts.cost_governance import TokenUsageRecord
 from krelcode.contracts.observability_metrics import LogRecord
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.audit import AuditEntityQuery
-
-
 class AuditRecordReaderPort:
     """Read-only audit evidence source injected by composition.
 
@@ -560,6 +558,8 @@ class DashboardStore:
     def trace_diff(self, success_run_id: str, failed_run_id: str) -> dict[str, object]:
         return trace_diff_report(self, success_run_id=safe_run_id(success_run_id),
                                  failed_run_id=safe_run_id(failed_run_id))
+    def memory_operations(self, *, run_id: str = "", session_id: str = "", trace_id: str = "", turn_id: str = "", operation: str = "", action: str = "", memory_id: str = "", status: str = "", order: str = "desc", limit: int = 500) -> dict[str, object]:
+        return memory_operations_report(self.workspace_root, run_id=run_id, session_id=session_id, trace_id=trace_id, turn_id=turn_id, operation=operation, action=action, memory_id=memory_id, status=status, order=order, limit=limit)
     def execution_health(self, run_id: str) -> dict[str, object]:
         """Build a read-only health and efficiency projection for one run."""
         run_id = safe_run_id(run_id)

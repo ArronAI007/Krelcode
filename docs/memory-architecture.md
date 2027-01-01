@@ -714,7 +714,10 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
 - 作用：把候选、写入、召回、pin 以及后续治理动作串起来；`/memory trace <id>` 读取
   它展示完整链路，`trace()` 也匹配 read 记录的 `related_ids`；
 - 指标：`index_latency_ms`（权威 JSONL 变更 → 元数据索引与 Markdown 视图刷新完成）与
-  revoke/delete 可见性延迟都进入 `/memory metrics` 的 P50/P95/P99/max 统计。
+  revoke/delete 可见性延迟都进入 `/memory metrics` 的 P50/P95/P99/max 统计；
+- 查询：`DashboardStore.memory_operations()` / `GET /api/v1/memory-operations`
+  只读过滤 ledger（run/session/trace/turn/operation/action/memory_id/status），Web UI
+  `Memory Ops` 页签展示内容无关操作记录与 deletion manifest。
 
 ### 9.3 `/context` 与 TUI
 
