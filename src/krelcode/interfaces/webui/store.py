@@ -9,10 +9,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
-from krelcode.contracts.application import (
-    ApplicationRequest,
-    ApplicationRequestFactory,
-)
+from krelcode.contracts.application import ApplicationRequest, ApplicationRequestFactory
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.agent_semantics import AgentSemanticTrace
 from krelcode.contracts.execution_health import (
@@ -30,6 +27,7 @@ from krelcode.observability.models import (
     RunManifest,
     log_records_from_event,
 )
+from krelcode.observability.health_stats import build_span_health_report
 from krelcode.observability.semantic_trace import build_semantic_trace
 from .event_filters import business_flow_report, memory_operations_report, trace_diff_report
 from krelcode.observability.execution_health import (
@@ -551,6 +549,9 @@ class DashboardStore:
         run_id = safe_run_id(run_id)
         events = self.events_after(run_id, 0, limit=50_000)
         return build_semantic_trace(events).to_dict()
+    def span_health(self, run_id: str) -> dict[str, object]:
+        events = self.events_after(safe_run_id(run_id), 0, limit=50_000)
+        return build_span_health_report(build_semantic_trace(events), events=events)
     def business_flows(self, *, session_id: str = "", run_id: str = "") -> dict[str, object]:
         return business_flow_report(
             self, session_id=session_id,

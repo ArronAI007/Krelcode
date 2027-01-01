@@ -475,6 +475,66 @@ class BusinessFlowReport:
 
 
 @dataclass(frozen=True)
+class SpanHealthScore:
+    """Derived, explainable health score for one canonical semantic span."""
+
+    span_id: str
+    kind: str
+    name: str
+    status: str = "unknown"
+    score: float = 0.0
+    grade: str = "critical"
+    severity: str = "critical"
+    dimensions: Mapping[str, float] = field(default_factory=dict)
+    penalties: tuple[Mapping[str, object], ...] = ()
+    flags: tuple[str, ...] = ()
+    coverage: str = "full"
+    policy_version: str = "span-health-v1"
+
+    def __post_init__(self) -> None:
+        for name in (
+            "span_id", "kind", "name", "status", "grade",
+            "severity", "coverage", "policy_version",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "score", max(0.0, min(100.0, float(self.score))))
+        object.__setattr__(self, "dimensions", MappingProxyType({
+            str(key): max(0.0, min(100.0, float(value)))
+            for key, value in dict(self.dimensions).items()
+        }))
+        object.__setattr__(self, "penalties", tuple(
+            MappingProxyType(dict(item))
+            for item in self.penalties if isinstance(item, Mapping)
+        ))
+        object.__setattr__(
+            self, "flags", tuple(dict.fromkeys(
+                str(item).strip() for item in self.flags if str(item).strip())))
+        if self.coverage not in {"full", "partial", "missing"}:
+            object.__setattr__(self, "coverage", "partial")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "span_id": self.span_id,
+            "kind": self.kind,
+            "name": self.name,
+            "status": self.status,
+            "score": round(self.score, 1),
+            "grade": self.grade,
+            "severity": self.severity,
+            "dimensions": {
+                key: round(value, 1)
+                for key, value in self.dimensions.items()
+            },
+            "penalties": [dict(item) for item in self.penalties],
+            "flags": list(self.flags),
+            "coverage": self.coverage,
+            "policy_version": self.policy_version,
+        }
+
+
+@dataclass(frozen=True)
 class TraceDiffStage:
     """Comparable stage/evidence extracted from one semantic trace."""
 
@@ -716,6 +776,7 @@ __all__ = [
     "BusinessFlowReport",
     "BusinessFlowStage",
     "CONTAINER_SPAN_KINDS",
+    "SpanHealthScore",
     "TraceDiffComparability",
     "TraceDiffDivergence",
     "TraceDiffPair",

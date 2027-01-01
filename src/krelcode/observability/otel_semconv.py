@@ -148,7 +148,7 @@ class OTelSemanticMapper:
         ).hexdigest()
         return MappingProxyType(payload)
 
-    def map_span(self, span: AgentSemanticSpan) -> Mapping[str, object]:
+    def map_span(self, span: AgentSemanticSpan, health: Mapping[str, object] | None = None) -> Mapping[str, object]:
         kind = AgentSemanticKind(span.kind)
         name = {
             AgentSemanticKind.RUN: "run",
@@ -175,6 +175,14 @@ class OTelSemanticMapper:
         }
         if span.subtype:
             attributes["krelcode.semantic.subtype"] = span.subtype
+        if isinstance(health, Mapping):
+            for key, attr in (
+                ("score", "health_score"), ("grade", "health_grade"),
+                ("severity", "health_severity"),
+            ):
+                value = health.get(key)
+                if value not in (None, ""):
+                    attributes[f"krelcode.semantic.{attr}"] = str(value)
         for key in ("agent_id", "agent_role", "model", "provider", "tool_name"):
             value = span.attributes.get(key)
             if value not in (None, ""):

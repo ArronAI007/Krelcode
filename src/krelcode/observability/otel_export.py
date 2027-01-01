@@ -26,6 +26,7 @@ from ..contracts.observability_metrics import (
     MetricObservation,
 )
 from .models import EventEnvelope, RunManifest
+from .health_stats import build_span_health_report
 from .otel_semconv import (
     OTEL_GENAI_MAPPING_VERSION,
     OTelMappedMetric,
@@ -356,9 +357,12 @@ class _SdkOTelBackend:
         )
         mapper = OTelSemanticMapper()
         contexts: dict[str, Any] = {}
+        health_by_span = build_span_health_report(trace).get("by_span_id")
         with self._lock:
             for span in _ordered_spans(trace):
-                mapped = mapper.map_span(span)
+                health = (health_by_span.get(span.span_id)
+                          if isinstance(health_by_span, Mapping) else None)
+                mapped = mapper.map_span(span, health=health)
                 mapped_attributes = mapped.get("attributes")
                 attributes: dict[str, Any] = {
                     "krelcode.semantic.span_id": span.span_id,

@@ -304,6 +304,35 @@ API：`GET /api/v1/trace-diff?success_run_id=…&failed_run_id=…`；
 Web UI 的 **Trace Diff** 页签提供成功/失败 Run 选择、可比性摘要、分叉点高亮、
 对齐阶段列表和失败传播链。
 
+### Span 级健康分数（Span Health Score）
+
+Execution Health 的 `kind_health` 是类型级统计；Span Health Score 则把分数下钻到每个
+语义 Span，并作为**独立只读投影**输出（不写回 `AgentSemanticSpan` 事实字段）：
+
+- 统一协议：`score` 0–100，按类型维度加权平均；`grade`：`healthy >= 85`、
+  `warning >= 60`、`degraded >= 30`、`critical < 30`；
+- 只有 `role=operation` 的 Span 计算自身分；`RUN / ENTRY / AGENT / WORKFLOW / STEP`
+  容器 Span 由子节点递归聚合：`min_child*0.50 + avg_child*0.25 +
+  (100-failure_ratio*100)*0.15 + (100-retry_ratio*100)*0.10`，且结果不超过
+  `min_child + 5`；终态 failed 容器 ≤35、cancelled ≤55；
+- 维度按类型区分：LLM（outcome/latency/retry/usage/response）、TOOL（outcome/safety/
+  latency/retry/evidence）、RETRIEVAL（outcome/evidence/relevance/latency/index_health）、
+  MEMORY（outcome/policy/metadata/latency/integrity）、GUARDRAIL（outcome/policy/
+  evidence/latency）、HITL（outcome/wait_time/evidence/consumption）、COMPACTION
+  （outcome/compression/preservation/latency）、INTERRUPT / INFRASTRUCTURE；
+- 策略语义分离：Guardrail `denied` 代表策略生效（高分，带 `policy_denied` flag，不当作
+  失败传播源）；审批拒绝/等待按 HITL 规则处理；空检索、压缩变差、上下文截断、
+  side effect `unknown` 等以显式维度扣分与 flag 表达；HITL 等待不计入 TOOL/LLM 延迟；
+- 延迟按同 Trace 同类型（TOOL 按工具名、LLM 按模型）P95 归一化，样本不足时回退静态
+  基线；缺时间戳/usage/证据时标记 `coverage=partial`；
+- 输出字段：`score/grade/severity/dimensions/penalties/flags/coverage/policy_version`；
+  `first_failure` 强制 critical，`on_propagation_chain` 只标记传播链；
+  `policy_version="span-health-v1"`；
+- API：`GET /api/v1/runs/{run_id}/span-health` 返回 `spans/by_span_id/worst_spans/
+  summary/metadata`；Web UI Semantic Trace 显示分数徽章，Execution Health 增加
+  `Worst Spans` 列表；OTel Span 属性导出 `krelcode.semantic.health_score/health_grade/
+  health_severity`。
+
 ### Memory 操作可观测性（第一类公民）
 
 Memory 的读、写、删除不依赖普通日志，而是进入独立的
@@ -398,7 +427,7 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
   不展示记忆正文；
 - **Trace Diff**：独立标签页，选择成功 Run 与失败 Run，展示可比性检查、共享前缀、
   结构/因果分叉点、阶段对齐和失败传播链；只读分析，不自动重放；
-- **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
+- **Execution Health**：Span 健康分布、Span Health Score 与 Worst Spans、首次失败与传播路径、最终运行/业务结果、
   用户可见首输出、TPOT/吞吐、Run/Agent/Session Token 与成本、重复工具和失败等
   可行动效率信号；
 - **Context Inspector**：token 分布、stable/dynamic、cache hash、cache breakpoint、

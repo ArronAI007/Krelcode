@@ -15,6 +15,7 @@ const state = {
   profile: null,
   channel: null,
   semanticTrace: null,
+  spanHealth: null,
   businessFlows: null,
   businessFlowScope: "session",
   traceDiff: null,
@@ -1587,11 +1588,12 @@ async function selectRun(runId, target = {}) {
     state.eventSource = null;
   }
   try {
-    const [runPayload, eventPayload, tracePayload, healthPayload] = await Promise.all([
+    const [runPayload, eventPayload, tracePayload, healthPayload, spanHealthPayload] = await Promise.all([
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}`),
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/events?after=0&limit=50000`),
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/trace`),
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/health`),
+      fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/span-health`),
     ]);
     renderRunHeader(runPayload);
     state.currentSessionId = String(
@@ -1608,10 +1610,11 @@ async function selectRun(runId, target = {}) {
     if (document.getElementById("panel-memory-operations")?.classList.contains("active")) {
       loadMemoryOperations();
     }
+    state.spanHealth = spanHealthPayload;
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
     state.health = healthPayload;
-    renderHealth(healthPayload);
+    renderHealth(healthPayload, spanHealthPayload);
     for (const event of eventPayload.events || []) appendEvent(event, false);
     renderTimeline();
     renderContext();
@@ -1729,10 +1732,11 @@ function renderSemanticTrace(trace) {
     return;
   }
   root.className = "semantic-trace";
-  for (const node of tree) root.append(renderSemanticNode(node, 0));
+  const scores = state.spanHealth?.by_span_id || {};
+  for (const node of tree) root.append(renderSemanticNode(node, 0, scores));
 }
 
-function renderHealth(health) {
+function renderHealth(health, spanHealth = state.spanHealth) {
   const result = health.result || {};
   const failure = result.first_failure || {};
   const resultRoot = $("health-result");
@@ -1823,25 +1827,56 @@ function renderHealth(health) {
   if (!kinds.length) {
     kindsRoot.className = "mini-events empty";
     kindsRoot.textContent = "暂无语义 Span";
+  } else {
+    kindsRoot.className = "mini-events";
+    for (const item of kinds) {
+      kindsRoot.append(make(
+        "div",
+        "mini-event",
+        `${item.kind}${item.role ? ` (${item.role})` : ""} · ${item.span_count} spans · failed ${item.failed_count} · denied ${item.denied_count} · timeout ${item.timeout_count} · p50 ${formatDuration(item.duration_p50_ms)} · p95 ${formatDuration(item.duration_p95_ms)} · p99 ${formatDuration(item.duration_p99_ms)}`,
+      ));
+    }
+  }
+  const worstRoot = $("health-worst-spans");
+  if (!worstRoot) return;
+  const worst = spanHealth?.worst_spans || [];
+  worstRoot.replaceChildren();
+  if (!worst.length) {
+    worstRoot.className = "mini-events empty";
+    worstRoot.textContent = "暂无 Span 健康分数";
     return;
   }
-  kindsRoot.className = "mini-events";
-  for (const item of kinds) {
-    kindsRoot.append(make(
-      "div",
-      "mini-event",
-      `${item.kind}${item.role ? ` (${item.role})` : ""} · ${item.span_count} spans · failed ${item.failed_count} · denied ${item.denied_count} · timeout ${item.timeout_count} · p50 ${formatDuration(item.duration_p50_ms)} · p95 ${formatDuration(item.duration_p95_ms)} · p99 ${formatDuration(item.duration_p99_ms)}`,
-    ));
+  worstRoot.className = "mini-events";
+  for (const item of worst) {
+    const row = make("div", "mini-event");
+    row.append(
+      make("span", `semantic-health health-${item.grade || "healthy"}`, `${Number(item.score).toFixed(1)} · ${item.grade || "unknown"}`),
+      make("span", "semantic-name", ` ${item.kind} · ${item.name || item.span_id}`),
+    );
+    const reasons = (item.penalties || []).map((p) => p.code).concat(item.flags || []);
+    if (reasons.length) row.title = reasons.join(", ");
+    worstRoot.append(row);
   }
 }
 
-function renderSemanticNode(node, depth) {
+function renderSemanticNode(node, depth, scores = state.spanHealth?.by_span_id || {}) {
   const box = make("div", "semantic-node");
   box.style.setProperty("--depth", String(depth));
   const row = make("div", "semantic-row");
   row.append(make("span", `semantic-kind kind-${String(node.kind || "").toLowerCase()}`, node.kind || "—"));
   row.append(make("span", "semantic-name", node.name || "—"));
   row.append(make("span", `semantic-status status-${String(node.status || "unknown").toLowerCase()}`, node.status || "unknown"));
+  const score = scores[node.span_id];
+  if (score) {
+    const badge = make(
+      "span",
+      `semantic-health health-${score.grade || "healthy"}`,
+      `${Number(score.score).toFixed(1)} ${score.grade || ""}`.trim(),
+    );
+    const explain = (score.penalties || []).map((item) => `${item.code} (-${item.deduction})`).concat(score.flags || []);
+    badge.title = explain.length ? explain.join(" · ") : `coverage: ${score.coverage || "full"}`;
+    row.append(badge);
+  }
   if (node.duration_ms !== null && node.duration_ms !== undefined) {
     row.append(make("span", "semantic-duration", formatDuration(node.duration_ms)));
   }
@@ -1851,7 +1886,7 @@ function renderSemanticNode(node, depth) {
   if (detail) row.append(make("span", "semantic-detail", String(detail)));
   box.append(row);
   for (const child of node.children || []) {
-    box.append(renderSemanticNode(child, depth + 1));
+    box.append(renderSemanticNode(child, depth + 1, scores));
   }
   return box;
 }

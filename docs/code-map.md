@@ -499,6 +499,14 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   暴露给 Web UI `Trace Diff` 页签；`observability/health_stats.py` 继续提供业务流
   阶段解析（`semantic_subagent` 复用其 `_business_stage`）。
 
+- Span Health Score：`contracts/agent_semantics.py` 提供只读 DTO `SpanHealthScore`；
+  `observability/health_stats.py::build_span_health_report()` 按 Span 类型维度权重、
+  延迟 P95 归一化与容器递归聚合（`min_child+5` 上限）计算 0–100 分数、grade/severity、
+  penalties/flags/coverage（`policy_version="span-health-v1"`），Guardrail deny、
+  HITL 等待、Memory 删除完整性、side effect unknown 等策略语义独立处理。
+  `DashboardStore.span_health()` + `GET /api/v1/runs/{run_id}/span-health` 暴露给
+  Web UI Semantic Trace 徽章与 Execution Health `Worst Spans`；OTel `map_span()`
+  导出 `krelcode.semantic.health_score/health_grade/health_severity`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
