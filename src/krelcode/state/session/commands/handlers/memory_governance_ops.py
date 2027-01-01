@@ -248,11 +248,20 @@ async def forget_result(
     mode = "hard_delete"
     dry_run = False
     reason = ""
+    scrub_flag: bool | None = None
     index = 1
     while index < len(tokens):
         token = tokens[index]
         if token == "--dry-run":
             dry_run = True
+            index += 1
+            continue
+        if token == "--scrub-residuals":
+            scrub_flag = True
+            index += 1
+            continue
+        if token == "--no-scrub-residuals":
+            scrub_flag = False
             index += 1
             continue
         if token in {"--mode", "--reason"} and index + 1 < len(tokens):
@@ -283,6 +292,7 @@ async def forget_result(
             entry_id,
             mode=mode,
             dry_run=dry_run,
+            scrub_residuals=scrub_flag,
             reason=reason or (
                 "user forget" if operation == "forget" else "user remove"),
         )
@@ -303,11 +313,36 @@ async def forget_result(
     )
     manifest = dict(raw_manifest) if isinstance(raw_manifest, Mapping) else {}
     if dry_run:
+        raw_purge = manifest.get("purge")
+        purge = raw_purge if isinstance(raw_purge, Mapping) else {}
+        scan = manifest.get("residual_scan")
+        scan = scan if isinstance(scan, Mapping) else {}
+        affected = manifest.get("affected_ids")
+        affected_ids = (
+            [str(item) for item in affected]
+            if isinstance(affected, (list, tuple)) else []
+        )
         lines = [
             f"  [memory] dry-run: 将删除 {entry_id}",
-            f"  mode={mode} · affected={len(manifest.get('affected_ids') or ())}"
-            f" · status={manifest.get('status', 'planned')}",
+            f"  mode={mode} · affected={len(affected_ids)}"
+            f" · status={manifest.get('status', 'planned')}"
+            f" · scrub_residuals={manifest.get('scrub_residuals')}",
         ]
+        if affected_ids:
+            lines.append(
+                "  cascade: " + ", ".join(affected_ids[:16])
+                + (f" … +{len(affected_ids) - 16}"
+                   if len(affected_ids) > 16 else ""))
+        lines.append(
+            f"  purge: candidates={purge.get('candidates_removed', 0)}"
+            f" dream={purge.get('dream_redacted', 0)}"
+            f" exports={purge.get('exports_redacted', 0)}"
+            f" backups={purge.get('backup_records_removed', 0)}")
+        lines.append(
+            f"  residual_scan: scanned={scan.get('scanned_files', 0)}"
+            f" hit_files={scan.get('hit_files', 0)}"
+            f" hits={scan.get('hits', 0)}"
+            f" scrubbed_files={scan.get('scrubbed_files', 0)}")
         return ok(*lines)
     if mode == "quarantine":
         if not report.quarantined_ids:
@@ -372,6 +407,12 @@ async def forget_result(
     if isinstance(residual, (list, tuple)) and residual:
         extras.append(
             "residual: " + ", ".join(str(item) for item in residual))
+    scan = manifest.get("residual_scan")
+    if isinstance(scan, Mapping):
+        extras.append(
+            f"residual_scan: hit_files={scan.get('hit_files', 0)}"
+            f" hits={scan.get('hits', 0)}"
+            f" scrubbed_files={scan.get('scrubbed_files', 0)}")
     return ok(f"  [memory] 已删除: {removed.id}", *extras)
 
 

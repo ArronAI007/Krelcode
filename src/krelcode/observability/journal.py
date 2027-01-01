@@ -625,6 +625,29 @@ class ObservabilitySink:
             "krelcode.observability.sequence_gaps", {})
         self._note_drop(reason)
 
+    def record_memory_operation(
+        self,
+        *,
+        operation: str,
+        outcome: str = "ok",
+    ) -> None:
+        normalized = str(operation or "").strip().lower()
+        metric = {
+            "read": "krelcode.memory.operations.read",
+            "delete": "krelcode.memory.operations.delete",
+        }.get(normalized, "krelcode.memory.operations.write")
+        outcome_value = str(outcome or "ok").strip().lower() or "ok"
+        self._record_metric(metric, {"outcome": outcome_value})
+        if outcome_value in {
+            "failed", "blocked", "partial",
+            "write_failed", "write_blocked",
+            "delete_failed", "delete_blocked",
+        } or outcome_value.endswith(("_failed", "_blocked")):
+            self._record_metric(
+                "krelcode.memory.operations.failures",
+                {"outcome": outcome_value},
+            )
+
     def _record_metric(
         self,
         name: str,

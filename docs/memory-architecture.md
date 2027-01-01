@@ -477,13 +477,19 @@ ID 支持完整值或唯一后缀。`add` 的默认值是 `project` 作用域与
   affected_ids / removed_ids / quarantined_ids / tombstone_ids / purge /
   residual_stores`；
 - 硬删除时 `purge_memory_artifacts()` 尽力清理：
+  - 会话历史 `.krelcode/sessions/*.jsonl` 与 context checkpoint `.json`/`.jsonl`：
+    默认扫描并报告 `residual_scan`（scanned/hit_files/hits）；只有显式
+    `--scrub-residuals` 或 `[memory].scrub_residuals_on_delete=true` 才递归
+    redact 精确命中并计数 `scrubbed_files`；workspace snapshot 仍列为 residual；
   - `.krelcode/exports/memory-*.md`（正文替换为 `[REDACTED: memory forgotten]`）；
   - `.krelcode/memory/candidates.jsonl`（匹配候选删除/脱敏）；
   - `.krelcode/memory/dream.jsonl`（proposal 文本脱敏，保留 ID/状态）；
   - project/user `entries.jsonl.bak-*`（匹配记录移除）；
   - 会话历史、context checkpoint、workspace snapshot 不自动改写，明确列入
     `residual_stores`，避免把“Memory Store 删除”误报为全系统擦除；
-- `/memory forget <id> [--mode ...] [--dry-run] [--reason ...]` 与
+- `--dry-run` 返回 `cascade`（affected IDs）、`purge` 预测与 `residual_scan`
+  预测（不修改任何文件，不写 tombstone）；
+- `/memory forget <id> [--mode ...] [--dry-run] [--scrub-residuals] [--reason ...]` 与
   `/memory reap [...]` 提供 CLI 入口；删除/隔离事件携带 manifest 进入独立
   Memory operation ledger；
 - 删除失败/部分 residual purge 错误保留在 `manifest.purge.errors` 与

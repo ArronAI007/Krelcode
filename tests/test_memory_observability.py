@@ -8,8 +8,11 @@ import threading
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 from krelcode.core.context_events import MemoryWritten
 from krelcode.core.events import EventBus, RunFinished
+from krelcode.core.redact import SecretRedactor
 from krelcode.core.trace_spans import execution_trace_context
 from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.decision.llm.providers.mock import MockProvider
@@ -19,7 +22,8 @@ from krelcode.execution.tools.registry import ToolRegistry
 from krelcode.interfaces.webui.server import DashboardHTTPServer
 from krelcode.interfaces.webui.store import DashboardStore
 from krelcode.state.session.controller import SessionController
-from krelcode.state.session.memory import MemoryStore
+from krelcode.state.session.memory import MemoryRevisionConflict, MemoryStore
+from krelcode.state.session.memory_context import record_memory_failure
 from krelcode.state.session.memory_dream import (
     MemoryDreamCoordinator,
     MemoryDreamScheduler,
@@ -29,6 +33,9 @@ from krelcode.state.session.memory_lifecycle import (
     MemoryLifecyclePolicy,
     MemoryLifecycleReaper,
 )
+from krelcode.observability.journal import ObservabilitySink
+from krelcode.observability.metric_export import InMemoryMetricExporter
+from krelcode.observability.models import RunManifest
 from krelcode.state.session.memory_lineage import (
     MemoryLineageRecorder,
     MemoryLineageStore,
@@ -623,3 +630,132 @@ def test_memory_forget_residual_purge_partial_failure_is_visible(
     assert isinstance(purge, dict)
     assert purge["errors"]
     assert entry.id not in {item.id for item in store.list(limit=0)}
+
+
+def test_memory_operation_counters_emit_through_metric_exporter(
+    tmp_path: Path,
+) -> None:
+    exporter = InMemoryMetricExporter()
+    sink = ObservabilitySink(
+        tmp_path,
+        RunManifest(
+            run_id="run-memory-metrics",
+            started_at=1.0,
+            workspace_root=str(tmp_path),
+            code_version="test",
+            provider="mock",
+            model="mock",
+            run_mode="test",
+            permission_mode="default",
+            config_hash="c",
+            tool_catalog_hash="t",
+        ),
+        SecretRedactor(),
+        metric_exporter=exporter,
+    )
+    sink.record_memory_operation(operation="read", outcome="ok")
+    sink.record_memory_operation(operation="write", outcome="ok")
+    sink.record_memory_operation(operation="delete", outcome="ok")
+    sink.record_memory_operation(operation="write", outcome="write_blocked")
+    assert exporter.counter_value(
+        "krelcode.memory.operations.read", {"outcome": "ok"}) == 1.0
+    assert exporter.counter_value(
+        "krelcode.memory.operations.write", {"outcome": "ok"}) == 1.0
+    assert exporter.counter_value(
+        "krelcode.memory.operations.delete", {"outcome": "ok"}) == 1.0
+    assert exporter.counter_value(
+        "krelcode.memory.operations.failures",
+        {"outcome": "write_blocked"}) == 1.0
+
+
+def test_memory_forget_reports_residual_scan_and_scrubs_history(
+    tmp_path: Path,
+) -> None:
+    loop, store, recorder, _events = _loop_and_store(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+    entry = store.add("sensitive historical detail", scope="project")
+    sessions_dir = tmp_path / ".krelcode" / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    session_file = sessions_dir / "session-1.jsonl"
+    session_file.write_text(json.dumps({
+        "type": "entry",
+        "entry_id": "entry-1",
+        "message": {"role": "user", "content": entry.text},
+    }) + "\n", encoding="utf-8")
+    checkpoints_dir = tmp_path / ".krelcode" / "context-checkpoints"
+    checkpoints_dir.mkdir(parents=True, exist_ok=True)
+    checkpoint_file = checkpoints_dir / "cp-1.json"
+    checkpoint_file.write_text(json.dumps({
+        "checkpoint_id": "cp-1",
+        "summary": entry.text,
+    }), encoding="utf-8")
+
+    planned = asyncio.run(controller.execute_command(
+        f"/memory forget {entry.id} --dry-run"))
+    planned_output = "\n".join(planned.output)
+    assert "cascade:" in planned_output
+    assert "residual_scan:" in planned_output
+    assert "hit_files=2" in planned_output
+    assert entry.id in {item.id for item in store.list(limit=0)}
+    assert entry.text in session_file.read_text(encoding="utf-8")
+    assert entry.text in checkpoint_file.read_text(encoding="utf-8")
+
+    removed = asyncio.run(controller.execute_command(
+        f"/memory forget {entry.id} --scrub-residuals"))
+    assert "已删除" in removed.output[0]
+    assert entry.text not in session_file.read_text(encoding="utf-8")
+    assert entry.text not in checkpoint_file.read_text(encoding="utf-8")
+    assert "[REDACTED: memory forgotten]" in session_file.read_text(
+        encoding="utf-8")
+    records = recorder.store.records()
+    deleted = next(
+        item for item in records
+        if item.action == "deleted"
+        and item.metadata.get("deletion_manifest")
+    )
+    manifest = deleted.metadata["deletion_manifest"]
+    assert isinstance(manifest, dict)
+    assert manifest["scrub_residuals"] is True
+    scan = manifest["residual_scan"]
+    assert isinstance(scan, dict)
+    assert scan["scanned_files"] == 2
+    assert scan["hit_files"] == 2
+    assert scan["hits"] == 2
+    assert scan["scrubbed_files"] == 2
+    assert len(scan["files"]) == 2
+
+
+def test_revision_conflict_and_refresh_failure_injection(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    loop, store, recorder, _events = _loop_and_store(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+    with pytest.raises(MemoryRevisionConflict) as exc_info:
+        store.add("revision conflict item", scope="project", expected_revision=99)
+    record_memory_failure(
+        store,
+        operation="write",
+        action="write_failed",
+        error=exc_info.value,
+        memory_id="memory-conflict",
+        scope="project",
+    )
+    conflict = recorder.store.records()[-1]
+    assert conflict.action == "write_failed"
+    assert conflict.metadata["error_type"] == "MemoryRevisionConflict"
+
+    def _fail_refresh(*_args, **_kwargs):
+        raise OSError("view refresh failed")
+
+    loop.memory_store = store
+    monkeypatch.setattr(store, "refresh_index_views", _fail_refresh)
+    monkeypatch.setattr(store, "refresh_topic_for_entry", _fail_refresh)
+    added = asyncio.run(controller.execute_command(
+        "/memory add best effort view item --scope project"))
+    assert "已写入" in added.output[0]
+    assert any(item.text == "best effort view item" for item in store.list(limit=0))
+    assert any(
+        item.action == "added" and item.source == "manual"
+        for item in recorder.store.records()
+    )

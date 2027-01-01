@@ -11,10 +11,8 @@ make the agent unusable. Values that are structurally required (mapping vs
 scalar) are coerced the same way the previous scattered code did.
 Layering, precedence, managed policy and raw pass-through stay in
 ``krelcode.config``; this module only interprets the merged result.
-
 ``core`` keeps zero upward dependencies: only stdlib is imported.
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -152,6 +150,7 @@ class MemorySettings:
     dream_idle_seconds: float = 0.0
     revalidate_on_search: bool = True
     lifecycle_reap_enabled: bool = True
+    scrub_residuals_on_delete: bool = False
 
     @classmethod
     def from_config(
@@ -173,6 +172,7 @@ class MemorySettings:
             dream_idle_seconds=r.real("dream_idle_seconds", 0.0),
             revalidate_on_search=r.flag("revalidate_on_search", True),
             lifecycle_reap_enabled=r.flag("lifecycle_reap_enabled", True),
+            scrub_residuals_on_delete=r.flag("scrub_residuals_on_delete", False),
         )
 
 

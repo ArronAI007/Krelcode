@@ -216,7 +216,7 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/memory add <text> [--scope user\|project\|session] [--type user\|feedback\|project\|reference] [--why <原因>] [--how <应用方式>] [--topic <主题>]` | 写入指定作用域，缺省 project/reference；feedback/project 强制 Why/How；兼容 `/memory add <scope> <text>` |
 | `/memory classify <id> <public\|internal\|confidential\|restricted>` | 修改敏感级别并生成新 revision；后续召回立即使用新级别过滤 |
 | `/memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]` | 原子纠正正文并生成新 revision；纠正原因进入内容无关治理事件 |
-| `/memory forget <id> [--mode hard_delete\|quarantine] [--dry-run] [--reason <说明>]` · `/memory remove <id>` | 删除/隔离指定记忆并重建 memory Fragment；hard_delete 写 Tombstone、生成 deletion manifest 并尽力清理 exports/candidates/dream/backup 残留；`--dry-run` 只返回计划，`--mode quarantine` 可 restore |
+| `/memory forget <id> [--mode hard_delete\|quarantine] [--dry-run] [--scrub-residuals] [--reason <说明>]` · `/memory remove <id>` | 删除/隔离指定记忆并重建 memory Fragment；hard_delete 写 Tombstone、生成 deletion manifest 并尽力清理 exports/candidates/dream/backup 残留；`--dry-run` 返回级联/残留预测，`--mode quarantine` 可 restore，`--scrub-residuals` 同时 scrub session history/context checkpoints 中的精确命中 |
 | `/memory reap [--dry-run] [--scope <scope>] [--allow-hard-delete --confirm-hard-delete]` | 执行生命周期 decay/archive/quarantine/delete/legal_hold 清理；hard delete 需显式确认 |
 | `/memory revoke <id> [reason]` · `/memory restore <id>` | 撤回/恢复 Memory 读取；撤权后立即从检索与 Prompt 注入中排除 |
 | `/memory pin\|unpin <id>` | 固定/取消固定记忆；固定项在搜索和 Prompt 注入中优先 |
@@ -646,6 +646,7 @@ auto_threshold = 0.80                # auto 模式晋级阈值；冲突候选永
 dream_mode = "suggest"               # off / suggest；空闲后生成治理提案
 dream_idle_seconds = 30              # turn 完成后等待多久运行 AutoDream / Lifecycle Reaper
 lifecycle_reap_enabled = true        # 空闲后自动执行 Memory retention decay/archive/quarantine（不自动 hard delete）
+scrub_residuals_on_delete = false    # hard delete 时是否默认 scrub session/context 中的残留命中（也可 --scrub-residuals）
 
 [knowledge]                          # 版本化组织/项目知识，独立于 Memory
 enabled = true

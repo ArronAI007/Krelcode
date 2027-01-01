@@ -40,6 +40,24 @@ from krelcode.state.storage.storage_lifecycle import LocalStorageLifecycleRegist
 from krelcode.state.storage.storage_lifecycle_metrics_store import LocalStorageLifecycleMetricsStore
 
 
+def _memory_operation_metric_callback(
+    observability: ObservabilitySink,
+) -> Callable[[object], None]:
+    def callback(record: object) -> None:
+        metadata = getattr(record, "metadata", {})
+        metadata_map = metadata if isinstance(metadata, Mapping) else {}
+        action = str(getattr(record, "action", "") or "")
+        outcome = str(metadata_map.get("status") or (
+            "failed" if action.endswith("_failed")
+            else "blocked" if action.endswith("_blocked")
+            else "ok"))
+        observability.record_memory_operation(
+            operation=str(getattr(record, "operation", "") or ""),
+            outcome=outcome,
+        )
+    return callback
+
+
 def _trace_state_env(value: str) -> dict[str, str]:
     state: dict[str, str] = {}
     for item in str(value or "").split(","):
@@ -251,4 +269,16 @@ async def build_observability_sink(
         )
         await observability.start()
         observability.attach(loop.bus)
+        memory_store = getattr(loop, "memory_store", None) or getattr(
+            getattr(getattr(loop, "services", None), "session", None),
+            "memory",
+            None,
+        )
+        recorder_getter = getattr(
+            memory_store, "memory_operation_recorder", None)
+        if callable(recorder_getter):
+            recorder = recorder_getter()
+            if recorder is not None:
+                recorder.on_operation = _memory_operation_metric_callback(
+                    observability)
     return observability

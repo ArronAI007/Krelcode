@@ -239,11 +239,9 @@ class MemoryLineageEvent:
         )
 class MemoryLineageStore:
     """Persist bounded structured operation records without memory body text."""
-
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self._lock = threading.RLock()
-
     def append(self, event: MemoryLineageEvent) -> MemoryLineageEvent:
         if not event.subject_id:
             raise ValueError("MemoryLineageEvent 缺少 subject_id")
@@ -265,7 +263,6 @@ class MemoryLineageStore:
                 pass
             self._trim_if_needed()
         return event
-
     def records(self) -> tuple[MemoryLineageEvent, ...]:
         if not self.path.is_file():
             return ()
@@ -282,7 +279,6 @@ class MemoryLineageStore:
         except OSError:
             return ()
         return tuple(output)
-
     def trace(self, identity: str) -> tuple[MemoryLineageEvent, ...]:
         target = str(identity or "").strip()
         if not target:
@@ -305,7 +301,6 @@ class MemoryLineageStore:
             selected,
             key=lambda item: (item.at, item.event_id),
         )[-200:])
-
     def latency_summary(self) -> dict[str, object]:
         writes: list[float] = []
         revocations: list[float] = []
@@ -330,7 +325,6 @@ class MemoryLineageStore:
             "revocation_samples": len(revocations),
             "revocation_propagation_ms": _latency_percentiles(revocations),
         }
-
     def _trim_if_needed(self) -> None:
         try:
             lines = self.path.read_text(encoding="utf-8").splitlines()
@@ -351,7 +345,7 @@ class MemoryLineageStore:
                 pass
 class MemoryLineageRecorder:
     """Record memory operations as dedicated, structured first-class records."""
-
+    on_operation: Any = None
     def __init__(self, path: Path, *, user_path: Path | None = None) -> None:
         self.store = MemoryLineageStore(path)
         self.user_store = (
@@ -637,6 +631,12 @@ class MemoryLineageRecorder:
         saved = self.store.append(event)
         if self.user_store is not None and event.scope == "user":
             self.user_store.append(event)
+        callback = getattr(self, "on_operation", None)
+        if callable(callback):
+            try:
+                callback(event)
+            except Exception:
+                pass
         return saved
 def _context_fields(context: ExecutionTraceContext) -> dict[str, object]:
     return {

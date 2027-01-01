@@ -312,6 +312,9 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
 
 - 每条记录有 `operation`：`read / write / delete / candidate / governance`，并携带
   `trace_id/span_id/parent_span_id/turn_id/step/session_id/run_id/task_id/agent_id`；
+- OTel 指标导出 Memory operation counters：`krelcode.memory.operations.read/write/
+  delete` 与 `krelcode.memory.operations.failures`（label `outcome`；由
+  `ObservabilitySink.record_memory_operation` 经 ledger recorder callback 发射）；
 - OTel 导出在 `MEMORY` span 上附加 `krelcode.memory.source/confidence/ttl_seconds/
   valid_to/expires_at/read_kind/result_count/deletion.*` 等内容无关属性；
 - 写入/治理记录携带 `source/confidence/ttl_seconds/valid_to/expires_at/

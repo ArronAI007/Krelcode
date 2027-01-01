@@ -418,6 +418,30 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         unit="1",
         allowed_labels=("outcome",),
     ),
+    "krelcode.memory.operations.read": MetricDefinition(
+        "krelcode.memory.operations.read",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=("outcome",),
+    ),
+    "krelcode.memory.operations.write": MetricDefinition(
+        "krelcode.memory.operations.write",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=("outcome",),
+    ),
+    "krelcode.memory.operations.delete": MetricDefinition(
+        "krelcode.memory.operations.delete",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=("outcome",),
+    ),
+    "krelcode.memory.operations.failures": MetricDefinition(
+        "krelcode.memory.operations.failures",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=("outcome",),
+    ),
     "krelcode.observability.events_dropped": MetricDefinition(
         "krelcode.observability.events_dropped",
         MetricKind.COUNTER,

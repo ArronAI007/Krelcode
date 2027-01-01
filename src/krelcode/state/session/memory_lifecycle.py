@@ -15,11 +15,11 @@ from krelcode.contracts.state_objects import DeletionMode, StateObjectStatus
 from krelcode.decision.governance.asset_registry import AssetDependencyGraph
 from .memory_base import MemoryStoreBase
 from .memory_context import (
-    purge_memory_artifacts,
     record_entry_delete,
     record_entry_write,
     record_memory_failure,
 )
+from .memory_export import purge_memory_artifacts
 from .memory_models import (
     MEMORY_SCOPE_ORDER,
     MemoryDeletionReport,
@@ -187,8 +187,6 @@ class MemoryLifecyclePolicy:
             MemoryLifecycleAction.KEEP,
             reason="within active retention window",
         )
-
-
 @dataclass(frozen=True)
 class MemoryLifecycleReapResult:
     processed: int = 0
@@ -201,7 +199,6 @@ class MemoryLifecycleReapResult:
     kept: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
     dry_run: bool = False
-
     def to_dict(self) -> dict[str, object]:
         return {
             "processed": self.processed,
@@ -215,7 +212,6 @@ class MemoryLifecycleReapResult:
             "errors": list(self.errors),
             "dry_run": self.dry_run,
         }
-
 
 class _MemoryLifecycleStorePort(Protocol):
     def list(
@@ -234,7 +230,6 @@ class _MemoryLifecycleStorePort(Protocol):
         reason: str = "",
         policy_version: str = "",
     ) -> MemoryEntry | None: ...
-
 
 class MemoryLifecycleReaper:
     """Apply MemoryLifecyclePolicy to active and already-decayed entries."""
@@ -350,7 +345,6 @@ class MemoryLifecycleReaper:
             dry_run=bool(dry_run),
         )
 
-
 def _entry_timestamp(entry: MemoryEntry) -> float:
     for value in (
         entry.last_used_at,
@@ -365,7 +359,6 @@ def _entry_timestamp(entry: MemoryEntry) -> float:
         except (TypeError, ValueError):
             continue
     return 0.0
-
 
 class MemoryStoreLifecycleMixin(MemoryStoreBase):
     def _replace_entry(
@@ -460,16 +453,33 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         reason: str = "",
         policy_version: str = "",
         dry_run: bool = False,
+        scrub_residuals: Optional[bool] = None,
     ) -> MemoryDeletionReport:
         target = str(entry_id or "").strip()
         normalized_mode = AssetDeletionMode(mode)
         plan = self.deletion_plan(target, mode=normalized_mode)
+        scrub = bool(
+            getattr(self, "scrub_residuals_on_delete", False)
+            if scrub_residuals is None else scrub_residuals
+        )
         deletion_id = f"memdel-{uuid.uuid4().hex[:16]}"
         quarantined: list[str] = []
         removed_ids: list[str] = []
         removed_entries: list[MemoryEntry] = []
         removed: MemoryEntry | None = None
         if dry_run:
+            planned_entries = [
+                entry for affected_id in plan.affected_asset_ids
+                for entry in (self._find_entry(affected_id, scope)[0],)
+                if entry is not None
+            ]
+            purge = (
+                purge_memory_artifacts(
+                    self, planned_entries, reason=reason,
+                    dry_run=True, scrub_residuals=scrub)
+                if normalized_mode is not AssetDeletionMode.QUARANTINE
+                and planned_entries else {}
+            )
             manifest: dict[str, object] = {
                 "deletion_id": deletion_id,
                 "target_entry_id": target,
@@ -478,10 +488,15 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                 "reason": reason,
                 "policy_version": policy_version,
                 "affected_ids": list(plan.affected_asset_ids),
+                "planned_removed_ids": list(plan.affected_asset_ids),
                 "quarantined_ids": [],
                 "removed_ids": [],
                 "tombstone_ids": [],
-                "purge": {},
+                "scrub_residuals": scrub,
+                "purge": purge,
+                "residual_scan": (
+                    purge.get("residual_scan", {})
+                    if isinstance(purge, Mapping) else {}),
                 "residual_stores": [
                     "session_history",
                     "context_checkpoints",
@@ -555,7 +570,8 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         )
         purge = (
             purge_memory_artifacts(
-                self, removed_entries, reason=reason)
+                self, removed_entries, reason=reason,
+                scrub_residuals=scrub)
             if normalized_mode is not AssetDeletionMode.QUARANTINE
             and removed_entries else {}
         )
@@ -592,7 +608,11 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
             "removed_ids": list(removed_ids),
             "quarantined_ids": list(quarantined),
             "tombstone_ids": list(tombstone_ids),
+            "scrub_residuals": scrub,
             "purge": purge,
+            "residual_scan": (
+                purge.get("residual_scan", {})
+                if isinstance(purge, Mapping) else {}),
             "residual_stores": residual_stores,
             "index_refreshed": bool(removed_ids or quarantined),
         }
