@@ -101,6 +101,11 @@ def record_read_result(
     tokens: int = 0,
     status: str = "ok",
 ) -> None:
+    scope = ""
+    if entries:
+        scopes = {item.scope_value for item in entries}
+        if len(scopes) == 1:
+            scope = next(iter(scopes))
     _record_read(
         store,
         read_kind=read_kind,
@@ -112,6 +117,7 @@ def record_read_result(
         source="memory_command",
         context=execution_context_from_loop(
             ctx.loop, source="memory_command"),
+        scope=scope,
     )
 
 
@@ -418,8 +424,14 @@ def trace_result(ctx: CommandContext, store: MemoryStore, rest: str) -> CommandR
         return ok("  用法: /memory trace <memory-id|candidate-id>")
     record_read_result(
         ctx, store, read_kind="command_trace", ids=(token,))
-    records = MemoryLineageStore(
-        store.memory_dir / "lineage.jsonl").trace(token)
+    records = list(MemoryLineageStore(
+        store.memory_dir / "lineage.jsonl").trace(token))
+    user_records = MemoryLineageStore(
+        store.user_memory_dir / "lineage.jsonl").trace(token)
+    if user_records:
+        by_id = {item.event_id: item for item in (*records, *user_records)}
+        records = sorted(
+            by_id.values(), key=lambda item: (item.at, item.event_id))[-200:]
     if not records:
         return ok(f"  [memory lineage] 未找到记录: {token}")
     lines = [f"  [memory lineage] {len(records)} 个事件"]

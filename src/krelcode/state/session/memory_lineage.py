@@ -38,10 +38,8 @@ LEDGER_SCHEMA_VERSION = 1
 DELETE_ACTIONS = frozenset({
     "removed", "deleted", "forgotten", "revoked", "invalidated",
 })
-
 def _text(value: object, limit: int = MAX_LINEAGE_FIELD_CHARS) -> str:
     return " ".join(str(value or "").split())[:limit]
-
 def _optional_float(value: object) -> float | None:
     if value in (None, ""):
         return None
@@ -49,13 +47,11 @@ def _optional_float(value: object) -> float | None:
         return max(0.0, float(str(value)))
     except (TypeError, ValueError):
         return None
-
 def _int(value: object) -> int:
     try:
         return max(0, int(str(value or 0)))
     except (TypeError, ValueError):
         return 0
-
 class EntryOperationFields(TypedDict):
     confidence: float
     ttl_seconds: float | None
@@ -65,7 +61,6 @@ class EntryOperationFields(TypedDict):
     origin: str
     stability_layer: str
     sensitivity: str
-
 @dataclass(frozen=True)
 class MemoryLineageEvent:
     event_id: str
@@ -106,7 +101,6 @@ class MemoryLineageEvent:
     query_digest: str = ""
     query_chars: int = 0
     result_count: int = 0
-
     def __post_init__(self) -> None:
         for name in (
             "event_id", "at", "action", "subject_id", "memory_id",
@@ -152,7 +146,6 @@ class MemoryLineageEvent:
             else:
                 operation = "write"
             object.__setattr__(self, "operation", operation)
-
     def to_dict(self) -> dict[str, object]:
         return {
             "schema_version": self.schema_version,
@@ -194,7 +187,6 @@ class MemoryLineageEvent:
             "related_ids": list(self.related_ids),
             "metadata": dict(self.metadata),
         }
-
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> "MemoryLineageEvent":
         related = raw.get("related_ids")
@@ -360,8 +352,15 @@ class MemoryLineageStore:
 class MemoryLineageRecorder:
     """Record memory operations as dedicated, structured first-class records."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, user_path: Path | None = None) -> None:
         self.store = MemoryLineageStore(path)
+        self.user_store = (
+            MemoryLineageStore(user_path)
+            if user_path is not None
+            and Path(user_path).resolve(strict=False)
+            != Path(path).resolve(strict=False)
+            else None
+        )
 
     def on_event(self, event: AgentEvent) -> None:
         context = current_execution_trace_context()
@@ -503,6 +502,7 @@ class MemoryLineageRecorder:
         principal_id: str = "",
         context: ExecutionTraceContext | None = None,
         metadata: Mapping[str, object] | None = None,
+        scope: str = "",
     ) -> MemoryLineageEvent:
         ctx = context or current_execution_trace_context()
         query_text = str(query or "")
@@ -521,6 +521,7 @@ class MemoryLineageRecorder:
             query_chars=query_chars or len(query_text),
             result_count=len(ids),
             related_ids=ids,
+            scope=scope,
             metadata={
                 "tokens": max(0, int(tokens)),
                 "status": str(status or "ok"),
@@ -633,8 +634,10 @@ class MemoryLineageRecorder:
             query_chars=_int(values.get("query_chars")),
             result_count=_int(values.get("result_count")),
         )
-        return self.store.append(event)
-
+        saved = self.store.append(event)
+        if self.user_store is not None and event.scope == "user":
+            self.user_store.append(event)
+        return saved
 def _context_fields(context: ExecutionTraceContext) -> dict[str, object]:
     return {
         "trace_id": context.trace_id or new_trace_seed(16),
@@ -647,7 +650,6 @@ def _context_fields(context: ExecutionTraceContext) -> dict[str, object]:
         "task_id": context.task_id,
         "agent_id": context.agent_id,
     }
-
 
 def execution_context_from_loop(
     loop: object,
@@ -710,7 +712,6 @@ def execution_context_from_loop(
         source=source or current.source or "memory",
     )
 
-
 def entry_operation_fields(entry: object | None) -> EntryOperationFields:
     """Extract content-free write metadata for events and ledger records."""
     if entry is None:
@@ -757,7 +758,6 @@ def entry_operation_fields(entry: object | None) -> EntryOperationFields:
             else getattr(entry, "stability_layer", "") or ""),
         "sensitivity": str(getattr(entry, "sensitivity_value", "") or ""),
     }
-
 
 def _latency_percentiles(values: Sequence[float]) -> dict[str, float]:
     if not values:

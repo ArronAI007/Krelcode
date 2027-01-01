@@ -52,7 +52,8 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         recorder = getattr(self, "_memory_operation_recorder", None)
         if not isinstance(recorder, MemoryLineageRecorder):
             recorder = MemoryLineageRecorder(
-                self.memory_dir / "lineage.jsonl")
+                self.memory_dir / "lineage.jsonl",
+                user_path=self.user_memory_dir / "lineage.jsonl")
             self._memory_operation_recorder = recorder
         return recorder
 
@@ -453,6 +454,7 @@ def record_read(
     principal_id: str = "",
     context: ExecutionTraceContext | None = None,
     metadata: Mapping[str, object] | None = None,
+    scope: str = "",
 ) -> MemoryLineageEvent | None:
     recorder = memory_operation_recorder(store)
     if recorder is None:
@@ -469,6 +471,7 @@ def record_read(
         principal_id=principal_id,
         context=context,
         metadata=metadata,
+        scope=scope,
     )
 
 

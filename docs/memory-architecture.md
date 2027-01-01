@@ -710,6 +710,10 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   含 `status / error_type / error / retryable / reason`，不再只记录成功操作；
 - 并发：`MemoryLineageStore.append()` 使用 `threading.RLock` +
   `InterProcessFileLock`（`lineage.jsonl.lock`，退出释放），避免多进程交错写/裁剪竞争；
+- 用户作用域归集：`user` scope 的读写/删除同时镜像到
+  `~/.krelcode/memory/lineage.jsonl`（bootstrap 将 `user_path` 注入 recorder；项目
+  ledger 仍保留当前 workshop 审计视图），`/memory trace` 会合并 project + user
+  ledger 并按时间去重；
 - 自动生命周期调度：`MemoryDreamScheduler` 在 idle 延迟后同时触发
   `MemoryLifecycleReaper.reap(allow_hard_delete=False)`；由
   `[memory].lifecycle_reap_enabled` 控制（默认开启），只做

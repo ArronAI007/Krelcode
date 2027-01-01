@@ -452,3 +452,64 @@ def test_idle_memory_scheduler_runs_lifecycle_reap_without_dream(
     assert result is not None
     archived = getattr(result, "archived", ())
     assert archived == (entry.id,)
+
+
+def test_user_scope_operations_mirror_to_global_user_ledger(
+    tmp_path: Path,
+) -> None:
+    loop = AgentLoop(
+        llm=MockProvider(scripted=["ok"]),
+        registry=ToolRegistry(),
+        tool_context=ToolContext(workspace_root=tmp_path, sandbox_enabled=False),
+        policy=AllowAllPolicy(),
+        system_prompt="SYS",
+    )
+    store = MemoryStore(
+        tmp_path,
+        user_path=tmp_path / "user-home" / ".krelcode" / "memory" / "entries.jsonl",
+    )
+    loop.memory_store = store
+    project_path = store.memory_dir / "lineage.jsonl"
+    user_path = store.user_memory_dir / "lineage.jsonl"
+    recorder = MemoryLineageRecorder(project_path, user_path=user_path)
+    store.attach_memory_operation_recorder(recorder)
+    loop.bus.subscribe(recorder.on_event)
+    controller = SessionController(loop, workspace_root=tmp_path)
+
+    async def scenario() -> str:
+        with execution_trace_context(
+            trace_id=TRACE_ID,
+            span_id=SPAN_ID,
+            turn_id="turn-user",
+            step=3,
+            session_id="session-user",
+            source="memory_test",
+        ):
+            await controller.execute_command(
+                "/memory add prefer tabs --scope user")
+            entry = store.list(scopes=("user",))[0]
+            await controller.execute_command("/memory list user")
+            return entry.id
+
+    entry_id = asyncio.run(scenario())
+    project_records = MemoryLineageStore(project_path).records()
+    user_records = MemoryLineageStore(user_path).records()
+    assert any(
+        item.memory_id == entry_id and item.operation == "write"
+        and item.scope == "user"
+        for item in project_records
+    )
+    assert any(
+        item.memory_id == entry_id and item.operation == "write"
+        and item.scope == "user"
+        for item in user_records
+    )
+    assert any(
+        item.operation == "read" and item.scope == "user"
+        and entry_id in item.related_ids
+        for item in user_records
+    )
+    trace_output = "\n".join(asyncio.run(
+        controller.execute_command(f"/memory trace {entry_id}")).output)
+    assert entry_id in trace_output
+    assert "added" in trace_output

@@ -345,7 +345,8 @@ list/show/search` 等）也会记录 read 记录；每次 write/delete 都带 Tr
 lineage 文件权限目标为 `0600`，边界为最近 20,000 条记录；失败/阻断操作
 （tombstone blocked、revision/permission/storage failure）也以 `write_failed/
 write_blocked/delete_failed/delete_blocked` 记录 `error_type/status/retryable`，append
-使用跨进程锁。
+使用跨进程锁；user scope 操作同时镜像到 `~/.krelcode/memory/lineage.jsonl`，跨 workspace
+归集。
 
 遗忘边界：`/memory forget` 执行硬删除时同时写入 Tombstone，并从当前 scope JSONL、
 metadata index、MEMORY.md/topics 移除；若条目带派生 `derived_from`，按删除计划级联。

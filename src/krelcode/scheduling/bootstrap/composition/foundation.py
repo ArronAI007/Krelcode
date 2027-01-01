@@ -190,7 +190,8 @@ async def build_runtime_foundation(
         revalidate_on_search=memory_settings.revalidate_on_search,
     )
     memory_lineage = MemoryLineageRecorder(
-        memory_store.memory_dir / "lineage.jsonl")
+        memory_store.memory_dir / "lineage.jsonl",
+        user_path=memory_store.user_memory_dir / "lineage.jsonl")
     memory_store.attach_memory_operation_recorder(memory_lineage)
     bus.subscribe(memory_lineage.on_event)
     base_skill_paths = configured_skill_paths(args, config)
