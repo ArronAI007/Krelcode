@@ -25,7 +25,10 @@ from krelcode.state.session.memory_dream import (
     MemoryDreamScheduler,
     MemoryDreamStore,
 )
-from krelcode.state.session.memory_lifecycle import MemoryLifecyclePolicy
+from krelcode.state.session.memory_lifecycle import (
+    MemoryLifecyclePolicy,
+    MemoryLifecycleReaper,
+)
 from krelcode.state.session.memory_lineage import (
     MemoryLineageRecorder,
     MemoryLineageStore,
@@ -552,3 +555,33 @@ def test_user_scope_operations_mirror_to_global_user_ledger(
         controller.execute_command(f"/memory trace {entry_id}")).output)
     assert entry_id in trace_output
     assert "added" in trace_output
+
+
+def test_reaper_failure_is_recorded_in_memory_ledger(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = MemoryStore(tmp_path, user_path=tmp_path / "user-memory.jsonl")
+    recorder = MemoryLineageRecorder(store.memory_dir / "lineage.jsonl")
+    store.attach_memory_operation_recorder(recorder)
+    entry = store.add("stale event preference", scope="session")
+    monkeypatch.setattr(
+        store, "apply_lifecycle",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("disk full")))
+    policy = MemoryLifecyclePolicy(
+        event_preference_decay_after_seconds=0,
+        event_preference_archive_after_seconds=0,
+    )
+    result = MemoryLifecycleReaper(store, policy=policy).reap()
+    assert result.errors
+    records = MemoryLineageStore(store.memory_dir / "lineage.jsonl").records()
+    failure = next(
+        item for item in records
+        if item.memory_id == entry.id
+        and item.action == "write_failed"
+        and item.source == "memory_lifecycle"
+    )
+    assert failure.operation == "write"
+    assert failure.metadata["error_type"] == "OSError"
+    assert failure.metadata["status"] == "write_failed"
+    assert failure.trace_id

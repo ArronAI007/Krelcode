@@ -714,7 +714,9 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   `~/.krelcode/memory/lineage.jsonl`（bootstrap 将 `user_path` 注入 recorder；项目
   ledger 仍保留当前 workshop 审计视图），`/memory trace` 会合并 project + user
   ledger 并按时间去重；
-- 自动生命周期调度：`MemoryDreamScheduler` 在 idle 延迟后同时触发
+- 自动生命周期调度：Reaper 单个条目 apply 失败时会写入
+  `write_failed/delete_failed` operation（source=memory_lifecycle，含 error_type）并继续
+  处理其他条目；`MemoryDreamScheduler` 在 idle 延迟后同时触发
   `MemoryLifecycleReaper.reap(allow_hard_delete=False)`；由
   `[memory].lifecycle_reap_enabled` 控制（默认开启），只做
   decay/archive/quarantine/legal_hold，不自动 hard delete；即使 AutoDream 关闭，

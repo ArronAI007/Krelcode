@@ -18,6 +18,7 @@ from .memory_context import (
     purge_memory_artifacts,
     record_entry_delete,
     record_entry_write,
+    record_memory_failure,
 )
 from .memory_models import (
     MEMORY_SCOPE_ORDER,
@@ -320,6 +321,22 @@ class MemoryLifecycleReaper:
                             reason=decision.reason)
                 except Exception as exc:
                     errors.append(f"{entry.id}: {type(exc).__name__}: {exc}")
+                    record_memory_failure(
+                        self.store,
+                        operation=(
+                            "delete" if action is MemoryLifecycleAction.DELETE
+                            else "write"),
+                        action=(
+                            "delete_failed"
+                            if action is MemoryLifecycleAction.DELETE
+                            else "write_failed"),
+                        error=exc,
+                        memory_id=entry.id,
+                        scope=entry.scope_value,
+                        kind=entry.kind_value,
+                        source="memory_lifecycle",
+                        reason=decision.reason,
+                    )
         return MemoryLifecycleReapResult(
             processed=len(entries),
             decayed=tuple(decayed),
