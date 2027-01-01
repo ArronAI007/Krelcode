@@ -705,6 +705,11 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   记录；
 - 写元数据：写入/治理记录携带 `source`、`confidence`、`ttl_seconds`、`valid_to`、
   `expires_at`、`memory_type/origin/stability_layer/sensitivity` 与 Trace/步骤上下文；
+- 失败/拒绝/阻断路径：`MemoryLineageRecorder`/`record_memory_failure()` 记录
+  `write_failed / write_blocked / delete_failed / delete_blocked` 等 action，metadata
+  含 `status / error_type / error / retryable / reason`，不再只记录成功操作；
+- 并发：`MemoryLineageStore.append()` 使用 `threading.RLock` +
+  `InterProcessFileLock`（`lineage.jsonl.lock`，退出释放），避免多进程交错写/裁剪竞争；
 - 容量边界：最近 20,000 条（写入时自动裁剪）；
 - 作用：把候选、写入、召回、pin 以及后续治理动作串起来；`/memory trace <id>` 读取
   它展示完整链路，`trace()` 也匹配 read 记录的 `related_ids`；

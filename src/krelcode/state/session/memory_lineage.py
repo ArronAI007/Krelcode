@@ -25,6 +25,7 @@ from krelcode.core.context_events import (
     MemoryLoaded,
     MemoryWritten,
 )
+from krelcode.core.file_lock import InterProcessFileLock
 from krelcode.core.trace_ids import new_trace_seed
 from krelcode.core.trace_spans import (
     ExecutionTraceContext,
@@ -244,7 +245,6 @@ class MemoryLineageEvent:
             query_chars=_int(raw.get("query_chars")),
             result_count=_int(raw.get("result_count")),
         )
-
 class MemoryLineageStore:
     """Persist bounded structured operation records without memory body text."""
 
@@ -262,7 +262,9 @@ class MemoryLineageStore:
             sort_keys=True,
             separators=(",", ":"),
         )
-        with self._lock:
+        lock = InterProcessFileLock(
+            self.path.with_name(self.path.name + ".lock"))
+        with self._lock, lock:
             with self.path.open("a", encoding="utf-8") as handle:
                 handle.write(payload + "\n")
             try:
@@ -355,7 +357,6 @@ class MemoryLineageStore:
                 temp.unlink()
             except OSError:
                 pass
-
 class MemoryLineageRecorder:
     """Record memory operations as dedicated, structured first-class records."""
 
@@ -633,7 +634,6 @@ class MemoryLineageRecorder:
             result_count=_int(values.get("result_count")),
         )
         return self.store.append(event)
-
 
 def _context_fields(context: ExecutionTraceContext) -> dict[str, object]:
     return {

@@ -342,7 +342,10 @@ user → project → session 分组，保留 `Why` / `How to apply`，超过 200
 principal、request hash 和 action，但不包含记忆正文；candidate 事件可通过接受时写入的
 bridge 自动关联到最终 memory ID。读操作（上下文注入、`memory_search`、`/memory
 list/show/search` 等）也会记录 read 记录；每次 write/delete 都带 Trace 与步骤上下文。
-lineage 文件权限目标为 `0600`，边界为最近 20,000 条记录。
+lineage 文件权限目标为 `0600`，边界为最近 20,000 条记录；失败/阻断操作
+（tombstone blocked、revision/permission/storage failure）也以 `write_failed/
+write_blocked/delete_failed/delete_blocked` 记录 `error_type/status/retryable`，append
+使用跨进程锁。
 
 遗忘边界：`/memory forget` 执行硬删除时同时写入 Tombstone，并从当前 scope JSONL、
 metadata index、MEMORY.md/topics 移除；若条目带派生 `derived_from`，按删除计划级联。

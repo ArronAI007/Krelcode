@@ -13,7 +13,11 @@ from krelcode.core.tokens import estimate_text_tokens
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryCandidateObserved, MemoryWritten
 from krelcode.core.trace_spans import execution_trace_context
-from ....session.memory import MemoryStore, sync_memory_fragment
+from ....session.memory import (
+    MemoryStore,
+    MemoryTombstoneBlocked,
+    sync_memory_fragment,
+)
 from ....session.memory_candidate_coordinator import AutoMemoryCoordinator
 from ....session.memory_candidate_models import (
     TRIGGER_LABELS,
@@ -52,6 +56,7 @@ from .memory_governance_ops import (
     metrics_result,
     parse_correction as _parse_correction,
     reap_result,
+    record_command_failure as _record_failure,
     record_read_result,
     trace_result,
 )
@@ -388,7 +393,14 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                     if options.get("sensitivity") else None
                 ),
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, MemoryTombstoneBlocked) as exc:
+            _record_failure(
+                ctx, store, operation="write",
+                action=(
+                    "write_blocked"
+                    if isinstance(exc, MemoryTombstoneBlocked)
+                    else "write_failed"),
+                error=exc)
             return _ok(
                 "  [memory] 写入失败: "
                 + (str(exc) if str(exc) else
@@ -420,6 +432,10 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 scope=existing.scope if existing is not None else None,
             )
         except (OSError, ValueError) as exc:
+            _record_failure(
+                ctx, store, operation="write",
+                action="correct_failed", error=exc,
+                memory_id=locals().get("entry_id", ""))
             return _ok(
                 "  [memory] 纠正失败: "
                 + (str(exc) if str(exc) else
@@ -459,6 +475,10 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 scope=existing.scope if existing is not None else None,
             )
         except (OSError, ValueError) as exc:
+            _record_failure(
+                ctx, store, operation="write",
+                action="classify_failed", error=exc,
+                memory_id=locals().get("entry_id", ""))
             return _ok(f"  [memory] 分级失败: {exc}")
         if updated is None:
             return _ok(f"  [memory] 未找到: {entry_id}")
@@ -499,6 +519,10 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                     scope=existing.scope if existing is not None else None,
                 )
         except (OSError, ValueError) as exc:
+            _record_failure(
+                ctx, store, operation="write",
+                action=f"{operation}_failed", error=exc,
+                memory_id=entry_id)
             return _ok(f"  [memory] {operation} 失败: {exc}")
         if updated is None:
             return _ok(f"  [memory] 未找到: {entry_id}")
@@ -548,6 +572,10 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                     if operation == "pin" else store.unpin(entry_id)
                 )
         except OSError as exc:
+            _record_failure(
+                ctx, store, operation="write",
+                action=f"{operation}_failed", error=exc,
+                memory_id=entry_id)
             return _ok(f"  [memory] 更新失败: {exc}")
         if entry is None:
             return _ok(f"  [memory] 未找到: {entry_id}")

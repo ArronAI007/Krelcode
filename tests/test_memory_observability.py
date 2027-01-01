@@ -306,3 +306,42 @@ def test_memory_reap_command_is_dry_run_and_fail_visible(
     assert "dry_run=true" in output
     assert "processed=" in output
     assert store.list(limit=0, scopes=("session",))
+
+
+def test_blocked_write_is_recorded_as_first_class_failure(
+    tmp_path: Path,
+) -> None:
+    loop, store, recorder, _events = _loop_and_store(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+    entry = store.add("remember only once", scope="project")
+    assert asyncio.run(controller.execute_command(
+        f"/memory forget {entry.id}")) is not None
+
+    async def scenario() -> str:
+        with execution_trace_context(
+            trace_id=TRACE_ID,
+            span_id=SPAN_ID,
+            turn_id="turn-9",
+            step=6,
+            session_id="session-9",
+            source="memory_test",
+        ):
+            result = await controller.execute_command(
+                "/memory add remember only once --scope project")
+            return "\n".join(result.output)
+
+    output = asyncio.run(scenario())
+    assert "写入失败" in output
+    records = recorder.store.records()
+    failure = next(
+        item for item in records
+        if item.action == "write_blocked"
+        and item.operation == "write"
+    )
+    assert failure.trace_id == TRACE_ID
+    assert failure.step == 6
+    assert failure.turn_id == "turn-9"
+    assert failure.metadata["status"] == "write_blocked"
+    assert failure.metadata["error_type"] == "MemoryTombstoneBlocked"
+    assert "remember only once" not in (store.memory_dir / "lineage.jsonl").read_text(
+        encoding="utf-8")

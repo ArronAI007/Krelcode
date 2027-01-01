@@ -316,6 +316,9 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
   memory_type/origin/stability_layer/sensitivity/revision`，以及 `memory_id/scope/kind`；
 - 读记录携带 `read_kind`（如 `context_index`、`tool_search`、`command_list`）与
   `query_digest/query_chars/result_count/related_ids`；不记录记忆正文；
+- 失败/拒绝/阻断路径记录 `write_failed / write_blocked / delete_failed /
+  delete_blocked` 等 action，metadata 带 `status/error_type/error/retryable`；
+- lineage append 使用进程内锁 + `InterProcessFileLock`，跨进程写入不会交错覆盖；
 - 上下文召回由 `MemoryLoaded` 事件投影；`memory_search` 工具、`/memory` 读命令、
   TUI `#` 写入、AutoDream 和 Lifecycle Reaper 通过 `MemoryStore` 的 operation recorder
   直接写入独立流；

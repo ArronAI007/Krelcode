@@ -11,9 +11,13 @@ from krelcode.core.trace_spans import ExecutionTraceContext, execution_trace_con
 from ....session.memory import (
     MemoryLifecycleReaper,
     MemoryStore,
+    MemoryTombstoneBlocked,
     sync_memory_fragment,
 )
-from ....session.memory_context import record_read as _record_read
+from ....session.memory_context import (
+    record_memory_failure as _record_failure,
+    record_read as _record_read,
+)
 from ....session.memory_lineage import (
     EntryOperationFields,
     MemoryLineageStore,
@@ -108,6 +112,40 @@ def record_read_result(
         source="memory_command",
         context=execution_context_from_loop(
             ctx.loop, source="memory_command"),
+    )
+
+
+def record_command_failure(
+    ctx: CommandContext,
+    store: MemoryStore,
+    *,
+    operation: str,
+    action: str = "failed",
+    error: object = "",
+    memory_id: str = "",
+    scope: str = "",
+    kind: str = "",
+    entry: Optional[MemoryEntry] = None,
+) -> None:
+    context = execution_context_from_loop(
+        ctx.loop, source="memory_command")
+    fields = entry_operation_fields(entry)
+    _record_failure(
+        store,
+        operation=operation,
+        action=action,
+        error=error,
+        memory_id=memory_id or str(getattr(entry, "id", "") or ""),
+        scope=scope or str(getattr(entry, "scope_value", "") or ""),
+        kind=kind or str(getattr(entry, "kind_value", "") or ""),
+        source="memory_command",
+        reason=str(error or "")[:240],
+        context=context,
+        metadata={
+            "confidence": fields["confidence"],
+            "memory_type": fields["memory_type"],
+            "sensitivity": fields["sensitivity"],
+        },
     )
 
 
@@ -241,7 +279,16 @@ async def forget_result(
             reason=reason or (
                 "user forget" if operation == "forget" else "user remove"),
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, MemoryTombstoneBlocked) as exc:
+        record_command_failure(
+            ctx, store, operation="delete",
+            action=(
+                "delete_blocked"
+                if isinstance(exc, MemoryTombstoneBlocked)
+                else "delete_failed"),
+            error=exc, memory_id=entry_id, scope="", kind="",
+            entry=before,
+        )
         return ok(f"  [memory] 删除失败: {exc}")
     raw_manifest = (
         report.plan.evidence.get("deletion")

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import uuid
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from krelcode.core.layout import WorkspaceLayout
-from krelcode.core.trace_spans import ExecutionTraceContext
+from krelcode.core.trace_ids import new_trace_seed
+from krelcode.core.trace_spans import ExecutionTraceContext, current_execution_trace_context
 from krelcode.decision.agent.prompt.fragments import GROUP_RUNTIME, LAYER_L7_EVIDENCE, STABILITY_TURN, PromptFragment, TRUST_UNTRUSTED
 from krelcode.core.tokens import estimate_text_tokens
 from krelcode.core.evidence import EvidenceRecord, EvidenceSource, evidence_metadata, evidence_record_from_memory, render_evidence_set
@@ -730,3 +733,55 @@ def purge_memory_artifacts(
     result["errors"] = errors_list
     result["reason_digest"] = memory_digest(reason) if reason else ""
     return result
+def record_memory_failure(
+    store: object,
+    *,
+    operation: str,
+    action: str = "failed",
+    error: object = "",
+    error_type: str = "",
+    memory_id: str = "",
+    candidate_id: str = "",
+    scope: str = "",
+    kind: str = "",
+    source: str = "memory",
+    reason: str = "",
+    retryable: bool = False,
+    context: ExecutionTraceContext | None = None,
+    metadata: Mapping[str, object] | None = None,
+) -> MemoryLineageEvent | None:
+    """Record denied/failed/blocked memory operations in the dedicated ledger."""
+    recorder = memory_operation_recorder(store)
+    if recorder is None:
+        return None
+    ctx = context or current_execution_trace_context()
+    error_text = " ".join(str(error or "").split())[:512]
+    return recorder.store.append(MemoryLineageEvent(
+        event_id=f"memlin-{uuid.uuid4().hex[:16]}",
+        at=datetime.now(timezone.utc).isoformat(),
+        action=action,
+        operation=operation,
+        subject_id=memory_id or f"{operation}-{uuid.uuid4().hex[:12]}",
+        memory_id=memory_id,
+        candidate_id=candidate_id,
+        scope=scope,
+        kind=kind,
+        source=source or ctx.source or "memory",
+        trace_id=ctx.trace_id or new_trace_seed(16),
+        span_id=ctx.span_id,
+        parent_span_id=ctx.parent_span_id,
+        turn_id=ctx.turn_id,
+        step=ctx.step,
+        session_id=ctx.session_id,
+        run_id=ctx.run_id,
+        task_id=ctx.task_id,
+        agent_id=ctx.agent_id,
+        metadata={
+            "status": action,
+            "reason": reason,
+            "error_type": error_type or type(error).__name__,
+            "error": error_text,
+            "retryable": bool(retryable),
+            **dict(metadata or {}),
+        },
+    ))
