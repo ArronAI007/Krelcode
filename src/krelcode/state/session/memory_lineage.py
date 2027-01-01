@@ -31,7 +31,6 @@ from krelcode.core.trace_spans import (
     current_execution_trace_context,
 )
 from .memory_time_utils import parse_memory_timestamp
-
 MAX_LINEAGE_FIELD_CHARS = 256
 MAX_LINEAGE_RECORDS = 20_000
 LEDGER_SCHEMA_VERSION = 1
@@ -463,6 +462,8 @@ class MemoryLineageRecorder:
                     "reason": event.reason,
                     "policy_version": event.policy_version,
                     "index_latency_ms": max(0.0, event.index_latency_ms),
+                    "deletion_manifest": dict(
+                        getattr(event, "deletion_manifest", {}) or {}),
                 },
                 **shared,
             )

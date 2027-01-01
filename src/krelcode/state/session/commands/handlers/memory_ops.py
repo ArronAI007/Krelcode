@@ -46,10 +46,12 @@ from .memory_governance_ops import (
     access_result,
     command_memory_context,
     entry_lines as _entry_lines,
+    forget_result,
     governance_changed as _governance_changed,
     memory_event_fields,
     metrics_result,
     parse_correction as _parse_correction,
+    reap_result,
     record_read_result,
     trace_result,
 )
@@ -521,49 +523,14 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
     if operation == "invalidate":
         return await invalidate_result(ctx, store, rest)
 
+    if operation == "reap":
+        return await reap_result(ctx, store, rest)
+
     if operation == "export":
         return await export_result(ctx, store, rest)
 
     if operation in {"remove", "forget"}:
-        entry_id = rest.split(maxsplit=1)[0] if rest else ""
-        if not entry_id:
-            return _ok(f"  用法: /memory {operation} <id>")
-        try:
-            deletion_report = (
-                store.forget(entry_id)
-                if operation == "forget" else None
-            )
-            removed = (
-                deletion_report.removed
-                if deletion_report is not None else store.remove(entry_id)
-            )
-        except OSError as exc:
-            return _ok(f"  [memory] 删除失败: {exc}")
-        if removed is None:
-            return _ok(f"  [memory] 未找到: {entry_id}")
-        sync_memory_fragment(ctx.loop, store)
-        await _written(
-            ctx, memory_id=removed.id, action="removed",
-            scope=removed.scope_value, kind=removed.kind_value,
-            index_latency_ms=store.mutation_latency_ms(removed.id), entry=removed)
-        await _governance_changed(
-            ctx,
-            memory_id=removed.id,
-            action="deleted",
-            scope=removed.scope_value,
-            kind=removed.kind_value,
-            previous_revision=removed.revision,
-            tombstone_ids=(
-                deletion_report.tombstone_ids
-                if deletion_report is not None else ()),
-            affected_ids=(
-                deletion_report.removed_ids
-                if deletion_report is not None else (removed.id,)),
-            reason="user forget" if operation == "forget" else "user remove",
-            index_latency_ms=store.mutation_latency_ms(removed.id),
-            entry=removed,
-        )
-        return _ok(f"  [memory] 已删除: {removed.id}")
+        return await forget_result(ctx, store, operation, rest)
 
     if operation in {"pin", "unpin"}:
         entry_id = rest.split(maxsplit=1)[0] if rest else ""

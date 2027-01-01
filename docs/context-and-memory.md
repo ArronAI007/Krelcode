@@ -317,8 +317,9 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory search <query> [--scope <scope>] [--as-of <ISO|epoch>]
 /memory pin <id>
 /memory unpin <id>
-/memory forget <id>
+/memory forget <id> [--mode hard_delete|quarantine] [--dry-run] [--reason <说明>]
 /memory remove <id>                             # forget 的兼容别名
+/memory reap [--dry-run] [--scope <scope>] [--allow-hard-delete --confirm-hard-delete]
 /memory revoke <id> [reason]
 /memory restore <id>
 /memory mode [off|suggest|auto]
@@ -342,6 +343,16 @@ principal、request hash 和 action，但不包含记忆正文；candidate 事�
 bridge 自动关联到最终 memory ID。读操作（上下文注入、`memory_search`、`/memory
 list/show/search` 等）也会记录 read 记录；每次 write/delete 都带 Trace 与步骤上下文。
 lineage 文件权限目标为 `0600`，边界为最近 20,000 条记录。
+
+遗忘边界：`/memory forget` 执行硬删除时同时写入 Tombstone，并从当前 scope JSONL、
+metadata index、MEMORY.md/topics 移除；若条目带派生 `derived_from`，按删除计划级联。
+删除结果会在 `plan.evidence["deletion"]` 中记录 `deletion_id/mode/status/tombstone_ids/
+purge/residual_stores`，其中 `purge` 尽力清理 `.krelcode/exports/memory-*.md`、
+`candidates.jsonl`、`dream.jsonl` 与 `entries.jsonl.bak-*` 中匹配的正文/摘要；
+会话历史、context checkpoint、workspace snapshot 不静默改写，作为 residual stores
+显式报告。`--dry-run` 只生成计划不改状态；`--mode quarantine` 只隔离可从
+`/memory restore` 恢复；`/memory reap` 手动触发生命周期 decay/archive/quarantine/
+delete（hard delete 仍需显式 `--allow-hard-delete --confirm-hard-delete`）。
 
 Memory `AssetEnvelope.sensitivity` 现在参与真实召回过滤。无显式
 `MemoryAccessGrant` 时保留本地默认的 scope/identity 规则；存在 capability grant

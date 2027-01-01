@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import time
+import uuid
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
-from typing import Iterable, Optional, Protocol
+from typing import Iterable, Mapping, Optional, Protocol
 
 from krelcode.contracts.asset import AssetDeletionMode, AssetDeletionPlan, AssetRetention, AssetStatus
 from krelcode.contracts.state_objects import DeletionMode, StateObjectStatus
 from krelcode.decision.governance.asset_registry import AssetDependencyGraph
 from .memory_base import MemoryStoreBase
-from .memory_context import record_entry_delete, record_entry_write
+from .memory_context import (
+    purge_memory_artifacts,
+    record_entry_delete,
+    record_entry_write,
+)
 from .memory_models import (
     MEMORY_SCOPE_ORDER,
     MemoryDeletionReport,
@@ -437,13 +442,45 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         mode: AssetDeletionMode | str = AssetDeletionMode.HARD_DELETE,
         reason: str = "",
         policy_version: str = "",
+        dry_run: bool = False,
     ) -> MemoryDeletionReport:
         target = str(entry_id or "").strip()
-        plan = self.deletion_plan(target, mode=mode)
         normalized_mode = AssetDeletionMode(mode)
+        plan = self.deletion_plan(target, mode=normalized_mode)
+        deletion_id = f"memdel-{uuid.uuid4().hex[:16]}"
         quarantined: list[str] = []
         removed_ids: list[str] = []
+        removed_entries: list[MemoryEntry] = []
         removed: MemoryEntry | None = None
+        if dry_run:
+            manifest: dict[str, object] = {
+                "deletion_id": deletion_id,
+                "target_entry_id": target,
+                "mode": normalized_mode.value,
+                "status": "planned",
+                "reason": reason,
+                "policy_version": policy_version,
+                "affected_ids": list(plan.affected_asset_ids),
+                "quarantined_ids": [],
+                "removed_ids": [],
+                "tombstone_ids": [],
+                "purge": {},
+                "residual_stores": [
+                    "session_history",
+                    "context_checkpoints",
+                    "workspace_snapshots",
+                ],
+            }
+            return MemoryDeletionReport(
+                entry_id=target,
+                removed=None,
+                plan=replace(plan, evidence={
+                    **dict(plan.evidence), "deletion": manifest}),
+                index_refreshed=False,
+                removed_ids=(),
+                quarantined_ids=(),
+                tombstone_ids=(),
+            )
         if normalized_mode is AssetDeletionMode.QUARANTINE:
             for affected_id in plan.affected_asset_ids:
                 entry, entry_scope = self._find_entry(affected_id, scope)
@@ -478,6 +515,7 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
             )
             if removed is not None:
                 removed_ids.append(removed.id)
+                removed_entries.append(removed)
             for affected_id in plan.affected_asset_ids:
                 if affected_id == target:
                     continue
@@ -488,6 +526,7 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                 )
                 if derived is not None:
                     removed_ids.append(derived.id)
+                    removed_entries.append(derived)
         registry = getattr(self, "tombstone_registry", None)
         tombstone_ids = (
             tuple(
@@ -497,10 +536,54 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
             )
             if registry is not None else ()
         )
+        purge = (
+            purge_memory_artifacts(
+                self, removed_entries, reason=reason)
+            if normalized_mode is not AssetDeletionMode.QUARANTINE
+            and removed_entries else {}
+        )
+        raw_errors = (
+            purge.get("errors")
+            if isinstance(purge, Mapping) else ()
+        )
+        errors = (
+            [str(item) for item in raw_errors]
+            if isinstance(raw_errors, (list, tuple)) else []
+        )
+        raw_residual = (
+            purge.get("residual_stores")
+            if isinstance(purge, Mapping) else None
+        )
+        residual_stores = (
+            [str(item) for item in raw_residual]
+            if isinstance(raw_residual, (list, tuple)) else [
+                "session_history", "context_checkpoints",
+                "workspace_snapshots",
+            ]
+        )
+        status = "not_found"
+        if removed_ids or quarantined:
+            status = "partial" if errors else "completed"
+        manifest = {
+            "deletion_id": deletion_id,
+            "target_entry_id": target,
+            "mode": normalized_mode.value,
+            "status": status,
+            "reason": reason,
+            "policy_version": policy_version,
+            "affected_ids": list(plan.affected_asset_ids),
+            "removed_ids": list(removed_ids),
+            "quarantined_ids": list(quarantined),
+            "tombstone_ids": list(tombstone_ids),
+            "purge": purge,
+            "residual_stores": residual_stores,
+            "index_refreshed": bool(removed_ids or quarantined),
+        }
         return MemoryDeletionReport(
             entry_id=target,
             removed=removed,
-            plan=plan,
+            plan=replace(plan, evidence={
+                **dict(plan.evidence), "deletion": manifest}),
             index_refreshed=bool(removed_ids or quarantined),
             removed_ids=tuple(removed_ids),
             quarantined_ids=tuple(quarantined),

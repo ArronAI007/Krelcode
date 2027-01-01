@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from pathlib import Path
-from typing import Iterable, Mapping, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
+from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.trace_spans import ExecutionTraceContext
 from krelcode.decision.agent.prompt.fragments import GROUP_RUNTIME, LAYER_L7_EVIDENCE, STABILITY_TURN, PromptFragment, TRUST_UNTRUSTED
 from krelcode.core.tokens import estimate_text_tokens
@@ -34,7 +36,7 @@ from .memory_lineage import (
     MemoryLineageEvent,
     MemoryLineageRecorder,
 )
-from .memory_utils import _entry_topic_slug
+from .memory_utils import _entry_topic_slug, memory_digest
 
 
 class MemoryStoreContextMixin(MemoryStoreBase):
@@ -507,3 +509,224 @@ def record_entry_delete(
         reason=reason,
         context=context,
     )
+def purge_memory_artifacts(
+    store: MemoryStoreBase,
+    entries: Sequence[MemoryEntry],
+    *,
+    reason: str = "",
+) -> dict[str, object]:
+    """Best-effort privacy purge of derived memory artifacts.
+
+    Main JSONL entries are removed by ``MemoryStoreLifecycleMixin.remove``;
+    this scrubs residual exports, candidates, AutoDream proposals and migration
+    backups. Conversation/history/checkpoint stores are reported as residual
+    policy boundaries rather than silently rewritten.
+    """
+    items = tuple(entries)
+    result: dict[str, object] = {
+        "candidates_removed": 0,
+        "candidates_redacted": 0,
+        "dream_redacted": 0,
+        "exports_redacted": 0,
+        "backup_records_removed": 0,
+        "files": [],
+        "errors": [],
+        "residual_stores": [
+            "session_history",
+            "context_checkpoints",
+            "workspace_snapshots",
+        ],
+    }
+    if not items:
+        return result
+    ids = {entry.id for entry in items if entry.id}
+    digests = {memory_digest(entry.text) for entry in items if entry.text}
+    needles = tuple(dict.fromkeys(
+        value.strip()
+        for entry in items
+        for value in (entry.text, entry.why, entry.how_to_apply)
+        if str(value or "").strip()
+    ))
+    files = result["files"]
+    errors = result["errors"]
+    files_list = files if isinstance(files, list) else []
+    errors_list = errors if isinstance(errors, list) else []
+    candidates_removed = 0
+    candidates_redacted = 0
+    dream_redacted = 0
+    exports_redacted = 0
+    backup_records_removed = 0
+
+    def redact(value: object) -> tuple[object, bool]:
+        if isinstance(value, str):
+            text = value
+            for needle in needles:
+                if needle in text:
+                    text = text.replace(needle, "[REDACTED: memory forgotten]")
+            return text, text != value
+        if isinstance(value, Mapping):
+            changed = False
+            output: dict[str, object] = {}
+            for key, item in value.items():
+                safe_key, key_changed = redact(str(key))
+                safe_item, item_changed = redact(item)
+                output[str(safe_key)] = safe_item
+                changed = changed or key_changed or item_changed
+            return output, changed
+        if isinstance(value, (list, tuple)):
+            changed = False
+            output_list: list[object] = []
+            for item in value:
+                safe_item, item_changed = redact(item)
+                output_list.append(safe_item)
+                changed = changed or item_changed
+            return output_list, changed
+        return value, False
+
+    def atomic_write(path: Path, text: str) -> None:
+        temp = path.with_name(f".{path.name}.tmp-{id(path):x}")
+        try:
+            temp.write_text(text, encoding="utf-8")
+            temp.replace(path)
+        finally:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+
+    layout = WorkspaceLayout.for_workspace(store.workspace_root)
+    # Candidate queue: drop matching candidates, redact leftovers.
+    candidate_path = layout.memory_candidates
+    if candidate_path.is_file():
+        try:
+            candidate_kept: list[str] = []
+            changed = False
+            for line in candidate_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    raw = json.loads(line)
+                except (ValueError, TypeError):
+                    candidate_kept.append(line)
+                    continue
+                if not isinstance(raw, dict):
+                    candidate_kept.append(line)
+                    continue
+                existing = str(raw.get("existing_memory_id") or "")
+                text = str(raw.get("text") or "")
+                if existing in ids or memory_digest(text) in digests:
+                    candidates_removed += 1
+                    changed = True
+                    continue
+                redacted, record_changed = redact(raw)
+                if record_changed:
+                    candidates_redacted += 1
+                    changed = True
+                candidate_kept.append(json.dumps(
+                    redacted, ensure_ascii=False, sort_keys=True))
+            if changed:
+                atomic_write(
+                    candidate_path,
+                    "\n".join(candidate_kept) + ("\n" if candidate_kept else ""),
+                )
+                files_list.append(str(candidate_path))
+        except OSError as exc:
+            errors_list.append(f"candidates: {type(exc).__name__}: {exc}")
+    # AutoDream proposals: redact body-bearing fields, retain IDs/status.
+    dream_path = layout.memory_dream
+    if dream_path.is_file():
+        try:
+            dream_kept: list[str] = []
+            changed = False
+            for line in dream_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    raw = json.loads(line)
+                except (ValueError, TypeError):
+                    dream_kept.append(line)
+                    continue
+                if not isinstance(raw, dict):
+                    dream_kept.append(line)
+                    continue
+                redacted, record_changed = redact(raw)
+                if record_changed:
+                    dream_redacted += 1
+                    changed = True
+                dream_kept.append(json.dumps(
+                    redacted, ensure_ascii=False, sort_keys=True))
+            if changed:
+                atomic_write(
+                    dream_path,
+                    "\n".join(dream_kept) + ("\n" if dream_kept else ""),
+                )
+                files_list.append(str(dream_path))
+        except OSError as exc:
+            errors_list.append(f"dream: {type(exc).__name__}: {exc}")
+    # Markdown exports: redact occurrences of forgotten memory bodies.
+    if layout.exports.is_dir():
+        for export_path in sorted(layout.exports.glob("memory-*.md")):
+            try:
+                text = export_path.read_text(encoding="utf-8")
+                replacement = text
+                for needle in needles:
+                    replacement = replacement.replace(
+                        needle, "[REDACTED: memory forgotten]")
+                if replacement != text:
+                    atomic_write(export_path, replacement)
+                    exports_redacted += 1
+                    files_list.append(str(export_path))
+            except OSError as exc:
+                errors_list.append(
+                    f"export:{export_path.name}: {type(exc).__name__}: {exc}")
+    # Migration backups: drop records matching removed memory identity/text.
+    backup_dirs = tuple(dict.fromkeys(
+        path for path in (store.memory_dir, store.user_memory_dir)
+        if path.is_dir()
+    ))
+    for directory in backup_dirs:
+        for backup_path in sorted(directory.glob("entries.jsonl.bak-*")):
+            try:
+                backup_kept: list[str] = []
+                changed = False
+                for line in backup_path.read_text(
+                    encoding="utf-8"
+                ).splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        raw = json.loads(line)
+                    except (ValueError, TypeError):
+                        backup_kept.append(line)
+                        continue
+                    if not isinstance(raw, dict):
+                        backup_kept.append(line)
+                        continue
+                    record_id = str(raw.get("id") or "")
+                    record_text = str(raw.get("text") or "")
+                    if record_id in ids or memory_digest(record_text) in digests:
+                        backup_records_removed += 1
+                        changed = True
+                        continue
+                    redacted, record_changed = redact(raw)
+                    changed = changed or record_changed
+                    backup_kept.append(json.dumps(
+                        redacted, ensure_ascii=False, sort_keys=True))
+                if changed:
+                    atomic_write(
+                        backup_path,
+                        "\n".join(backup_kept) + ("\n" if backup_kept else ""),
+                    )
+                    files_list.append(str(backup_path))
+            except OSError as exc:
+                errors_list.append(
+                    f"backup:{backup_path.name}: {type(exc).__name__}: {exc}")
+    result["candidates_removed"] = candidates_removed
+    result["candidates_redacted"] = candidates_redacted
+    result["dream_redacted"] = dream_redacted
+    result["exports_redacted"] = exports_redacted
+    result["backup_records_removed"] = backup_records_removed
+    result["files"] = files_list
+    result["errors"] = errors_list
+    result["reason_digest"] = memory_digest(reason) if reason else ""
+    return result

@@ -6,9 +6,13 @@ import shlex
 from typing import Iterable, Mapping, Optional, Sequence, TypedDict
 
 from krelcode.core.events import AgentEvent
-from krelcode.core.context_events import MemoryGovernanceChanged
+from krelcode.core.context_events import MemoryGovernanceChanged, MemoryWritten
 from krelcode.core.trace_spans import ExecutionTraceContext, execution_trace_context
-from ....session.memory import MemoryStore
+from ....session.memory import (
+    MemoryLifecycleReaper,
+    MemoryStore,
+    sync_memory_fragment,
+)
 from ....session.memory_context import record_read as _record_read
 from ....session.memory_lineage import (
     EntryOperationFields,
@@ -158,6 +162,7 @@ async def governance_changed(
     policy_version: str = "",
     index_latency_ms: float = 0.0,
     entry: Optional[MemoryEntry] = None,
+    deletion_manifest: Optional[Mapping[str, object]] = None,
 ) -> None:
     await _emit(ctx, MemoryGovernanceChanged(
         memory_id=memory_id,
@@ -175,8 +180,189 @@ async def governance_changed(
             getattr(getattr(ctx.tool_context, "principal", None),
                     "subject", "") or ""),
         source="memory_command",
+        deletion_manifest=dict(deletion_manifest or {}),
         **memory_event_fields(ctx, entry),
     ))
+
+
+async def forget_result(
+    ctx: CommandContext,
+    store: MemoryStore,
+    operation: str,
+    rest: str,
+) -> CommandResult:
+    try:
+        tokens = shlex.split(rest) if rest.strip() else []
+    except ValueError:
+        tokens = rest.split()
+    if not tokens:
+        return ok(
+            f"  用法: /memory {operation} <id> "
+            "[--mode hard_delete|quarantine] [--dry-run] [--reason <说明>]")
+    entry_id = tokens[0]
+    mode = "hard_delete"
+    dry_run = False
+    reason = ""
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--dry-run":
+            dry_run = True
+            index += 1
+            continue
+        if token in {"--mode", "--reason"} and index + 1 < len(tokens):
+            value = tokens[index + 1]
+            if token == "--mode":
+                mode = value.strip().lower()
+            else:
+                reason = value
+            index += 2
+            continue
+        if token.startswith("--mode="):
+            mode = token.split("=", 1)[1].strip().lower()
+            index += 1
+            continue
+        if token.startswith("--reason="):
+            reason = token.split("=", 1)[1]
+            index += 1
+            continue
+        index += 1
+    if mode not in {"hard_delete", "quarantine"}:
+        return ok("  [memory] --mode 只支持 hard_delete|quarantine")
+    before = next((
+        item for item in store.list(limit=0, include_inactive=True)
+        if item.id == entry_id
+    ), None)
+    try:
+        report = store.forget(
+            entry_id,
+            mode=mode,
+            dry_run=dry_run,
+            reason=reason or (
+                "user forget" if operation == "forget" else "user remove"),
+        )
+    except (OSError, ValueError) as exc:
+        return ok(f"  [memory] 删除失败: {exc}")
+    raw_manifest = (
+        report.plan.evidence.get("deletion")
+        if report.plan is not None else None
+    )
+    manifest = dict(raw_manifest) if isinstance(raw_manifest, Mapping) else {}
+    if dry_run:
+        lines = [
+            f"  [memory] dry-run: 将删除 {entry_id}",
+            f"  mode={mode} · affected={len(manifest.get('affected_ids') or ())}"
+            f" · status={manifest.get('status', 'planned')}",
+        ]
+        return ok(*lines)
+    if mode == "quarantine":
+        if not report.quarantined_ids:
+            return ok(f"  [memory] 未找到: {entry_id}")
+        sync_memory_fragment(ctx.loop, store)
+        await governance_changed(
+            ctx,
+            memory_id=entry_id,
+            action="quarantined",
+            scope=before.scope_value if before is not None else "",
+            kind=before.kind_value if before is not None else "",
+            affected_ids=report.quarantined_ids,
+            reason=(
+                reason or (
+                    "user forget" if operation == "forget"
+                    else "user remove")),
+            index_latency_ms=0.0,
+            entry=before,
+            deletion_manifest=manifest,
+        )
+        return ok(
+            f"  [memory] 已隔离: {entry_id}"
+            f" · {len(report.quarantined_ids)} 条")
+    removed = report.removed
+    if removed is None:
+        return ok(f"  [memory] 未找到: {entry_id}")
+    sync_memory_fragment(ctx.loop, store)
+    await _emit(ctx, MemoryWritten(
+        memory_id=removed.id,
+        action="removed",
+        scope=removed.scope_value,
+        kind=removed.kind_value,
+        tokens=0,
+        source=removed.source or "manual",
+        reason=str(manifest.get("reason") or ""),
+        index_latency_ms=store.mutation_latency_ms(removed.id),
+        **memory_event_fields(ctx, removed),
+    ))
+    await governance_changed(
+        ctx,
+        memory_id=removed.id,
+        action="deleted",
+        scope=removed.scope_value,
+        kind=removed.kind_value,
+        previous_revision=removed.revision,
+        tombstone_ids=report.tombstone_ids,
+        affected_ids=report.removed_ids or (removed.id,),
+        reason=str(manifest.get("reason") or ""),
+        index_latency_ms=store.mutation_latency_ms(removed.id),
+        entry=removed,
+        deletion_manifest=manifest,
+    )
+    raw_purge = manifest.get("purge")
+    purge = raw_purge if isinstance(raw_purge, Mapping) else {}
+    extras = [
+        f"purge: candidates={purge.get('candidates_removed', 0)}"
+        f" dream={purge.get('dream_redacted', 0)}"
+        f" exports={purge.get('exports_redacted', 0)}"
+        f" backups={purge.get('backup_records_removed', 0)}",
+    ]
+    residual = manifest.get("residual_stores")
+    if isinstance(residual, (list, tuple)) and residual:
+        extras.append(
+            "residual: " + ", ".join(str(item) for item in residual))
+    return ok(f"  [memory] 已删除: {removed.id}", *extras)
+
+
+async def reap_result(
+    ctx: CommandContext,
+    store: MemoryStore,
+    rest: str,
+) -> CommandResult:
+    try:
+        tokens = shlex.split(rest) if rest.strip() else []
+    except ValueError:
+        tokens = rest.split()
+    dry_run = "--dry-run" in tokens
+    allow_hard_delete = "--allow-hard-delete" in tokens
+    confirm_hard_delete = "--confirm-hard-delete" in tokens
+    scopes = None
+    if "--scope" in tokens:
+        index = tokens.index("--scope")
+        if index + 1 >= len(tokens):
+            return ok(
+                "  用法: /memory reap [--dry-run] [--scope <scope>] "
+                "[--allow-hard-delete --confirm-hard-delete]")
+        try:
+            scopes = (coerce_memory_scope(tokens[index + 1]),)
+        except ValueError as exc:
+            return ok(f"  [memory] {exc}")
+    result = MemoryLifecycleReaper(store).reap(
+        scopes=scopes,
+        dry_run=dry_run,
+        allow_hard_delete=allow_hard_delete,
+        confirm_hard_delete=confirm_hard_delete,
+    )
+    if not dry_run:
+        sync_memory_fragment(ctx.loop, store)
+    lines = [
+        f"  [memory reap] processed={result.processed}"
+        f" · dry_run={str(result.dry_run).lower()}",
+        f"  decay={len(result.decayed)} archive={len(result.archived)}"
+        f" block_reads={len(result.read_blocked)}"
+        f" quarantine={len(result.quarantined)} delete={len(result.deleted)}"
+        f" legal_hold={len(result.legal_hold)} keep={len(result.kept)}",
+    ]
+    if result.errors:
+        lines.append(f"  errors: {'; '.join(result.errors[:5])}")
+    return ok(*lines)
 
 
 def trace_result(ctx: CommandContext, store: MemoryStore, rest: str) -> CommandResult:

@@ -467,6 +467,28 @@ ID 支持完整值或唯一后缀。`add` 的默认值是 `project` 作用域与
 
 ### 6.4 墓碑、生命周期与再验证
 
+**遗忘清理与删除证书（`memory_lifecycle.py` / `memory_context.py`）**
+
+- `forget(entry_id, mode=..., dry_run=...)` 支持：
+  - `quarantine`：只把条目/派生项置为隔离，可从 `restore()` 恢复；
+  - `hard_delete`：Tombstone + 从权威 JSONL 移除 + metadata index/视图刷新；
+  - `dry_run`：只返回计划，不写 tombstone/不改文件；
+- 删除计划和结果写入 `plan.evidence["deletion"]`：`deletion_id / mode / status /
+  affected_ids / removed_ids / quarantined_ids / tombstone_ids / purge /
+  residual_stores`；
+- 硬删除时 `purge_memory_artifacts()` 尽力清理：
+  - `.krelcode/exports/memory-*.md`（正文替换为 `[REDACTED: memory forgotten]`）；
+  - `.krelcode/memory/candidates.jsonl`（匹配候选删除/脱敏）；
+  - `.krelcode/memory/dream.jsonl`（proposal 文本脱敏，保留 ID/状态）；
+  - project/user `entries.jsonl.bak-*`（匹配记录移除）；
+  - 会话历史、context checkpoint、workspace snapshot 不自动改写，明确列入
+    `residual_stores`，避免把“Memory Store 删除”误报为全系统擦除；
+- `/memory forget <id> [--mode ...] [--dry-run] [--reason ...]` 与
+  `/memory reap [...]` 提供 CLI 入口；删除/隔离事件携带 manifest 进入独立
+  Memory operation ledger；
+- 删除失败/部分 residual purge 错误保留在 `manifest.purge.errors` 与
+  `manifest.status="partial"`，不静默吞掉。
+
 **墓碑（`memory_tombstones.py`）**
 
 - `LocalMemoryTombstoneRegistry` 基于 SQLite 持久化删除墓碑；

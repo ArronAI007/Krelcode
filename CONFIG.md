@@ -216,7 +216,8 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/memory add <text> [--scope user\|project\|session] [--type user\|feedback\|project\|reference] [--why <原因>] [--how <应用方式>] [--topic <主题>]` | 写入指定作用域，缺省 project/reference；feedback/project 强制 Why/How；兼容 `/memory add <scope> <text>` |
 | `/memory classify <id> <public\|internal\|confidential\|restricted>` | 修改敏感级别并生成新 revision；后续召回立即使用新级别过滤 |
 | `/memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]` | 原子纠正正文并生成新 revision；纠正原因进入内容无关治理事件 |
-| `/memory remove <id>` · `/memory forget <id>` | 删除指定记忆并重建 memory Fragment；两者语义相同 |
+| `/memory forget <id> [--mode hard_delete\|quarantine] [--dry-run] [--reason <说明>]` · `/memory remove <id>` | 删除/隔离指定记忆并重建 memory Fragment；hard_delete 写 Tombstone、生成 deletion manifest 并尽力清理 exports/candidates/dream/backup 残留；`--dry-run` 只返回计划，`--mode quarantine` 可 restore |
+| `/memory reap [--dry-run] [--scope <scope>] [--allow-hard-delete --confirm-hard-delete]` | 执行生命周期 decay/archive/quarantine/delete/legal_hold 清理；hard delete 需显式确认 |
 | `/memory revoke <id> [reason]` · `/memory restore <id>` | 撤回/恢复 Memory 读取；撤权后立即从检索与 Prompt 注入中排除 |
 | `/memory pin\|unpin <id>` | 固定/取消固定记忆；固定项在搜索和 Prompt 注入中优先 |
 | `/memory search <关键词> [--scope <scope>]` | 在有界作用域内按相关度搜索已审核记忆，不搜索待审核候选 |

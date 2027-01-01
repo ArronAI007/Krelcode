@@ -264,6 +264,7 @@ class MemoryGovernanceChanged(AgentEvent):
     run_id: str = ""
     task_id: str = ""
     agent_id: str = ""
+    deletion_manifest: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

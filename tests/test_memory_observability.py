@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 from krelcode.core.context_events import MemoryWritten
@@ -153,3 +154,155 @@ def test_memory_search_tool_records_structured_read_with_trace_step(
     assert read.query_digest
     assert "pytest" not in (store.memory_dir / "lineage.jsonl").read_text(
         encoding="utf-8")
+
+
+def test_memory_forget_purges_residual_artifacts_and_records_manifest(
+    tmp_path: Path,
+) -> None:
+    loop, store, recorder, _events = _loop_and_store(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+    entry = store.add(
+        "sensitive project detail 42",
+        scope="project",
+        confidence=0.9,
+    )
+    unrelated = store.add(
+        "unrelated project detail 7",
+        scope="project",
+    )
+    memory_dir = store.memory_dir
+    (memory_dir / "candidates.jsonl").write_text(
+        "\n".join(json.dumps({
+            "id": "memcand-1",
+            "text": entry.text,
+            "existing_memory_id": entry.id,
+            "digest": "entry-digest",
+        }) for _ in [0]) + "\n",
+        encoding="utf-8",
+    )
+    (memory_dir / "dream.jsonl").write_text(
+        json.dumps({
+            "id": "dream-1",
+            "kind": "merge_duplicates",
+            "title": "merge",
+            "rationale": entry.text,
+            "proposed_text": entry.text,
+            "memory_ids": [entry.id],
+        }) + "\n",
+        encoding="utf-8",
+    )
+    exports_dir = tmp_path / ".krelcode" / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    export_path = exports_dir / "memory-20260101-000000.md"
+    export_path.write_text(
+        f"# Memory\n\n{entry.text}\n\n{unrelated.text}\n",
+        encoding="utf-8",
+    )
+    backup_path = memory_dir / "entries.jsonl.bak-20260101-000000"
+    backup_path.write_text(
+        "\n".join(json.dumps(item.as_record(), ensure_ascii=False) for item in (entry, unrelated))
+        + "\n",
+        encoding="utf-8",
+    )
+
+    async def scenario() -> str:
+        with execution_trace_context(
+            trace_id=TRACE_ID,
+            span_id=SPAN_ID,
+            turn_id="turn-8",
+            step=5,
+            session_id="session-9",
+            source="memory_test",
+        ):
+            result = await controller.execute_command(
+                f"/memory forget {entry.id} --reason privacy")
+            return "\n".join(result.output)
+
+    output = asyncio.run(scenario())
+    assert "已删除" in output
+    assert "purge:" in output
+    assert entry.id not in {item.id for item in store.list(limit=0)}
+    assert [item.id for item in store.list(limit=0)] == [unrelated.id]
+    assert store.tombstone_registry.contains_id(entry.id)
+    assert "sensitive project detail 42" not in (
+        memory_dir / "candidates.jsonl").read_text(encoding="utf-8")
+    assert "sensitive project detail 42" not in (
+        memory_dir / "dream.jsonl").read_text(encoding="utf-8")
+    export_text = export_path.read_text(encoding="utf-8")
+    assert "sensitive project detail 42" not in export_text
+    assert unrelated.text in export_text
+    backup_text = backup_path.read_text(encoding="utf-8")
+    assert "sensitive project detail 42" not in backup_text
+    assert unrelated.text in backup_text
+
+    records = recorder.store.records()
+    deleted = next(
+        item for item in records
+        if item.action == "deleted"
+        and item.metadata.get("deletion_manifest")
+    )
+    manifest = deleted.metadata["deletion_manifest"]
+    assert isinstance(manifest, dict)
+    assert manifest["deletion_id"].startswith("memdel-")
+    assert manifest["mode"] == "hard_delete"
+    assert manifest["status"] == "completed"
+    assert manifest["residual_stores"] == [
+        "session_history", "context_checkpoints", "workspace_snapshots"]
+    purge = manifest["purge"]
+    assert isinstance(purge, dict)
+    assert purge["candidates_removed"] == 1
+    assert purge["dream_redacted"] == 1
+    assert purge["exports_redacted"] == 1
+    assert purge["backup_records_removed"] == 1
+    assert deleted.trace_id == TRACE_ID
+    assert deleted.step == 5
+    assert deleted.turn_id == "turn-8"
+
+
+def test_memory_forget_dry_run_and_quarantine_preserve_restore_path(
+    tmp_path: Path,
+) -> None:
+    loop, store, recorder, _events = _loop_and_store(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+    entry = store.add("quarantine candidate memory", scope="project")
+
+    planned = asyncio.run(controller.execute_command(
+        f"/memory forget {entry.id} --dry-run"))
+    assert "dry-run" in planned.output[0]
+    assert [item.id for item in store.list(limit=0)] == [entry.id]
+    assert not store.tombstone_registry.contains_id(entry.id)
+
+    quarantined = asyncio.run(controller.execute_command(
+        f"/memory forget {entry.id} --mode quarantine"))
+    assert "已隔离" in quarantined.output[0]
+    assert not store.tombstone_registry.contains_id(entry.id)
+    inactive = store.list(limit=0, include_inactive=True)
+    assert [item.id for item in inactive] == [entry.id]
+    assert inactive[0].lifecycle_status.value == "quarantined"
+    assert store.search("quarantine candidate") == ()
+    assert store.render_context() == ""
+
+    restored = store.restore(entry.id)
+    assert restored is not None
+    assert [item.id for item in store.list(limit=0)] == [entry.id]
+    records = recorder.store.records()
+    assert any(
+        item.action == "quarantined"
+        and item.operation == "governance"
+        and item.metadata.get("deletion_manifest")
+        for item in records
+    )
+
+
+def test_memory_reap_command_is_dry_run_and_fail_visible(
+    tmp_path: Path,
+) -> None:
+    loop, store, _recorder, _events = _loop_and_store(tmp_path)
+    store.add("temporary note", scope="session")
+    controller = SessionController(loop, workspace_root=tmp_path)
+    result = asyncio.run(controller.execute_command(
+        "/memory reap --dry-run --scope session"))
+    output = "\n".join(result.output)
+    assert "dry_run=true" in output
+    assert "processed=" in output
+    assert store.list(limit=0, scopes=("session",))
