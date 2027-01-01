@@ -156,6 +156,19 @@ def test_semantic_trace_matches_real_call_hierarchy() -> None:
     assert run.parent_span_id == ""
     assert entry.parent_span_id == run.span_id
     assert agent.parent_span_id == entry.span_id
+    assert run.role.value == "container"
+    assert entry.role.value == "container"
+    assert workflow.role.value == "container"
+    assert step.role.value == "container"
+    assert llm.role.value == "operation"
+    assert tool.role.value == "operation"
+    assert guardrails[0].role.value == "operation"
+    assert guardrails[0].subtype == "security_decision"
+    assert hitl.role.value == "operation"
+    assert hitl.subtype == "approval"
+    assert retrieval.subtype == ""
+    assert memory.subtype == "load"
+    assert compaction.subtype == ""
     assert workflow.parent_span_id == agent.span_id
     assert step.parent_span_id == workflow.span_id
     assert llm.parent_span_id == step.span_id
@@ -178,6 +191,10 @@ def test_semantic_trace_matches_real_call_hierarchy() -> None:
     mapped = OTelSemanticMapper().map_span(tool)
     assert mapped["kind"] == "TOOL"
     assert mapped["attributes"]["gen_ai.operation.name"] == "execute_tool"
+    assert mapped["attributes"]["krelcode.semantic.role"] == "operation"
+    guardrail_mapped = OTelSemanticMapper().map_span(guardrails[0])
+    assert guardrail_mapped["attributes"]["krelcode.semantic.role"] == "operation"
+    assert guardrail_mapped["attributes"]["krelcode.semantic.subtype"] == "security_decision"
     assert entry.status.value == "succeeded"
     assert agent.status.value == "succeeded"
 
@@ -501,3 +518,36 @@ def test_contract_tree_render_terminates_on_cyclic_spans() -> None:
         "self", "a", "b", "orphan"]
     root_ids = {item["span_id"] for item in payload["tree"]}
     assert {"self", "orphan"} <= root_ids
+
+
+def test_semantic_kind_roles_and_subtypes_are_centralized() -> None:
+    from krelcode.contracts.agent_semantics import (
+        AgentSemanticKind,
+        AgentSemanticRole,
+        CONTAINER_SPAN_KINDS,
+        INFRASTRUCTURE_SPAN_KINDS,
+        OPERATION_SPAN_KINDS,
+        semantic_kind_role,
+        semantic_span_subtype,
+    )
+
+    assert (
+        CONTAINER_SPAN_KINDS | OPERATION_SPAN_KINDS | INFRASTRUCTURE_SPAN_KINDS
+        == frozenset(AgentSemanticKind)
+    )
+    assert semantic_kind_role("RUN") is AgentSemanticRole.CONTAINER
+    assert semantic_kind_role(AgentSemanticKind.WORKFLOW) is AgentSemanticRole.CONTAINER
+    assert semantic_kind_role("TOOL") is AgentSemanticRole.OPERATION
+    assert semantic_kind_role("INFRASTRUCTURE") is AgentSemanticRole.INFRASTRUCTURE
+    assert semantic_span_subtype("GUARDRAIL", "security.decision.recorded") == "security_decision"
+    assert semantic_span_subtype("GUARDRAIL", "permission.denied") == "permission"
+    assert semantic_span_subtype("GUARDRAIL", "hook.triggered") == "hook"
+    assert semantic_span_subtype("GUARDRAIL", "middleware.evaluated") == "middleware"
+    assert semantic_span_subtype("GUARDRAIL", "acceptance.evaluated") == "acceptance"
+    assert semantic_span_subtype("HITL", "approval requested") == "approval"
+    assert semantic_span_subtype("HITL", "user input requested") == "user_input"
+    assert semantic_span_subtype("MEMORY", "memory.loaded") == "load"
+    assert semantic_span_subtype("MEMORY", "memory.written") == "write"
+    assert semantic_span_subtype("MEMORY", "memory.candidate.observed") == "candidate"
+    assert semantic_span_subtype("MEMORY", "memory.governance.changed") == "governance"
+    assert semantic_span_subtype("LLM", "chat mock") == ""

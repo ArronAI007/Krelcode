@@ -18,6 +18,7 @@ from ..contracts.agent_semantics import (
     AgentSemanticSpan,
     AgentSemanticStatus,
     AgentSemanticTrace,
+    semantic_kind_role,
 )
 from ..contracts.execution_health import (
     ExecutionEfficiency,
@@ -183,6 +184,7 @@ def _kind_health(
             AgentSemanticStatus(item.status).value for item in values)
         output.append(ExecutionKindHealth(
             kind=kind.value,
+            role=semantic_kind_role(kind).value,
             span_count=len(values),
             succeeded_count=statuses["succeeded"],
             failed_count=statuses["failed"],

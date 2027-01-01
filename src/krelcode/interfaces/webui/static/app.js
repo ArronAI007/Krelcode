@@ -198,7 +198,8 @@ function renderBusinessFlows(payload) {
       if (stage.duration_ms !== null && stage.duration_ms !== undefined) {
         row.append(make("span", "semantic-duration", formatDuration(stage.duration_ms)));
       }
-      const detail = stage.error || stage.output_summary || stage.input_summary;
+      const detail = [stage.error || stage.output_summary || stage.input_summary, stage.subtype]
+        .filter(Boolean).join(" · ");
       if (detail) row.append(make("span", "semantic-detail", String(detail)));
       stages.append(row);
     }
@@ -1494,7 +1495,7 @@ function renderHealth(health) {
     kindsRoot.append(make(
       "div",
       "mini-event",
-      `${item.kind} · ${item.span_count} spans · failed ${item.failed_count} · denied ${item.denied_count} · timeout ${item.timeout_count} · p50 ${formatDuration(item.duration_p50_ms)} · p95 ${formatDuration(item.duration_p95_ms)} · p99 ${formatDuration(item.duration_p99_ms)}`,
+      `${item.kind}${item.role ? ` (${item.role})` : ""} · ${item.span_count} spans · failed ${item.failed_count} · denied ${item.denied_count} · timeout ${item.timeout_count} · p50 ${formatDuration(item.duration_p50_ms)} · p95 ${formatDuration(item.duration_p95_ms)} · p99 ${formatDuration(item.duration_p99_ms)}`,
     ));
   }
 }
@@ -1511,7 +1512,7 @@ function renderSemanticNode(node, depth) {
   }
   const attrs = node.attributes || {};
   const detail = node.error || node.output_summary || node.input_summary
-    || attrs.model || attrs.tool_name || attrs.agent_role || attrs.strategy || attrs.request_id;
+    || node.subtype || attrs.model || attrs.tool_name || attrs.agent_role || attrs.strategy || attrs.request_id;
   if (detail) row.append(make("span", "semantic-detail", String(detail)));
   box.append(row);
   for (const child of node.children || []) {

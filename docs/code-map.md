@@ -476,13 +476,18 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   Web UI `Semantic Trace` 展示 `RUN → ENTRY(turn) → AGENT`，`Trace Tree` 仍展示原始
   事件 span 链（`run → trace → turn → step → span`）。
 - 业务流视图：`contracts/agent_semantics.py` 提供 `BusinessFlowStage / BusinessFlow /
-  BusinessFlowReport`；`observability/health_stats.py::build_business_flow_report()`
+  BusinessFlowReport` 与 `AgentSemanticRole / semantic_kind_role() /
+  semantic_span_subtype()`；角色统一区分 `CONTAINER_SPAN_KINDS`（RUN/ENTRY/AGENT/
+  WORKFLOW/STEP）、`OPERATION_SPAN_KINDS`（LLM/TOOL/RETRIEVAL/MEMORY/GUARDRAIL/
+  COMPACTION/HITL/INTERRUPT）、`INFRASTRUCTURE_SPAN_KINDS`，并为 GUARDRAIL/HITL/MEMORY
+  派生稳定 subtype。`observability/health_stats.py::build_business_flow_report()`
   把每个语义 `ENTRY`（或显式 `business_flow_id` 合并的多个 turn）投影成 Business Flow，
-  阶段取非结构语义操作 Span（`LLM/TOOL/GUARDRAIL/HITL/RETRIEVAL/MEMORY/COMPACTION/
-  INTERRUPT`），`business_stage`/`stage_name` 可覆盖显示名；`interfaces/webui/
-  event_filters.py::business_flow_report()` 按 Session/Run 收集，
-  `DashboardStore.business_flows()` + `GET /api/v1/business-flows` 暴露给 Web UI
-  `Business Flows` 页签；OTel 资源/属性同时导出 `gen_ai.conversation.id` 关联 Session。
+  阶段只取 `role == "operation"` 的 Span，携带 role/subtype/span_id，
+  `business_stage`/`stage_name` 可覆盖显示名；Execution Health 的
+  `kind_health[].role` 区分容器/操作健康；`interfaces/webui/event_filters.py::
+  business_flow_report()` 按 Session/Run 收集，`DashboardStore.business_flows()` +
+  `GET /api/v1/business-flows` 暴露给 Web UI `Business Flows` 页签；OTel 同时导出
+  `krelcode.semantic.role/subtype` 与 Session 关联属性 `gen_ai.conversation.id`。
 
 ### Workspace inventory and rendering notes
 

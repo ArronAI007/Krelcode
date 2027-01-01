@@ -12,6 +12,7 @@ from ..contracts.agent_semantics import (
     AgentSemanticKind,
     AgentSemanticSpan,
     AgentSemanticStatus,
+    semantic_kind_role,
 )
 from ..contracts.observability_metrics import MetricObservation
 
@@ -167,10 +168,13 @@ class OTelSemanticMapper:
         }[kind]
         attributes = {
             "krelcode.semantic.kind": kind.value,
+            "krelcode.semantic.role": semantic_kind_role(kind).value,
             "krelcode.semantic.status": AgentSemanticStatus(
                 span.status).value,
             "gen_ai.operation.name": name,
         }
+        if span.subtype:
+            attributes["krelcode.semantic.subtype"] = span.subtype
         for key in ("agent_id", "agent_role", "model", "provider", "tool_name"):
             value = span.attributes.get(key)
             if value not in (None, ""):

@@ -548,7 +548,9 @@ TOOL / GUARDRAIL / COMPACTION / HITL / INTERRUPT`。`RUN` 是一次 Run journal 
 每次用户 turn 对应一个 `ENTRY`，因此多 turn 的语义 Trace 仍保持单根；语义 Trace 按真实调用关系生成树：
 工具和 Guardrail 位于 Step 下，子 Agent 位于派发 Tool 下，摘要模型位于 Compaction 下；
 审批等待不计入 TOOL 的实际执行窗口。Web **Semantic Trace** 页签和
-`GET /api/v1/runs/{run_id}/trace` 使用同一规范结构。
+`GET /api/v1/runs/{run_id}/trace` 使用同一规范结构。Span 同时带结构角色
+`container / operation / infrastructure`，宽泛操作通过 `subtype` 细分
+（GUARDRAIL/HITL/MEMORY）；业务流阶段只投影 `operation` 角色。
 
 Web **Business Flows** 页签和 `GET /api/v1/business-flows` 在语义 Trace 上增加
 `Session → Business Flow → 业务阶段` 的可读视图：每个 Turn/Workflow 对应业务流，

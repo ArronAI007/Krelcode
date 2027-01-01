@@ -54,6 +54,7 @@ class ExecutionSpanRef:
 @dataclass(frozen=True)
 class ExecutionKindHealth:
     kind: str
+    role: str = ""
     span_count: int = 0
     succeeded_count: int = 0
     failed_count: int = 0
@@ -71,6 +72,7 @@ class ExecutionKindHealth:
     def to_dict(self) -> dict[str, object]:
         return {
             "kind": self.kind,
+            "role": self.role,
             "span_count": self.span_count,
             "succeeded_count": self.succeeded_count,
             "failed_count": self.failed_count,

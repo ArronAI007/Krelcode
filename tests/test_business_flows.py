@@ -273,3 +273,42 @@ def test_business_flows_http_api_returns_scoped_report(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def test_business_flow_stages_expose_role_and_subtype() -> None:
+    events = [
+        _event(1, 10.0, "run_started", "run", payload={
+            "workflow": {
+                "id": "bug-fix", "title": "Bug fix", "task_type": "bug_fix",
+            },
+        }),
+        _event(2, 10.1, "step_started", "step", payload={"step": 1}),
+        _event(3, 10.2, "memory_loaded", "memory", payload={
+            "entry_ids": ["memory-1"],
+            "tokens": 3,
+            "retrieval_ms": 20.0,
+            "status": "ok",
+        }),
+        _event(4, 10.3, "approval_requested", "permission", payload={
+            "request_id": "approval-1",
+            "tool_call": {"id": "tool-1", "name": "read_file"},
+            "reason": "policy",
+        }),
+        _event(5, 10.4, "security_decision_recorded", "permission", payload={
+            "tool_call_id": "tool-1",
+            "security": {"decision": "allow"},
+        }),
+        _event(6, 11.0, "run_finished", "run"),
+    ]
+    trace = build_semantic_trace(events)
+    report = build_business_flow_report(
+        trace, events, session_id="session-1", run_id="run-1")
+    assert len(report.flows) == 1
+    stages = report.flows[0].stages
+    assert [stage.name for stage in stages] == ["记忆加载", "等待审批", "安全决策"]
+    assert [stage.kind for stage in stages] == ["MEMORY", "HITL", "GUARDRAIL"]
+    assert [stage.subtype for stage in stages] == [
+        "load", "approval", "security_decision"]
+    assert all(stage.role == "operation" for stage in stages)
+    assert [stage.attributes["subtype"] for stage in stages] == [
+        "load", "approval", "security_decision"]

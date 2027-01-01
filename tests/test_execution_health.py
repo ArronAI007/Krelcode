@@ -162,6 +162,9 @@ def test_health_separates_first_failure_from_final_result() -> None:
 
     assert report.result.runtime_status == "succeeded"
     assert report.result.business_status == "failed"
+    kind_roles = {item.kind: item.role for item in report.kind_health}
+    assert kind_roles["ENTRY"] == "container"
+    assert kind_roles["TOOL"] == "operation"
     assert report.result.business_accepted is False
     failure = report.result.first_failure
     assert failure is not None

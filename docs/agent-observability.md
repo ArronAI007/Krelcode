@@ -175,6 +175,23 @@ evidence_digest / evidence_keys / cost
 | `HITL` | 审批、补充信息和人工审核；等待状态可跨 Trace 通过 Link 关联 |
 | `INTERRUPT` | 用户、模型、工具或 Action 的中断及已产生结果 |
 
+每个规范 Span 由 `contracts/agent_semantics.py` 同时给出结构角色（`role`）与可选的
+细分类型（`subtype`）：
+
+- `role = container`：`RUN / ENTRY / AGENT / WORKFLOW / STEP`，只表达层级与上下文；
+- `role = operation`：`LLM / TOOL / RETRIEVAL / MEMORY / GUARDRAIL / COMPACTION / HITL / INTERRUPT`，
+  是实际执行/业务操作，Business Flow 的阶段只取这一类；
+- `role = infrastructure`：`INFRASTRUCTURE`，只表达沙箱/MCP/运行时等执行边界，不进入业务阶段；
+- `subtype`：为宽泛操作补充稳定细分，不改变枚举与 OTel operation：
+  - `GUARDRAIL`：`security_decision / permission / hook / middleware / acceptance`
+  - `HITL`：`approval / user_input`
+  - `MEMORY`：`load / search / write / candidate / forget / governance`
+
+角色与 subtype 由纯函数 `semantic_kind_role()` / `semantic_span_subtype()` 派生，
+写入 `AgentSemanticSpan.to_dict()`、Execution Health 的 `kind_health[].role`、
+Business Flow 阶段字段与 OTel 的 `krelcode.semantic.role/subtype` 属性；事件存储
+和既有 `kind` 枚举值保持不变。
+
 规范 Span 的父子关系来自真实调用关系：
 
 ```text
@@ -235,10 +252,10 @@ Session（session_id 关联维度，不是 Span 根）
 - 边界：每个语义 `ENTRY`（turn）生成一条 Business Flow；若 `RunStarted.workflow`
   （或 `RunStarted.payload`）携带显式 `business_flow_id`，同一 `run_id` 内相同 id 的
   turn 会合并成同一条流程；
-- 阶段：取 `ENTRY` 子树下除 `RUN/ENTRY/AGENT/WORKFLOW/STEP/INFRASTRUCTURE` 之外的
-  语义操作 Span（`LLM/TOOL/RETRIEVAL/MEMORY/GUARDRAIL/COMPACTION/HITL/INTERRUPT`），
-  保留 `span_id` 用于下钻 Semantic Trace；阶段名默认按类型 + 工具/模型推导，事件
-  payload 中的 `business_stage` / `stage_name` 可覆盖显示名；
+- 阶段：取 `ENTRY` 子树下 `role == "operation"` 的语义 Span
+  （`LLM/TOOL/RETRIEVAL/MEMORY/GUARDRAIL/COMPACTION/HITL/INTERRUPT`），保留
+  `span_id`、`role`、`subtype` 用于下钻 Semantic Trace；阶段名默认按类型/子类型 +
+  工具/模型推导，事件 payload 中的 `business_stage` / `stage_name` 可覆盖显示名；
 - 归属：流程携带 `session_id/run_id/trace_id/turn_id/workflow_id/task_id/task_type`、
   状态、耗时和阶段列表；Session 只作为关联来源，因此同一 Session 可以有跨 Run 的
   多条业务流；

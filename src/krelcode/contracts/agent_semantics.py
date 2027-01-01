@@ -27,6 +27,102 @@ class AgentSemanticKind(str, Enum):
     INTERRUPT = "INTERRUPT"
 
 
+class AgentSemanticRole(str, Enum):
+    """Structural role of a canonical semantic span."""
+
+    CONTAINER = "container"
+    OPERATION = "operation"
+    INFRASTRUCTURE = "infrastructure"
+
+
+CONTAINER_SPAN_KINDS = frozenset({
+    AgentSemanticKind.RUN,
+    AgentSemanticKind.ENTRY,
+    AgentSemanticKind.AGENT,
+    AgentSemanticKind.WORKFLOW,
+    AgentSemanticKind.STEP,
+})
+OPERATION_SPAN_KINDS = frozenset({
+    AgentSemanticKind.LLM,
+    AgentSemanticKind.TOOL,
+    AgentSemanticKind.RETRIEVAL,
+    AgentSemanticKind.MEMORY,
+    AgentSemanticKind.GUARDRAIL,
+    AgentSemanticKind.COMPACTION,
+    AgentSemanticKind.HITL,
+    AgentSemanticKind.INTERRUPT,
+})
+INFRASTRUCTURE_SPAN_KINDS = frozenset({AgentSemanticKind.INFRASTRUCTURE})
+
+
+def semantic_kind_role(
+    kind: AgentSemanticKind | str,
+) -> AgentSemanticRole:
+    """Return the structural role; unknown kinds fail closed as infrastructure."""
+    value = AgentSemanticKind(kind)
+    if value in CONTAINER_SPAN_KINDS:
+        return AgentSemanticRole.CONTAINER
+    if value in OPERATION_SPAN_KINDS:
+        return AgentSemanticRole.OPERATION
+    return AgentSemanticRole.INFRASTRUCTURE
+
+
+def semantic_span_subtype(
+    kind: AgentSemanticKind | str,
+    name: str,
+    attributes: Mapping[str, object] | None = None,
+) -> str:
+    """Return a stable subtype for broad operation kinds.
+
+    The canonical enum stays closed; subtype carries finer-grained meaning
+    without changing existing wire values or OTel operation names.
+    """
+    value = AgentSemanticKind(kind)
+    normalized = str(name or "").strip().lower().replace("_", ".").replace(" ", ".")
+    attrs = attributes or {}
+    if value is AgentSemanticKind.GUARDRAIL:
+        if "security" in normalized:
+            return "security_decision"
+        if "permission" in normalized:
+            return "permission"
+        if "hook" in normalized:
+            return "hook"
+        if "middleware" in normalized:
+            return "middleware"
+        if "acceptance" in normalized:
+            return "acceptance"
+        return "guardrail"
+    if value is AgentSemanticKind.HITL:
+        if "approval" in normalized:
+            return "approval"
+        if "user.input" in normalized or "input" in normalized:
+            return "user_input"
+        return "hitl"
+    if value is AgentSemanticKind.MEMORY:
+        for key in ("memory_operation", "operation", "action"):
+            candidate = str(attrs.get(key) or "").strip().lower()
+            if candidate:
+                normalized = f"{normalized}.{candidate.replace('_', '.')}"
+                break
+        if "load" in normalized or "read" in normalized or "recall" in normalized:
+            return "load"
+        if "search" in normalized or "retrieve" in normalized:
+            return "search"
+        if "candidate" in normalized:
+            return "candidate"
+        if (
+            "write" in normalized or "written" in normalized
+            or "store" in normalized or "save" in normalized
+        ):
+            return "write"
+        if "forget" in normalized or "delete" in normalized or "remove" in normalized:
+            return "forget"
+        if "governance" in normalized or "review" in normalized or "accept" in normalized:
+            return "governance"
+        return "memory"
+    return ""
+
+
 class AgentSemanticStatus(str, Enum):
     STARTED = "started"
     WAITING = "waiting"
@@ -98,12 +194,22 @@ class AgentSemanticSpan:
             return None
         return max(0.0, (self.ended_at - self.started_at) * 1000.0)
 
+    @property
+    def role(self) -> AgentSemanticRole:
+        return semantic_kind_role(self.kind)
+
+    @property
+    def subtype(self) -> str:
+        return semantic_span_subtype(self.kind, self.name, self.attributes)
+
     def to_dict(self) -> dict[str, object]:
         return {
             "span_id": self.span_id,
             "parent_span_id": self.parent_span_id,
             "trace_id": self.trace_id,
             "kind": AgentSemanticKind(self.kind).value,
+            "role": self.role.value,
+            "subtype": self.subtype,
             "name": self.name,
             "status": AgentSemanticStatus(self.status).value,
             "started_at": self.started_at,
@@ -210,6 +316,8 @@ class BusinessFlowStage:
     span_id: str
     name: str
     kind: str
+    role: str = AgentSemanticRole.OPERATION.value
+    subtype: str = ""
     status: str = "unknown"
     started_at: float = 0.0
     ended_at: float = 0.0
@@ -222,8 +330,8 @@ class BusinessFlowStage:
         object.__setattr__(
             self, "attributes", MappingProxyType(dict(self.attributes)))
         for name in (
-            "stage_id", "span_id", "name", "kind", "status",
-            "input_summary", "output_summary", "error",
+            "stage_id", "span_id", "name", "kind", "role", "subtype",
+            "status", "input_summary", "output_summary", "error",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -244,6 +352,8 @@ class BusinessFlowStage:
             "span_id": self.span_id,
             "name": self.name,
             "kind": self.kind,
+            "role": self.role,
+            "subtype": self.subtype,
             "status": self.status,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
@@ -366,10 +476,16 @@ class BusinessFlowReport:
 
 __all__ = [
     "AgentSemanticKind",
+    "AgentSemanticRole",
     "AgentSemanticSpan",
     "AgentSemanticStatus",
     "AgentSemanticTrace",
     "BusinessFlow",
     "BusinessFlowReport",
     "BusinessFlowStage",
+    "CONTAINER_SPAN_KINDS",
+    "INFRASTRUCTURE_SPAN_KINDS",
+    "OPERATION_SPAN_KINDS",
+    "semantic_kind_role",
+    "semantic_span_subtype",
 ]

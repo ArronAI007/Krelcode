@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from ..contracts.agent_semantics import (
     AgentSemanticKind,
+    AgentSemanticRole,
     AgentSemanticSpan,
     AgentSemanticStatus,
     AgentSemanticTrace,
@@ -98,31 +99,25 @@ def _ref(span: AgentSemanticSpan) -> ExecutionSpanRef:
     )
 
 
-_STRUCTURAL_KINDS = {
-    AgentSemanticKind.RUN,
-    AgentSemanticKind.ENTRY,
-    AgentSemanticKind.AGENT,
-    AgentSemanticKind.WORKFLOW,
-    AgentSemanticKind.STEP,
-    AgentSemanticKind.INFRASTRUCTURE,
-}
 _STAGE_ATTRIBUTE_KEYS = (
     "tool_name", "tool_call_id", "model", "provider", "call_id",
     "attempt_id", "request_id", "target_span_id", "decision",
     "business_stage", "stage_name",
 )
 _GUARDRAIL_LABELS = {
-    "security_decision_recorded": "安全决策",
-    "permission_denied": "权限拒绝",
-    "hook_triggered": "Hook 校验",
-    "middleware_evaluated": "Middleware 校验",
-    "acceptance_evaluated": "验收评估",
+    "security_decision": "安全决策",
+    "permission": "权限拒绝",
+    "hook": "Hook 校验",
+    "middleware": "Middleware 校验",
+    "acceptance": "验收评估",
 }
-_HITL_LABELS = {
-    "approval_requested": "等待审批",
-    "approval_resolved": "审批确认",
-    "user_input_requested": "等待用户输入",
-    "user_input_resolved": "用户输入完成",
+_MEMORY_LABELS = {
+    "load": "记忆加载",
+    "search": "记忆检索",
+    "write": "记忆写入",
+    "candidate": "记忆候选",
+    "forget": "记忆删除",
+    "governance": "记忆治理",
 }
 _TERMINAL_FLOW_STATUS = {
     "run_finished": "succeeded",
@@ -250,7 +245,7 @@ def build_business_flow_report(
         stages = tuple(
             _business_stage(span, stage_names)
             for span in descendants
-            if AgentSemanticKind(span.kind) not in _STRUCTURAL_KINDS
+            if span.role is AgentSemanticRole.OPERATION
         )
         accumulator = grouped.setdefault(flow_id, _FlowAccumulator())
         accumulator.entries.append(entry)
@@ -381,20 +376,25 @@ def _business_stage(
     explicit = explicit or str(
         attrs.get("business_stage") or attrs.get("stage_name") or "").strip()
     name = explicit or _default_stage_name(span, attrs)
+    stage_attributes = {
+        key: attrs[key] for key in _STAGE_ATTRIBUTE_KEYS if key in attrs
+    }
+    if span.subtype:
+        stage_attributes["subtype"] = span.subtype
     return BusinessFlowStage(
         stage_id=span.span_id,
         span_id=span.span_id,
         name=name,
         kind=AgentSemanticKind(span.kind).value,
+        role=span.role.value,
+        subtype=span.subtype,
         status=AgentSemanticStatus(span.status).value,
         started_at=span.started_at,
         ended_at=span.ended_at,
         input_summary=span.input_summary,
         output_summary=span.output_summary,
         error=span.error,
-        attributes={
-            key: attrs[key] for key in _STAGE_ATTRIBUTE_KEYS if key in attrs
-        },
+        attributes=stage_attributes,
     )
 
 
@@ -416,13 +416,25 @@ def _default_stage_name(
     if kind is AgentSemanticKind.RETRIEVAL:
         return "知识检索"
     if kind is AgentSemanticKind.MEMORY:
-        return "记忆操作"
+        return _MEMORY_LABELS.get(span.subtype, "记忆操作")
     if kind is AgentSemanticKind.GUARDRAIL:
-        return _GUARDRAIL_LABELS.get(span.name, span.name or "策略校验")
+        return _GUARDRAIL_LABELS.get(span.subtype, span.name or "策略校验")
     if kind is AgentSemanticKind.COMPACTION:
         return "上下文压缩"
     if kind is AgentSemanticKind.HITL:
-        return _HITL_LABELS.get(span.name, "人工交互")
+        if span.subtype == "approval":
+            if "request" in span.name.lower():
+                return "等待审批"
+            if "resolv" in span.name.lower():
+                return "审批确认"
+            return "审批"
+        if span.subtype == "user_input":
+            if "request" in span.name.lower():
+                return "等待用户输入"
+            if "resolv" in span.name.lower():
+                return "用户输入完成"
+            return "用户输入"
+        return "人工交互"
     if kind is AgentSemanticKind.INTERRUPT:
         return "中断处理"
     return span.name or kind.value
