@@ -11,6 +11,9 @@ def dispatch(argv: Sequence[str]) -> int:
         from .interaction_latency import main as latency_main
 
         return latency_main(args[1:])
+    if args and args[0] == "replay":
+        from .replay_cli import main as replay_main
+        return replay_main(args[1:])
     if args and args[0] == "airt":
         from .airt_redteam import main as airt_main
         return airt_main(args[1:])

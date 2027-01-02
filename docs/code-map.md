@@ -622,6 +622,13 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   fixtures/catalog 形式提供（默认 `not_run`，不进入 turn 主循环）。威胁模型见
   `docs/security-threat-model.md`；CLI `krelcode benchmark airt [--gate] [--save]`；
   失败探针可经 `build_safety_regression_cases` 提升为 `RegressionCase`。
+- Trace → Test 回放 Harness：`scheduling/benchmarks/replay_harness.py` + `replay_cli.py`
+  提供 trace 脱敏/裁剪/泄漏扫描（`replay-fixture-v1`）、严格 `ReplayToolRegistry`
+  mock（`unexpected_tool_call` fail-closed）、硬断言（工具顺序/JSON Schema/预算/
+  副作用/secret）+ 可选非权威语义 Judge，以及 fixture 存储/防篡改 digest 与
+  `original_failure`/`safety_adversarial` 回归提升；CLI
+  `krelcode benchmark replay --events|--fixture|--run-all --gate`；不进入 turn 主循环、
+  不执行真实外部工具。文档见 `docs/replay-harness.md`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
