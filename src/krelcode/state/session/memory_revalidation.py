@@ -6,13 +6,14 @@ import hashlib
 import re
 import subprocess
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 
-from .memory_models import MemoryEntry
+from .memory_models import MemoryEntry, MemoryReviewState
 
 
 class MemoryRevalidationStatus(str, Enum):
@@ -208,6 +209,53 @@ def revalidate_memory_entry(
     )
 
 
+
+def apply_memory_revalidation(
+    entry: MemoryEntry,
+    report: MemoryRevalidationReport,
+    *,
+    persist_unverifiable: bool = False,
+) -> tuple[MemoryEntry, bool]:
+    """Apply one report without repeatedly decaying stale confidence."""
+    status = MemoryRevalidationStatus(report.status)
+    metadata = {
+        **dict(entry.metadata),
+        "last_revalidation": report.to_dict(),
+    }
+    raw_previous = entry.metadata.get("last_revalidation")
+    previous_status = (
+        str(raw_previous.get("status") or "")
+        if isinstance(raw_previous, Mapping) else ""
+    )
+    if status is MemoryRevalidationStatus.STALE:
+        if entry.review_state is MemoryReviewState.NEEDS_REVIEW and previous_status == "stale":
+            return entry, False
+        updated = replace(
+            entry,
+            review_state=MemoryReviewState.NEEDS_REVIEW,
+            confidence=(
+                entry.confidence
+                if entry.review_state is MemoryReviewState.NEEDS_REVIEW
+                else max(0.0, entry.confidence - 0.15)
+            ),
+            metadata=metadata,
+        )
+        return updated, True
+    if status is MemoryRevalidationStatus.FRESH:
+        if entry.last_verified_at and previous_status == "fresh":
+            return entry, False
+        verified_at = datetime.now(timezone.utc).replace(microsecond=0)
+        return replace(
+            entry,
+            last_verified_at=verified_at.isoformat(),
+            metadata=metadata,
+        ), True
+    if not persist_unverifiable:
+        return entry, False
+    if previous_status == "unverifiable":
+        return entry, False
+    return replace(entry, metadata=metadata), True
+
 def _paths_from_text(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(
         match.group(1)
@@ -247,6 +295,7 @@ def _file_digest(path: Path) -> str:
 
 
 __all__ = [
+    "apply_memory_revalidation",
     "MemoryRevalidationReport",
     "MemoryRevalidationStatus",
     "MemoryValidationContext",

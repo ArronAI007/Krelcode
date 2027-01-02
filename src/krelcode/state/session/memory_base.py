@@ -115,7 +115,7 @@ class MemoryStoreBase:
     ) -> tuple[MemoryEntry, ...]:
         raise NotImplementedError
 
-    def _write_scope(self, path: Path, entries: Iterable[MemoryEntry]) -> None:
+    def _write_scope(self, path: Path, entries: Iterable[MemoryEntry], *, quarantine: bool = True) -> None:
         raise NotImplementedError
 
     def _safe_generated_path(self, path: Path, *, root: Path) -> bool:

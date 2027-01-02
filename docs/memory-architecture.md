@@ -334,7 +334,7 @@ Topics: <n>
 
 `/memory migrate [user|project|session]` 与 `memory_migration.py` 做幂等迁移：
 
-1. 逐行解析 JSON，跳过损坏行与非对象行；
+1. 逐行解析 JSON，跳过损坏行与非对象行；`/memory integrity` 可在不读取正文的前提下报告损坏行号与错误类型；
 2. 补全当前 schema 字段并重新脱敏；
 3. 以规范化文本摘要去重，合并重复项的 tag/metadata，保留 pinned；
 4. 仅在规范化内容确实变化时创建 `entries.jsonl.bak-YYYYMMDD-HHMMSS[-N]` 备份；
@@ -345,7 +345,7 @@ Topics: <n>
 
 阅读存储层时可以把“读”拆成四步：
 
-1. **加载**：按 `scope_path(scope)` 读取 JSONL，跳过空行与损坏行；缺失字段由 `MemoryRecordCodec`/`MemoryEntry` 兼容补齐；
+1. **加载**：按 `scope_path(scope)` 读取 JSONL，跳过空行与损坏行；缺失字段由 `MemoryRecordCodec`/`MemoryEntry` 兼容补齐；`_write_scope` 重写前若发现损坏行会自动保留 0600 `*.quarantined-*` 副本并写入内容无关 lineage 事件/指标（`/memory integrity --quarantine` 可显式触发并修复重写）；
 2. **过滤**：`memory_is_tombstoned()` 剔除已删除身份；身份与授权过滤在更高层（`memory_asset_allowed` + `MemoryAccessGrant`）执行，因此同一份存储可用于不同 principal 视图；
 3. **排序与截断**：列表默认按更新时间倒序，支持 `limit=0` 表示全量（受 `MAX_ENTRIES=200` 有界约束）；检索按打分排序并 `limit` 截断；
 4. **派生视图**：`_view_snapshots()` 分别生成 project/session 视图与 user 视图；返回 `MemoryIndexSnapshot(text, topics, entries, truncated)`，其中 `truncated` 明确暴露是否因预算裁剪。
@@ -515,7 +515,9 @@ ID 支持完整值或唯一后缀。`add` 的默认值是 `project` 作用域与
 **再验证（`memory_revalidation.py`）**
 
 - 写入候选时可用 `capture_memory_validation_context(workspace_root, text=...)` 记录文本中提及路径的存在性、工作区指纹等；
-- `[memory].revalidate_on_search=true` 时，搜索会触发对过期/可验证条目的重新验证（`_revalidate_search_entries`），更新 `last_verified_at` 与状态；
+- `[memory].revalidate_on_search=true` 时，搜索和 v3 自动 Memory 索引注入都会触发对可验证条目的重新验证（`_revalidate_search_entries`）；FRESH 更新 `last_verified_at` 一次，STALE 将条目标为 `needs_review` 且不重复衰减 confidence；
+- 当前时间召回（`as_of=None`）默认排除 `needs_review` 与 lifecycle `STALE` 条目，而不是仅降低排序；历史 `as_of` / 管理视图仍可显式查看；
+- 写入、Auto Memory 接受与召回前复用 `core/prompt_injection.scan_untrusted_text`：达到风险阈值的记忆自动进入 `needs_review`、记录内容无关 `injection_risk_*` 元数据并从自动注入/当前搜索排除；旧记录无元数据时在召回时扫描；
 - `revalidate_entry` 命令与 revalidation 逻辑保证“记忆里的路径/事实”不会在代码变化后仍被当作当前真相。
 
 ---

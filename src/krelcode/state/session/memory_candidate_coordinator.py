@@ -33,7 +33,7 @@ from .memory_models import (
     MemoryStabilityLayer,
     validate_memory_structure,
 )
-from .memory_utils import memory_texts_conflict
+from .memory_utils import memory_injection_needs_review, memory_injection_scan, memory_texts_conflict
 from .memory_revalidation import capture_memory_validation_context
 
 
@@ -186,12 +186,16 @@ class AutoMemoryCoordinator:
             conflicts = self._memory_conflicts(candidate)
             candidate = self.queue.set_external_conflict_ids(
                 candidate.id, conflicts) or candidate
+            candidate_injection = memory_injection_scan(
+                candidate.text, candidate.why,
+                candidate.how_to_apply, candidate.topic)
             if (
                 self.mode is AutoMemoryMode.AUTO
                 and candidate.status is MemoryCandidateStatus.PENDING
                 and candidate.confidence >= self.auto_threshold
                 and not candidate.conflict_ids
                 and candidate.structurally_complete
+                and not memory_injection_needs_review(candidate_injection)
             ):
                 candidate = self.accept(candidate.id) or candidate
                 if candidate.status is MemoryCandidateStatus.ACCEPTED:
@@ -230,6 +234,10 @@ class AutoMemoryCoordinator:
             }
             else MemoryOrigin.AGENT_INFERRED
         )
+        injection = memory_injection_scan(
+            candidate.text, candidate.why,
+            candidate.how_to_apply, candidate.topic)
+        risk_review = memory_injection_needs_review(injection)
         entry = self.store.add(
             candidate.text,
             scope=MemoryScope.PROJECT,
@@ -254,13 +262,15 @@ class AutoMemoryCoordinator:
             review_state=(
                 "quarantined"
                 if candidate.conflict_decision is MemoryConflictDecision.QUARANTINE
-                else "active"
-                if candidate.conflict_decision in {
-                    MemoryConflictDecision.KEEP_BOTH,
-                    MemoryConflictDecision.SUPERSEDE,
-                }
                 else "needs_review"
-                if candidate.conflict_ids else "active"
+                if risk_review or (
+                    candidate.conflict_ids
+                    and candidate.conflict_decision not in {
+                        MemoryConflictDecision.KEEP_BOTH,
+                        MemoryConflictDecision.SUPERSEDE,
+                    }
+                )
+                else "active"
             ),
             tags=("auto-memory", candidate.trigger_value),
             source="auto-memory:review",
@@ -280,6 +290,7 @@ class AutoMemoryCoordinator:
                 "source_reliability_score": (
                     candidate.source_reliability_score),
                 "memory_class": MemoryClass(candidate.memory_class).value,
+                **injection,
                 **capture_memory_validation_context(
                     self.store.workspace_root,
                     text=candidate.text,

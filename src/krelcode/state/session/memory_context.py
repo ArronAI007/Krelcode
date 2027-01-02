@@ -39,6 +39,7 @@ from .memory_lineage import (
     MemoryLineageEvent,
     MemoryLineageRecorder,
 )
+from .memory_temporal import memory_recall_allowed
 from .memory_utils import _entry_topic_slug, memory_digest
 
 
@@ -260,6 +261,10 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[str, tuple[MemoryEntry, ...], tuple[MemoryTopic, ...]]:
         """Render the always-on index as one bounded Memory Evidence block."""
+        selected_scopes = self._coerce_scopes(scopes)
+        revalidate = getattr(self, "_revalidate_search_entries", None)
+        if callable(revalidate):
+            revalidate(self.list(limit=0, scopes=selected_scopes))
         snapshot = self.index_snapshot(
             scopes=scopes,
             max_entries=max_entries,
@@ -306,10 +311,16 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         if max_entries <= 0 or max_chars <= 0:
             return {}
         selected_scopes = self._coerce_scopes(scopes)
-        by_scope = {
-            scope: [
-                item for item in self.list(limit=0, scopes=(scope,))
-                if memory_asset_allowed(
+        revalidate = getattr(self, "_revalidate_search_entries", None)
+        by_scope: dict[MemoryScope, list[MemoryEntry]] = {}
+        for scope in selected_scopes:
+            loaded = self.list(limit=0, scopes=(scope,))
+            if callable(revalidate):
+                loaded = revalidate(loaded)
+            by_scope[scope] = [
+                item for item in loaded
+                if memory_recall_allowed(item)
+                and memory_asset_allowed(
                     item,
                     principal_id=principal_id,
                     project_id=project_id,
@@ -327,8 +338,6 @@ class MemoryStoreContextMixin(MemoryStoreBase):
                     )
                 )
             ]
-            for scope in selected_scopes
-        }
         included: dict[MemoryScope, list[MemoryEntry]] = defaultdict(list)
         slots = max_entries
         # Allocate scarce prompt budget from most-specific to least-specific.

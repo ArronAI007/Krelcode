@@ -213,6 +213,7 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/memory trace <memory-id\|candidate-id>` | 内容无关地查看候选、写入、召回注入、固定及生命周期 lineage；不输出记忆正文 |
 | `/memory access` | 查看当前 Agent 的 Memory capability grant；无显式 grant 时显示本地默认过滤 |
 | `/memory metrics` | 从 lineage 汇总 Memory 写入索引、撤权/删除传播延迟的样本数与 P50/P95/P99/max |
+| `/memory integrity [user\|project\|session] [--quarantine]` | 扫描权威 JSONL 并报告损坏行号与错误类型（`invalid_json`/`non_object`/`missing_text`/`invalid_asset` 等，内容无关）；`--quarantine` 在修复重写前保留 0600 隔离副本并发出治理事件；任何重写前都会自动隔离损坏原文件 |
 | `/memory add <text> [--scope user\|project\|session] [--type user\|feedback\|project\|reference] [--why <原因>] [--how <应用方式>] [--topic <主题>]` | 写入指定作用域，缺省 project/reference；feedback/project 强制 Why/How；兼容 `/memory add <scope> <text>` |
 | `/memory classify <id> <public\|internal\|confidential\|restricted>` | 修改敏感级别并生成新 revision；后续召回立即使用新级别过滤 |
 | `/memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]` | 原子纠正正文并生成新 revision；纠正原因进入内容无关治理事件 |

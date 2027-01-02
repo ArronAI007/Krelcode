@@ -52,6 +52,7 @@ from .memory_governance_ops import (
     entry_lines as _entry_lines,
     forget_result,
     governance_changed as _governance_changed,
+    integrity_result,
     memory_event_fields,
     metrics_result,
     parse_correction as _parse_correction,
@@ -549,6 +550,9 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
 
     if operation == "reap":
         return await reap_result(ctx, store, rest)
+
+    if operation == "integrity":
+        return await integrity_result(ctx, store, rest)
 
     if operation == "export":
         return await export_result(ctx, store, rest)

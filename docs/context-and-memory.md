@@ -727,7 +727,7 @@ Memory 使用逐行 JSON，采用临时文件加原子替换；读取时以文�
 
 默认迁移 project 文件，也可指定 `user` 或 `session`。迁移过程：
 
-1. 逐行解析 JSON，跳过损坏或非对象行；
+1. 逐行解析 JSON，跳过损坏或非对象行；日常请用 `/memory integrity` 查看损坏行号/错误类型，重写前会自动保留 0600 隔离副本；
 2. 补全当前 schema 并重新脱敏；
 3. 按规范化文本摘要去重；
 4. 合并重复项的 tag/metadata，并保留 pinned 状态；
@@ -759,7 +759,9 @@ Working Context 和 Hook runtime context 为 untrusted knowledge，只能进入
 常见 `api_key/token/password/cookie/authorization/private_key`、Bearer、JWT、云厂商 key
 与私钥块都会替换为 `***`。事件只携带 ID、scope、token、hash、数量和 digest，不携带记忆
 正文。模型生成的 Memory 一律作为不可信 contextual knowledge 注入，不能覆盖 system
-prompt、权限、Sandbox 或工具规则。
+prompt、权限、Sandbox 或工具规则。写入、候选接受和召回前复用 prompt-injection
+扫描器：命中风险阈值的条目自动进入 `needs_review` 并退出当前自动注入/搜索；
+`needs_review`、lifecycle `STALE` 与高注入风险条目默认不会进入当前时间召回。
 
 ## 10. Stream JSON 事件协议
 

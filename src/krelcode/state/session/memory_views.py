@@ -22,6 +22,7 @@ from .memory_models import (
     coerce_memory_type,
     memory_asset_allowed,
 )
+from .memory_temporal import memory_recall_allowed
 from .memory_utils import _entry_topic_slug, _one_line, memory_topic_slug
 
 class MemoryStoreViewMixin(MemoryStoreBase):
@@ -40,7 +41,8 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         raw_entries = self.list(limit=0, scopes=selected_scopes)
         entries = [
             entry for entry in raw_entries
-            if memory_asset_allowed(
+            if memory_recall_allowed(entry)
+            and memory_asset_allowed(
                 entry,
                 principal_id=principal_id,
                 project_id=project_id,

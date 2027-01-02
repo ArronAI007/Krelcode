@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Optional
 
+from krelcode.contracts.state_objects import StateObjectStatus
 from .memory_base import MemoryStoreBase
 from .memory_models import (
     MAX_WHY_CHARS,
@@ -22,7 +23,38 @@ from .memory_models import (
     memory_asset_allowed,
 )
 from .memory_time_utils import memory_temporally_active, timestamp_to_iso
-from .memory_utils import sanitize_memory_text
+from .memory_utils import memory_entry_injection_needs_review, sanitize_memory_text
+
+
+def memory_recall_allowed(
+    entry: MemoryEntry,
+    *,
+    as_of: float | None = None,
+    include_needs_review: bool = False,
+    include_stale: bool = False,
+    include_risky: bool = False,
+) -> bool:
+    """Gate current recall: paused entries do not reach the model or search."""
+    if entry.review_state is MemoryReviewState.QUARANTINED:
+        return False
+    if (
+        not include_risky
+        and memory_entry_injection_needs_review(entry)
+    ):
+        return False
+    if as_of is None:
+        if (
+            not include_needs_review
+            and entry.review_state is MemoryReviewState.NEEDS_REVIEW
+        ):
+            return False
+        if (
+            not include_stale
+            and StateObjectStatus(entry.lifecycle_status)
+            is StateObjectStatus.STALE
+        ):
+            return False
+    return True
 
 
 def search_entry_allowed(
@@ -34,8 +66,19 @@ def search_entry_allowed(
     project_id: str = "",
     session_id: str = "",
     task_id: str = "",
+    include_needs_review: bool = False,
+    include_stale: bool = False,
+    include_risky: bool = False,
 ) -> bool:
     """Apply lifecycle/identity/temporal visibility for one search entry."""
+    if not memory_recall_allowed(
+        entry,
+        as_of=as_of,
+        include_needs_review=include_needs_review,
+        include_stale=include_stale,
+        include_risky=include_risky,
+    ):
+        return False
     if entry.review_state is MemoryReviewState.QUARANTINED:
         return False
     if coerce_memory_class(entry.memory_class) is MemoryClass.WORKING:
@@ -121,5 +164,6 @@ class MemoryStoreTemporalMixin(MemoryStoreBase):
 
 __all__ = [
     "MemoryStoreTemporalMixin",
+    "memory_recall_allowed",
     "search_entry_allowed",
 ]

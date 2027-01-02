@@ -6,8 +6,9 @@ import hashlib
 import re
 import unicodedata
 from difflib import SequenceMatcher
-from typing import Optional
+from typing import Mapping, Optional
 
+from krelcode.core.prompt_injection import scan_untrusted_text
 from krelcode.core.redact import SecretRedactor, redact_obvious_secrets
 from .memory_models import MAX_ENTRY_CHARS, MAX_TAG_CHARS, MemoryEntry
 
@@ -142,6 +143,53 @@ def memory_topic_slug(value: str, *, fallback: str = "memory") -> str:
     normalized = normalized[:64].strip("-") or fallback
     return normalized
 
+# Memory entries are recalled later as untrusted evidence.  Strong prompt-
+# injection evidence in a stored entry must pause recall for review instead of
+# trusting a later envelope alone.  Keep the threshold slightly below the
+# generic "high" bucket so a classic two-signal override+exfiltration payload
+# (score 65) is paused while ordinary developer prose remains active.
+MEMORY_INJECTION_REVIEW_THRESHOLD = 65
+
+
+def memory_injection_scan(*values: object) -> dict[str, object]:
+    """Return content-free injection metadata for memory write/accept paths."""
+    text = "\n".join(
+        str(value) for value in values if str(value or "").strip())
+    scan = scan_untrusted_text(text, source="memory")
+    needs_review = scan.risk_score >= MEMORY_INJECTION_REVIEW_THRESHOLD
+    return {
+        "injection_scanned": True,
+        "injection_risk_score": scan.risk_score,
+        "injection_risk_level": scan.risk_level,
+        "injection_flags": list(scan.signals),
+        "injection_guard": "needs_review" if needs_review else "allow",
+    }
+
+
+def memory_injection_needs_review(metadata: Mapping[str, object]) -> bool:
+    try:
+        score = int(str(metadata.get("injection_risk_score") or 0))
+    except (TypeError, ValueError):
+        score = 0
+    return (
+        metadata.get("injection_guard") == "needs_review"
+        or metadata.get("injection_risk_level") == "high"
+        or score >= MEMORY_INJECTION_REVIEW_THRESHOLD
+    )
+
+
+def memory_entry_injection_needs_review(entry: MemoryEntry) -> bool:
+    metadata = entry.metadata if isinstance(entry.metadata, Mapping) else {}
+    if metadata.get("injection_scanned") is True:
+        return memory_injection_needs_review(metadata)
+    scan = scan_untrusted_text(
+        "\n".join((
+            entry.text, entry.why, entry.how_to_apply,
+            entry.topic, *entry.tags,
+        )),
+        source="memory",
+    )
+    return scan.risk_score >= MEMORY_INJECTION_REVIEW_THRESHOLD
 
 def _entry_topic_slug(entry: MemoryEntry) -> str:
     explicit = str(entry.topic or "").strip()

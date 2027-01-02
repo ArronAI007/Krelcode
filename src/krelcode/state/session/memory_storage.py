@@ -17,7 +17,7 @@ from typing import ContextManager, Iterable, List, Mapping, Optional
 from krelcode.core.redact import MASK, SecretRedactor
 from krelcode.core.file_lock import InterProcessFileLock
 from krelcode.contracts.state_objects import StateObjectStatus
-from .memory_record_codec import MemoryStoreRecordMixin
+from .memory_record_codec import MemoryStoreRecordMixin, _guard_memory_injection
 from .memory_metadata_index import LocalMemoryMetadataIndex
 from .memory_retrieval import (
     LocalBm25MemoryAdapter,
@@ -44,7 +44,6 @@ from .memory_models import (
     MemoryKind,
     MemoryBoundaryPolicy,
     MemoryOrigin,
-    MemoryClass,
     MemoryReviewState,
     MemoryRevisionConflict,
     MemoryScope,
@@ -101,8 +100,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 self.project_path,
                 user_path=self.user_path,
             ))
-        self.metadata_index = metadata_index or LocalMemoryMetadataIndex(
-            self.project_path.parent / "memory-index.sqlite3")
+        self.metadata_index = metadata_index or LocalMemoryMetadataIndex(self.project_path.parent / "memory-index.sqlite3")
         self.retrieval_adapters = retrieval_adapters or MemoryRetrievalAdapters(
             bm25=LocalBm25MemoryAdapter(),
             vector=None,
@@ -506,17 +504,15 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         safe_why = ""
         safe_how = ""
         if str(why).strip():
-            safe_why = sanitize_memory_text(
-                why, redactor=self.redactor, max_chars=MAX_WHY_CHARS)
+            safe_why = sanitize_memory_text(why, redactor=self.redactor, max_chars=MAX_WHY_CHARS)
         if str(how_to_apply).strip():
-            safe_how = sanitize_memory_text(
-                how_to_apply,
-                redactor=self.redactor,
-                max_chars=MAX_WHY_CHARS,
-            )
+            safe_how = sanitize_memory_text(how_to_apply, redactor=self.redactor, max_chars=MAX_WHY_CHARS)
         validate_memory_structure(normalized_type, safe_why, safe_how)
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         safe_metadata = self._sanitize_metadata(dict(metadata or {}))
+        safe_metadata, review_state = _guard_memory_injection(
+            safe_text, safe_why, safe_how, topic,
+            safe_metadata, review_state)
         if isinstance(safe_metadata, dict):
             if (
                 normalized_scope is MemoryScope.PROJECT
@@ -705,15 +701,20 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             )
             validate_memory_structure(
                 coerce_memory_type(entry.memory_type), safe_why, safe_how)
+            guarded, correction_state = _guard_memory_injection(
+                safe_text, safe_why, safe_how, entry.topic,
+                entry.metadata, MemoryReviewState.ACTIVE)
             metadata = self._sanitize_metadata({
-                **dict(entry.metadata),
+                **guarded,
                 "corrected_at": datetime.now().astimezone().isoformat(
                     timespec="seconds"),
                 "correction_count": int(
                     str(entry.metadata.get("correction_count") or 0)) + 1,
-                "last_correction_reason": sanitize_memory_text(
-                    reason, redactor=self.redactor,
-                    max_chars=MAX_WHY_CHARS),
+                "last_correction_reason": (
+                    sanitize_memory_text(
+                        reason, redactor=self.redactor,
+                        max_chars=MAX_WHY_CHARS)
+                    if str(reason).strip() else ""),
             })
             return self._replace_entry(replace(
                 entry,
@@ -722,7 +723,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 how_to_apply=safe_how,
                 metadata=(
                     metadata if isinstance(metadata, dict) else {}),
-                review_state=MemoryReviewState.ACTIVE,
+                review_state=correction_state,
                 lifecycle_status=StateObjectStatus.ACTIVE,
             ), expected_revision=expected_revision)
         return None
@@ -797,29 +798,11 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             if not isinstance(validation_context, MemoryValidationContext):
                 return None
             report = revalidate_memory_entry(entry, validation_context)
-            metadata = {
-                **dict(entry.metadata),
-                "last_revalidation": report.to_dict(),
-            }
-            if report.status is MemoryRevalidationStatus.STALE:
-                confidence = max(0.0, entry.confidence - 0.15)
-                review_state = MemoryReviewState.NEEDS_REVIEW
-            else:
-                confidence = entry.confidence
-                review_state = MemoryReviewState(entry.review_state)
-            from datetime import datetime
-            self._replace_entry(replace(
-                entry,
-                metadata=metadata,
-                confidence=confidence,
-                review_state=review_state,
-                last_verified_at=(
-                    datetime.now().astimezone().isoformat(
-                        timespec="seconds")
-                    if report.status is MemoryRevalidationStatus.FRESH
-                    else entry.last_verified_at
-                ),
-            ))
+            from .memory_revalidation import apply_memory_revalidation
+            updated, changed = apply_memory_revalidation(
+                entry, report, persist_unverifiable=True)
+            if changed:
+                self._replace_entry(updated)
             return report
         return None
 
@@ -1010,6 +993,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 entries = self.list(limit=0, scopes=selected_scopes)
         else:
             entries = self.list(limit=0, scopes=selected_scopes)
+        if self.revalidate_on_search:
+            entries = self._revalidate_search_entries(tuple(entries))
         entries = tuple(
             entry for entry in entries
             if not self._is_tombstoned(entry)
@@ -1041,8 +1026,6 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             allowed = frozenset(str(item) for item in allowed_entry_ids)
             entries = tuple(
                 entry for entry in entries if entry.id in allowed)
-        if self.revalidate_on_search:
-            entries = self._revalidate_search_entries(entries)
         ranked = list(rank_memory_entries(
             entries,
             query=query,
@@ -1088,22 +1071,15 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         except Exception:
             return entries
         updated_by_id: dict[str, MemoryEntry] = {}
+        from .memory_revalidation import apply_memory_revalidation
         for entry in validation_entries:
             try:
                 report = revalidate_memory_entry(entry, context)
+                updated, changed = apply_memory_revalidation(entry, report)
             except Exception:
                 continue
-            if report.status is not MemoryRevalidationStatus.STALE:
+            if not changed:
                 continue
-            updated = replace(
-                entry,
-                review_state=MemoryReviewState.NEEDS_REVIEW,
-                confidence=max(0.0, entry.confidence - 0.15),
-                metadata={
-                    **dict(entry.metadata),
-                    "last_revalidation": report.to_dict(),
-                },
-            )
             try:
                 updated = self._replace_entry(updated)
                 updated_by_id[updated.id] = updated
@@ -1112,7 +1088,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         return tuple(
             updated_by_id.get(entry.id, entry) for entry in entries)
 
-    def _write_scope(self, path: Path, entries: Iterable[MemoryEntry]) -> None:
+    def _write_scope(self, path: Path, entries: Iterable[MemoryEntry], *, quarantine: bool = True) -> None:
+        if quarantine: self._quarantine_before_rewrite(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_name(path.name + ".tmp")
         try:

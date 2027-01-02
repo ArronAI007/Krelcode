@@ -548,6 +548,17 @@ def metrics_result(
         f" · P99={revoke['p99']:.3f} · max={revoke['max']:.3f}",
         "  数据来自本地 lineage；样本为显式 Memory 变更，不是外部索引副本",
     ]
+    metrics_getter = getattr(store, "integrity_metrics", None)
+    if callable(metrics_getter):
+        integrity = metrics_getter()
+        if isinstance(integrity, Mapping):
+            lines.append(
+                "  integrity · "
+                f"files={int(str(integrity.get('scanned_files') or 0))}"
+                f" · valid={int(str(integrity.get('valid_entries') or 0))}"
+                f" · corrupted_lines={int(str(integrity.get('corrupted_lines') or 0))}"
+                f" · quarantined={len(integrity.get('quarantine_paths') or ())}"
+            )
     queue_metrics = getattr(dream, "queue_metrics", None)
     if callable(queue_metrics):
         data = queue_metrics()
@@ -568,10 +579,73 @@ async def _emit(ctx: CommandContext, event: AgentEvent) -> None:
             await bus.emit(event)
 
 
+
+async def integrity_result(
+    ctx: CommandContext,
+    store: MemoryStore,
+    rest: str,
+) -> CommandResult:
+    try:
+        tokens = shlex.split(rest) if rest.strip() else []
+    except ValueError:
+        tokens = rest.split()
+    quarantine = "--quarantine" in tokens
+    scope_tokens = [token for token in tokens if token != "--quarantine"]
+    if len(scope_tokens) > 1:
+        return ok("  用法: /memory integrity [user|project|session] [--quarantine]")
+    scopes = None
+    if scope_tokens:
+        try:
+            scopes = (coerce_memory_scope(scope_tokens[0]),)
+        except ValueError as exc:
+            return ok(f"  [memory integrity] {exc}")
+    report = (
+        store.quarantine_corrupt_files(scopes=scopes)
+        if quarantine else store.scan_integrity(scopes=scopes)
+    )
+    lines = [
+        f"  [memory integrity] {'OK' if report.ok else 'CORRUPTED'}"
+        f" · files={len(report.files)}"
+        f" · corrupted_lines={report.corrupted_lines}",
+    ]
+    for item in report.files:
+        lines.append(
+            f"  {item.scope} · scanned={item.scanned_lines}"
+            f" · valid={item.valid_entries}"
+            f" · corrupted={len(item.issues)} · {item.path}"
+        )
+        for issue in item.issues[:20]:
+            lines.append(
+                f"    line {issue.line_number}: {issue.error_code}")
+        if len(item.issues) > 20:
+            lines.append(
+                f"    …另有 {len(item.issues) - 20} 个损坏条目")
+        if item.quarantine_path:
+            lines.append(f"    quarantine: {item.quarantine_path}")
+    if quarantine and report.quarantine_paths:
+        await _emit(ctx, MemoryGovernanceChanged(
+            memory_id="memory:integrity",
+            action="integrity_quarantined",
+            scope=scopes[0].value if scopes else "all",
+            kind="memory_file",
+            reason=(
+                f"quarantined {len(report.quarantine_paths)} corrupted "
+                "memory files"),
+            source="memory_integrity",
+            deletion_manifest={
+                "quarantine_paths": list(report.quarantine_paths),
+                "corrupted_lines": report.corrupted_lines,
+            },
+        ))
+    lines.append(
+        "  损坏行不会进入模型上下文；--quarantine 会保留 0600 隔离副本")
+    return ok(*lines)
+
 __all__ = [
     "access_result",
     "entry_lines",
     "governance_changed",
+    "integrity_result",
     "metrics_result",
     "parse_correction",
     "trace_result",
