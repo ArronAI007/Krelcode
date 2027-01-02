@@ -3161,6 +3161,15 @@ function renderJudge(report) {
     root.append(make("div", "mini-event fc-failure",
       `rejected judge finding: ${rejected.mode || "?"} · ${rejected.reason || "invalid"}`));
   }
+  const rows = document.querySelectorAll("#fc-diagnosis-detail .mini-event");
+  rows.forEach((row) => row.classList.remove("judge-finding"));
+  for (const finding of report.findings || []) {
+    const needle = finding.sequence != null ? `seq ${finding.sequence}` : "";
+    if (!needle) continue;
+    rows.forEach((row) => {
+      if (row.textContent.includes(needle)) row.classList.add("judge-finding");
+    });
+  }
 }
 
 async function planRepair() {

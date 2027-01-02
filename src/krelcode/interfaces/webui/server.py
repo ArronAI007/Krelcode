@@ -312,8 +312,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 control = self._control_for(query)
                 if control is None:
                     self._send_json({"error": "control_plane_unavailable"}, HTTPStatus.NOT_FOUND); return
-                self._send_json(getattr(control, "snapshot_dict" if path.endswith("tools") else "policy_dict")())
-                return
+                self._send_json(getattr(control, "snapshot_dict" if path.endswith("tools") else "policy_dict")()); return
             if path == "/api/v1/experiments/knobs":
                 self._send_json({"knobs": [knob.to_dict() for knob in KNOBS], "applies_next_run": True}); return
             if path == "/api/v1/outcomes":
@@ -334,17 +333,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/llm-latency":
                 self._send_json(self.dashboard.store.llm_latency()); return
             if path == "/api/v1/token-budget":
-                self._send_json(self.dashboard.store.token_budget())
-                return
+                self._send_json(self.dashboard.store.token_budget()); return
             if path == "/api/v1/error-rates":
-                self._send_json(self.dashboard.store.error_rates())
-                return
+                self._send_json(self.dashboard.store.error_rates()); return
             if path == "/api/v1/retry-rates":
-                self._send_json(self.dashboard.store.retry_rates())
-                return
+                self._send_json(self.dashboard.store.retry_rates()); return
             if path == "/api/v1/loop-depth":
-                self._send_json(self.dashboard.store.loop_depth())
-                return
+                self._send_json(self.dashboard.store.loop_depth()); return
             if path == "/api/v1/memory-operations":
                 self._send_json(self.dashboard.store.memory_operations(
                     run_id=_query_string(query, "run_id"), session_id=_query_string(query, "session_id"),
@@ -367,8 +362,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/v1/circuit-breakers":
                 live = self._live()
-                self._send_json({"live": bool(live), "updated_at": live.get("updated_at", 0), "circuit_breakers": live.get("circuit_breakers", [])})
-                return
+                self._send_json({"live": bool(live), "updated_at": live.get("updated_at", 0), "circuit_breakers": live.get("circuit_breakers", [])}); return
             if path == "/api/v1/experiments/active":
                 profile_path = self.dashboard.store.profile_path
                 profile = (
@@ -398,11 +392,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         query = parse_qs(parsed.query, keep_blank_values=True)
         if not self._authorized(query):
-            self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
-            return
+            self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED); return
         if not self._same_origin():
-            self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
-            return
+            self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN); return
         parts = [part for part in parsed.path.split("/") if part]
         visible_output = len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "visible-output"
         if parsed.path not in {
@@ -511,6 +503,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         diagnosis = getattr(service, "diagnose_run")(parts[3], events, contract=contract_map)
                         result = DiagnosisJudgeService(self.dashboard.store.workspace_root).judge_run(
                             parts[3], events, diagnosis=diagnosis, force=bool(body.get("force")))
+                    elif action == "judge_calibration":
+                        from krelcode.state.session.task_recovery import evaluate_judge_predictions
+                        cases = [x for x in body.get("cases", []) if isinstance(x, Mapping)] if isinstance(body.get("cases"), list) else []
+                        preds = [x for x in body.get("predictions", []) if isinstance(x, Mapping)] if isinstance(body.get("predictions"), list) else []
+                        result = evaluate_judge_predictions(cases, preds)
+                    elif action == "validate_judge_constraints":
+                        from krelcode.state.session.task_recovery import validate_judge_constraints
+                        raw_proposals = body.get("proposals")
+                        proposals = [x for x in raw_proposals if isinstance(x, Mapping)] if isinstance(raw_proposals, list) else []
+                        result = validate_judge_constraints(proposals, events)
                     elif action == "validate_repair":
                         candidate_id = str(body.get("candidate_run_id") or "")
                         candidate_events = self.dashboard.store.read_events(candidate_id, after=0, limit=50_000) if candidate_id else body.get("candidate_events")

@@ -340,3 +340,5 @@ button { cursor: pointer; }
 .tt-diff.hidden { display: none; }
 
 .mini-event.fc-failure { border-left: 2px solid var(--danger); color: var(--danger); }
+
+.mini-event.judge-finding { outline: 1px solid #8ab4ff; background: rgba(138,180,255,.12); }

@@ -1244,3 +1244,126 @@ def test_failure_diagnosis_judge_http_action(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def test_judge_calibration_metrics() -> None:
+    from krelcode.state.session.task_recovery import evaluate_judge_predictions
+
+    cases = [
+        {"case_id": "c1", "expected_mode": "reasoning_action_mismatch",
+         "expected_sequence": 7},
+        {"case_id": "c2", "expected_mode": "goal_drift",
+         "expected_sequence": 2},
+        {"case_id": "c3", "expected_mode": "prompt_context",
+         "expected_sequence": 1},
+    ]
+    predictions = [
+        {"case_id": "c1", "findings": [
+            {"mode": "reasoning_action_mismatch", "sequence": 7,
+             "confidence": 0.85, "evidence_refs": ["seq:7"]},
+        ]},
+        {"case_id": "c2", "findings": [
+            {"mode": "no_progress", "sequence": 5,
+             "confidence": 0.3, "evidence_refs": []},
+        ]},
+    ]
+    report = evaluate_judge_predictions(cases, predictions)
+    assert report["schema"] == "judge-calibration-v1"
+    assert report["case_count"] == 3
+    assert report["exact_accuracy"] == round(1 / 3, 4)
+    assert report["mode_accuracy"] == round(1 / 3, 4)
+    assert report["step_accuracy"] == round(1 / 3, 4)
+    assert report["true_positive"] == 1
+    assert report["false_positive"] == 1
+    assert report["false_negative"] == 2
+    assert report["precision"] == 0.5
+    assert report["recall"] == round(1 / 3, 4)
+    assert report["evidence_grounding_rate"] == 0.5
+    assert report["confidence_bins"]["0.8-1.0"]["accuracy"] == 1.0
+    assert report["confidence_bins"]["0.2-0.4"]["accuracy"] == 0.0
+    assert report["per_mode"]["reasoning_action_mismatch"]["accuracy"] == 1.0
+    assert report["per_mode"]["goal_drift"]["accuracy"] == 0.0
+    assert len(report["cases"]) == 3
+
+
+def test_judge_proposed_constraints_deterministic_validation() -> None:
+    from krelcode.state.session.task_recovery import validate_judge_constraints
+
+    events = _span_analysis_events() + [
+        _ev(6, "run_finished", "run", payload={"status": "ok"}),
+    ]
+    proposals = [
+        {"constraint_id": "c-start", "kind": "event_present",
+         "event_name": "tool_call_completed"},
+        {"constraint_id": "c-absent", "kind": "event_absent",
+         "event_name": "run_failed"},
+        {"constraint_id": "c-field", "kind": "field_equals",
+         "event_name": "tool_call_completed", "field": "is_error", "value": False},
+        {"constraint_id": "c-tool", "kind": "tool_name_absent",
+         "tool_name": "write_file"},
+        {"constraint_id": "c-num", "kind": "numeric_bound",
+         "event_name": "knowledge_loaded", "field": "query_chars",
+         "min": 1, "max": 100},
+        {"constraint_id": "c-unknown", "kind": "field_equals",
+         "event_name": "tool_call_completed", "field": "does_not_exist"},
+        {"constraint_id": "c-bad", "kind": "made_up_kind"},
+    ]
+    report = validate_judge_constraints(proposals, events)
+    assert report["schema"] == "judge-constraint-validation-v1"
+    by_id = {item["constraint_id"]: item for item in report["results"]}
+    assert by_id["c-start"]["verdict"] == "passed"
+    assert by_id["c-absent"]["verdict"] == "passed"
+    assert by_id["c-field"]["verdict"] == "passed"
+    assert by_id["c-tool"]["verdict"] == "passed"
+    assert by_id["c-num"]["verdict"] == "passed"
+    assert by_id["c-unknown"]["verdict"] == "unknown"
+    assert [item["constraint_id"] for item in report["rejected_constraints"]] == ["c-bad"]
+    assert report["summary"] == {"passed": 5, "violated": 0, "unknown": 1}
+    assert by_id["c-start"]["evidence"] == ["seq:4"]
+
+    violated = validate_judge_constraints([
+        {"constraint_id": "c-fail", "kind": "event_absent", "event_name": "knowledge_loaded"},
+    ], events)
+    assert violated["results"][0]["verdict"] == "violated"
+
+
+def test_judge_calibration_http_action(tmp_path: Path) -> None:
+    _write_run(tmp_path, _events())
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        body = {
+            "action": "judge_calibration",
+            "cases": [{"case_id": "c1", "expected_mode": "reasoning_action_mismatch",
+                       "expected_sequence": 7}],
+            "predictions": [{"case_id": "c1", "findings": [
+                {"mode": "reasoning_action_mismatch", "sequence": 7,
+                 "confidence": 0.9, "evidence_refs": ["seq:7"]}]}],
+        }
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result["schema"] == "judge-calibration-v1"
+        assert result["exact_accuracy"] == 1.0
+        constraints_body = {
+            "action": "validate_judge_constraints",
+            "proposals": [{"constraint_id": "c1", "kind": "event_present",
+                           "event_name": "run_failed"}],
+        }
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            data=json.dumps(constraints_body).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result["schema"] == "judge-constraint-validation-v1"
+        assert result["results"][0]["verdict"] == "passed"
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)

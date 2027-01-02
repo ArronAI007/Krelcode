@@ -617,6 +617,21 @@ Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标�
 - Web UI Failure Context Diagnosis 区块提供“生成修复计划”、候选 Run 选择和
   “验证候选 Run”，展示 validation_status / fix_validated / before-after deltas。
 
+### Judge 校准评测与提议约束的确定性验证
+
+- **Judge 校准**：`state/session/task_recovery.py::evaluate_judge_predictions(cases, predictions)`
+  输出 `judge-calibration-v1`：case exact/mode/step accuracy、precision/recall/f1、
+  TP/FP/FN、evidence_grounding_rate、confidence_bins、per_mode 与逐 case 明细；
+  API `POST /api/v1/runs/{id}/failure-diagnosis` action=`judge_calibration`（body
+  `{cases, predictions}`）；
+- **Judge 提议约束验证闭环**：`validate_judge_constraints(proposals, events)` 对
+  Judge 提出的约束做确定性校验，支持 `event_present / event_absent /
+  tool_name_absent / field_equals / field_not_contains / numeric_bound`，返回
+  `judge-constraint-validation-v1` 的 passed/violated/unknown、evidence、rejected_constraints
+  （不支持/缺字段 proposal 显式拒绝）；API action=`validate_judge_constraints`；
+- **UI 高亮**：运行 Judge 后，Diagnosis detail 中与 finding `sequence` 匹配的条目会加上
+  `judge-finding` 高亮样式，Judge 结果仍独立展示为非权威派生视图。
+
 ### 可选 LLM-as-a-Judge（证据接地、非权威）
 
 借鉴 AgentRx 的“约束日志 + evidence-grounded Judge”模式，新增

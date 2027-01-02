@@ -598,6 +598,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `RubricJudgeProvider` 提供证据包、schema/evidence 校验、拒绝不合法 finding、非权威
   provenance、缓存与预算；`POST /api/v1/runs/{id}/failure-diagnosis` action=judge 与
   Web UI Diagnosis Judge 按钮对接；不参与安全/副作用/修复验证权威判定。
+- Judge 校准/约束验证：`state/session/task_recovery.py::evaluate_judge_predictions`
+  计算校准指标；`validate_judge_constraints` 对 Judge 提议约束做确定性事件校验；
+  HTTP failure-diagnosis action=judge_calibration / validate_judge_constraints；
+  Web UI Judge 结果与 Diagnosis rows 的 `judge-finding` 高亮。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
