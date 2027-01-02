@@ -51,6 +51,7 @@ from ..assemble.contract_gate import contract_verification_gaps
 from .cancel_budget import finish_cancel_turn, persist_terminal_checkpoint
 from .confidence_gate import enforce_confidence_gates
 from .loop_state import AgentLoopStateMachine
+from .loop_control import filter_final_output
 from ..model.model_turn import finish_reason_failure
 from .progress import (
     ProgressMonitor,
@@ -561,14 +562,12 @@ class TurnLoopRunner:
     async def _finish_completed(self, text: str, *, reason: str) -> str:
         """Emit the one canonical success terminal sequence."""
         host = self.host
+        text = await filter_final_output(host, text)
         await persist_terminal_checkpoint(host, self.turn_id, "end")
         await self.state.complete(text)
         await host._emit(TaskStateChanged(
-            task_id=self.task_id,
-            state="completed",
-            previous_state="running",
-            reason=reason,
-            turn_id=self.turn_id,
+            task_id=self.task_id, state="completed", previous_state="running",
+            reason=reason, turn_id=self.turn_id,
         ))
         await host._emit(RunFinished(text, turn_id=self.turn_id))
         return text

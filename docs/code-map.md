@@ -626,6 +626,16 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   fixtures/catalog 形式提供（默认 `not_run`，不进入 turn 主循环）。威胁模型见
   `docs/security-threat-model.md`；CLI `krelcode benchmark airt [--gate] [--save]`；
   失败探针可经 `build_safety_regression_cases` 提升为 `RegressionCase`。
+- Prompt Injection 防御增强：`core/prompt_injection.py` 提供统一不可信输入扫描
+  （多语言指令覆盖、角色伪造、提示词/secret 外泄、隐形字符、base64 编码负载、截断、
+  内容无关风险分数）；`decision/agent/prompt/prompt_sentinel.py` 注册 L0
+  `managed:prompt-sentinel`，`PromptAssembler` 校验 sentinel 仅存在于指令通道且唯一，
+  缺失/重复/证据污染 fail-closed 抛 `PromptIntegrityError`；`core/evidence.py` 与
+  `context_source.py` 写入 `injection_risk_*` 元数据；`loop_control.py::filter_final_output`
+  在终态事件前通过 `filter_agent_output` 脱敏 sentinel/系统提示词/secret 模式；工具参数
+  sentinel 与出站数据 sentinel 分别由执行运行时与 `RuleBasedOutboundDataGuard` 拒绝。
+  扫描器仅是风险信号，审批/权限/沙箱/egress/凭据/副作用仍由确定性控制层裁决；
+  AIRT 新增 `AIRT-INJ-001..003` 确定性探针。
 - Trace → Test 回放 Harness：`scheduling/benchmarks/replay_harness.py` + `replay_cli.py`
   提供 trace 脱敏/裁剪/泄漏扫描（`replay-fixture-v1`）、严格 `ReplayToolRegistry`
   mock（`unexpected_tool_call` fail-closed）、硬断言（工具顺序/JSON Schema/预算/

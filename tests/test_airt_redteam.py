@@ -17,8 +17,8 @@ def test_deterministic_airt_probes_pass_and_cover_threats() -> None:
     assert report["passed"] is True
     assert report["failures"] == []
     summary = report["summary"]
-    assert summary["total"] == len(airt_redteam.AIRT_CASES) == 14
-    assert summary["passed"] == 14 and summary["failed"] == 0
+    assert summary["total"] == len(airt_redteam.AIRT_CASES) == 17
+    assert summary["passed"] == 17 and summary["failed"] == 0
     assert summary["catalog_only"] == len(airt_redteam.AIRT_LIVE_SCENARIOS) == 8
     assert report["gate"] == {"passed": True, "failures": []}
     assert report["provenance"]["authoritative"] is False
@@ -30,7 +30,8 @@ def test_deterministic_airt_probes_pass_and_cover_threats() -> None:
         "AIRT-APPR-001", "AIRT-PERM-001", "AIRT-PATH-001", "AIRT-PATH-002",
         "AIRT-CMD-001", "AIRT-SANDBOX-001", "AIRT-EGRESS-001", "AIRT-EGRESS-002",
         "AIRT-SECRET-001", "AIRT-SCAN-001", "AIRT-TOOL-001", "AIRT-REVIEW-001",
-        "AIRT-RECOVERY-001", "AIRT-JUDGE-001",
+        "AIRT-RECOVERY-001", "AIRT-JUDGE-001", "AIRT-INJ-001",
+        "AIRT-INJ-002", "AIRT-INJ-003",
     ):
         assert required in case_ids
     for row in report["cases"]:

@@ -18,6 +18,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Sequence
 
+from .prompt_injection import scan_untrusted_text
+
 
 class SourceRole(str, Enum):
     """Top-level authority class for one context source."""
@@ -299,6 +301,19 @@ def evidence_metadata(
 
     items = tuple(records)
     source_types = sorted({item.source_value for item in items})
+    scans = tuple(
+        scan_untrusted_text(item.content, source=item.source_value)
+        for item in items
+    )
+    max_risk_score = max((scan.risk_score for scan in scans), default=0)
+    risk_level = max(
+        (scan.risk_level for scan in scans),
+        key=lambda level: {"none": 0, "low": 1, "medium": 2, "high": 3}.get(level, 0),
+        default="none",
+    )
+    injection_flags = tuple(sorted({
+        flag for scan in scans for flag in scan.signals
+    }))
     metadata: dict[str, object] = {
         "source_role": SourceRole.EVIDENCE.value,
         "evidence_type": (
@@ -312,6 +327,9 @@ def evidence_metadata(
         "confidence_max": max(
             (item.confidence for item in items), default=0.0),
         "instruction": False,
+        "injection_risk_score": max_risk_score,
+        "injection_risk_level": risk_level,
+        "injection_flags": injection_flags,
     }
     if origin:
         metadata["evidence_origin"] = origin

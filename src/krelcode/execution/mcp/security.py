@@ -23,6 +23,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
+from krelcode.core.prompt_injection import neutralize_injection_text, scan_untrusted_text
 from krelcode.core.redact import SecretRedactor, redact_obvious_secrets
 
 
@@ -143,6 +144,8 @@ class HardenedText:
     redacted: bool = False
     truncated: bool = False
     injection_signals: tuple[str, ...] = ()
+    injection_risk_score: int = 0
+    injection_risk_level: str = "none"
 
     @property
     def neutralized(self) -> bool:
@@ -159,6 +162,8 @@ class HardenedText:
             "truncated": self.truncated,
             "neutralized": self.neutralized,
             "injection_signals": self.injection_signals,
+            "injection_risk_score": self.injection_risk_score,
+            "injection_risk_level": self.injection_risk_level,
         }
 
 
@@ -174,10 +179,13 @@ def harden_untrusted_text(
     raw = str(text or "")
     redacted_text = _redact(raw, redactor)
     normalized = _normalize_text(redacted_text)
+    scan = scan_untrusted_text(normalized, source="mcp")
     signals: tuple[str, ...] = ()
     safe = normalized
     if neutralize_instructions:
         safe, signals = _neutralize_instructions(safe)
+        safe = neutralize_injection_text(safe)
+    signals = tuple(dict.fromkeys((*signals, *scan.signals)))
     safe, truncated = _truncate(safe, max_chars, truncation_marker)
     return HardenedText(
         text=safe,
@@ -187,6 +195,8 @@ def harden_untrusted_text(
         redacted=(redacted_text != raw),
         truncated=truncated,
         injection_signals=signals,
+        injection_risk_score=scan.risk_score,
+        injection_risk_level=scan.risk_level,
     )
 
 

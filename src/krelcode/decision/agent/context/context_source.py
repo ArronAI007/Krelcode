@@ -11,6 +11,7 @@ from typing import (
 )
 
 from krelcode.core.messages import Message
+from krelcode.core.prompt_injection import scan_untrusted_text
 from krelcode.core.evidence import (
     EvidenceRecord,
     EvidenceSource,
@@ -432,6 +433,7 @@ class RuntimeHookContextSource:
                 f'trust="untrusted" origin="hook:{index}">\n'
                 f"{safe}\n</runtime_context>"
             )
+            scan = scan_untrusted_text(text, source="runtime_hook")
             layers.append(ContextLayer(
                 id=f"source:runtime-hook:{index}",
                 source=self.name,
@@ -441,7 +443,13 @@ class RuntimeHookContextSource:
                 origin=f"hook:{index}",
                 priority=300 + index,
                 compactable=True,
-                metadata={"index": index, "origin": "hook"},
+                metadata={
+                    "index": index,
+                    "origin": "hook",
+                    "injection_risk_score": scan.risk_score,
+                    "injection_risk_level": scan.risk_level,
+                    "injection_flags": scan.signals,
+                },
                 token_contributions=(ContextTokenContribution(
                     f"runtime:hook:{index}", CATEGORY_RUNTIME,
                     estimate_text_tokens(content)),),

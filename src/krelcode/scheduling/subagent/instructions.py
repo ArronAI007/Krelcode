@@ -17,6 +17,7 @@ from typing import Mapping, Optional, Sequence
 
 from krelcode.core.evidence import InstructionSource, SourceRole, evidence_metadata, evidence_record_from_memory, instruction_source_for, render_evidence_set
 from krelcode.decision.agent.prompt.cyber_risk import cyber_risk_fragment
+from krelcode.decision.agent.prompt.prompt_sentinel import prompt_sentinel_fragment
 from krelcode.decision.agent.prompt.fragments import GROUP_RUNTIME, GROUP_SYSTEM, LAYER_L1_BASE_AGENT, LAYER_L7_EVIDENCE, STABILITY_STATIC, STABILITY_TURN, TRUST_MANAGED, TRUST_UNTRUSTED, PromptFragment, agent_definition_fragment, rule_fragment
 from krelcode.decision.agent.rules import RuleLayer, RuleLoader, RuleScope, extract_rule_targets
 from krelcode.core.tokens import estimate_text_tokens
@@ -80,7 +81,7 @@ class InstructionBundle:
 
     def fragments(self) -> tuple[PromptFragment, ...]:
         """Convert policy, base, canonical rules and definition to fragments."""
-        fragments: list[PromptFragment] = [cyber_risk_fragment()]
+        fragments: list[PromptFragment] = [cyber_risk_fragment(), prompt_sentinel_fragment()]
         for layer in self.layers:
             if layer.kind == "base" and layer.content.strip():
                 fragments.append(PromptFragment(

@@ -14,6 +14,7 @@ from krelcode.contracts.loop import (
 from krelcode.core.events import ErrorOccurred, ProgressUpdated, QueryPhaseChanged, TaskStateChanged
 from krelcode.core.events import AgentEvent
 from krelcode.core.messages import Message, ToolCall
+from krelcode.core.prompt_injection import filter_agent_output
 from .loop_state import AgentLoopStateMachine
 
 
@@ -208,6 +209,21 @@ async def record_turn_error(
     else:
         host.history.append(Message.assistant(text))
     await host._emit(ErrorOccurred(text, source))
+
+
+class _FinalOutputHost(Protocol):
+    async def _emit(self, event: AgentEvent) -> None: ...
+
+
+async def filter_final_output(host: _FinalOutputHost, text: str) -> str:
+    """Redact sentinel/system-prompt/secret leaks before terminal events."""
+    plan = getattr(host, "last_prompt_plan", None)
+    prompt = str(getattr(plan, "system_text", "") or "")
+    guarded = filter_agent_output(text, system_prompt=prompt)
+    if guarded.redacted:
+        await host._emit(ErrorOccurred(
+            "output_guard:" + ",".join(guarded.signals), "output_guard"))
+    return guarded.text
 
 
 __all__ = [

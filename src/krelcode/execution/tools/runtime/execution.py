@@ -16,6 +16,7 @@ from krelcode.contracts.loop import WaitCondition
 from krelcode.contracts.tool import ActionInterrupted, DurableTool, DurableToolOperation, DurableToolStatus, SideEffectKind, Tool, ToolContext, ToolExecutionRuntime, ToolResult
 from krelcode.contracts.tool_execution import ActionResultStatus, ToolExecutionResult, ToolIntent, ToolResolverPort
 from krelcode.core.messages import INVALID_ARGUMENTS_KEY
+from krelcode.core.prompt_injection import contains_system_sentinel
 from krelcode.core.tool_schema import validate_json_value, validate_tool_arguments
 from krelcode.contracts.tool_execution import evaluate_outbound, tool_data_classification
 
@@ -136,6 +137,12 @@ class _BaseToolRuntime:
                 intent,
                 f"执行运行时未找到工具: {intent.call.name}",
                 error_kind="tool_not_found",
+            )
+        if contains_system_sentinel(arguments):
+            return self._error(
+                intent,
+                "工具参数包含系统指令 sentinel，已拒绝执行",
+                error_kind="system_sentinel_leak",
             )
         validation_errors = validate_tool_arguments(
             intent.parameters, arguments)
@@ -464,6 +471,12 @@ class MCPRuntime(_BaseToolRuntime):
                 intent,
                 f"工具参数不是合法 JSON: {exc}",
                 error_kind="invalid_arguments_json",
+            )
+        if contains_system_sentinel(arguments):
+            return self._error(
+                intent,
+                "工具参数包含系统指令 sentinel，已拒绝执行",
+                error_kind="system_sentinel_leak",
             )
         tool = self.resolver.get_tool(intent.call.name)
         if tool is None:

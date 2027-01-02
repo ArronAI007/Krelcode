@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Tuple
 
 from .application import RiskLevel
+from ..core.prompt_injection import SYSTEM_INSTRUCTION_SENTINEL
 from ..core.messages import ToolCall, ToolResultBlock
 from .json import JsonObject, ensure_json_object
 from .tool import (
@@ -532,6 +533,8 @@ class RuleBasedOutboundDataGuard(OutboundDataGuardPort):
             text = _payload_text(request.payload)
             if redact_obvious_secrets(text) != text:
                 categories.append("secret-pattern")
+            if SYSTEM_INSTRUCTION_SENTINEL in text:
+                categories.append("system-sentinel-leak")
         for fragment in self.forbidden_fragments:
             if any(fragment in str(value) for value in _payload_values(
                 request.payload

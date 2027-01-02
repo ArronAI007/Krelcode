@@ -16,6 +16,7 @@ from krelcode.decision.agent.context.context_checkpoint import ContextCheckpoint
 from krelcode.decision.agent.context.context_source import DirectoryRulesContextSource, default_context_sources
 from krelcode.decision.agent.context.working_context import WorkingContextStore
 from krelcode.decision.agent.prompt.cyber_risk import cyber_risk_fragment
+from krelcode.decision.agent.prompt.prompt_sentinel import prompt_sentinel_fragment
 from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragments, skills_fragment, sync_rule_fragments
 from krelcode.decision.agent.prompt.memory_contract import memory_contract_fragment
 from krelcode.decision.agent.prompt.prompt_authoring import prompt_authoring_fragment
@@ -385,6 +386,7 @@ async def build_loop(
     )
     prompt_registry = PromptFragmentRegistry(base_fragments(prompt_profile_resolution))
     prompt_registry.register(cyber_risk_fragment())
+    prompt_registry.register(prompt_sentinel_fragment())
     if memory_store is not None:
         prompt_registry.register(memory_contract_fragment())
     if workspace_context is not None:

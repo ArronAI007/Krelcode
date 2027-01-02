@@ -14,6 +14,12 @@ from dataclasses import replace
 from typing import Callable, Mapping, Optional, Sequence, Tuple
 
 from krelcode.core.messages import Message
+from krelcode.core.prompt_injection import (
+    PROMPT_SENTINEL_FRAGMENT_ID,
+    PromptIntegrityError,
+    SYSTEM_INSTRUCTION_SENTINEL,
+    verify_prompt_integrity,
+)
 from krelcode.decision.llm.base import SYSTEM_BLOCK_CHANNEL_EVIDENCE, SYSTEM_BLOCK_CHANNEL_INSTRUCTION, SYSTEM_PROMPT_BLOCKS_META_KEY, EvidenceChannel
 from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.decision.agent.context.attachments import ContextAttachment
@@ -226,6 +232,25 @@ class PromptAssembler:
         system_blocks = _build_system_prompt_blocks(instruction_fragments)
         evidence_blocks = _build_evidence_blocks(evidence_fragments)
         system_text = system_blocks.merged_text
+        sentinel_required = any(
+            fragment.id == PROMPT_SENTINEL_FRAGMENT_ID
+            for fragment in fragments
+        ) or SYSTEM_INSTRUCTION_SENTINEL in system_text
+        if sentinel_required:
+            non_instruction_texts = tuple(
+                fragment.content
+                for fragment in prompt_fragments_for_request
+                if fragment.id != PROMPT_SENTINEL_FRAGMENT_ID
+                and (
+                    _fragment_channel(fragment) != SYSTEM_BLOCK_CHANNEL_INSTRUCTION
+                    or str(fragment.trust) == "untrusted"
+                    or fragment.metadata.get("instruction") is False
+                )
+            )
+            integrity = verify_prompt_integrity(
+                system_text, non_instruction_texts, require_sentinel=True)
+            if not integrity.ok:
+                raise PromptIntegrityError(integrity.reason)
         stable_offset = system_blocks.cache_control_boundary
         stable_ids = tuple(
             block.id for block in system_blocks.stable_system_blocks)
