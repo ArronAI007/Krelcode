@@ -1135,7 +1135,7 @@ def test_session_evolution_checks_behavior_context_goals_errors(tmp_path: Path) 
 
 def test_diagnosis_judge_evidence_grounding_cache_budget(tmp_path: Path) -> None:
     from krelcode.interfaces.webui import build_diagnosis_report
-    from krelcode.state.session.controller import (
+    from krelcode.state.session.judge import (
         DiagnosisJudgeService,
         JudgeError,
     )
@@ -1168,7 +1168,7 @@ def test_diagnosis_judge_evidence_grounding_cache_budget(tmp_path: Path) -> None
     events = _events()
     diagnosis = build_diagnosis_report(events, run_id="run-views")
     service = DiagnosisJudgeService(
-        tmp_path, provider=Provider(), max_calls_per_run=1,
+        tmp_path, enabled=True, provider=Provider(), max_calls_per_run=1,
         cache_ttl_seconds=3600)
     result = service.judge_run("run-views", events, diagnosis=diagnosis)
     assert result["schema"] == "diagnosis-judge-v1"
@@ -1207,7 +1207,7 @@ def test_diagnosis_judge_evidence_grounding_cache_budget(tmp_path: Path) -> None
         name = "broken"
         def judge(self, packet):
             raise RuntimeError("judge down")
-    broken = DiagnosisJudgeService(tmp_path, provider=Broken(), max_calls_per_run=2)
+    broken = DiagnosisJudgeService(tmp_path, enabled=True, provider=Broken(), max_calls_per_run=2)
     try:
         broken.judge_run("run-other", events)
     except JudgeError as exc:
@@ -1216,7 +1216,7 @@ def test_diagnosis_judge_evidence_grounding_cache_budget(tmp_path: Path) -> None
     else:
         raise AssertionError("provider error swallowed")
     # Default deterministic rubric provider remains offline and grounded.
-    rubric = DiagnosisJudgeService(tmp_path)
+    rubric = DiagnosisJudgeService(tmp_path, enabled=True)
     default_result = rubric.judge_run("run-views", events, diagnosis=diagnosis)
     assert default_result["provider"] == "rubric-v1"
     assert all(item["evidence_refs"] for item in default_result["findings"])
@@ -1227,9 +1227,10 @@ def test_diagnosis_judge_evidence_grounding_cache_budget(tmp_path: Path) -> None
 
 
 def test_failure_diagnosis_judge_http_action(tmp_path: Path) -> None:
+    from krelcode.state.session.judge import DiagnosisJudgeService
     _write_run(tmp_path, _events())
     store = DashboardStore(tmp_path)
-    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN, judge_service=DiagnosisJudgeService(tmp_path, enabled=True))
     thread = threading.Thread(target=instance.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{instance.server_address[1]}"
@@ -1479,7 +1480,7 @@ def test_judge_calibration_from_regression_cases_and_http_multi(tmp_path: Path) 
 
 
 def test_parallel_judges_timeout_degrade_and_http_ui(tmp_path: Path) -> None:
-    from krelcode.state.session.controller import (
+    from krelcode.state.session.judge import (
         RubricJudgeProvider,
         StrictRubricJudgeProvider,
         run_parallel_judges,
@@ -1522,8 +1523,9 @@ def test_parallel_judges_timeout_degrade_and_http_ui(tmp_path: Path) -> None:
     assert failed["parallel"]["failed"] == 1
     assert failed["consensus_findings"] == []
 
+    from krelcode.state.session.judge import DiagnosisJudgeService
     store = DashboardStore(tmp_path)
-    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN, judge_service=DiagnosisJudgeService(tmp_path, enabled=True))
     thread = threading.Thread(target=instance.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{instance.server_address[1]}"

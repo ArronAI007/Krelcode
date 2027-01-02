@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from krelcode.core.layout import WorkspaceLayout
+from krelcode.state.session.judge_eval import build_regression_case_record, write_regression_case
 from .event_filters import view_metadata
 from .failure_bundle import (
     build_failure_bundle,
@@ -437,29 +438,16 @@ class DiagnosisService:
             metrics={},
             max_events_per_trace=200, max_payload_chars=100_000,
         )
-        case_id = f"case-{self._safe(run_id)}-{hashlib.sha256(json.dumps(report, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:12]}"
-        record = {
-            "schema": "regression-case-v1",
-            "case_id": case_id,
-            "created_at": time.time(),
-            "run_id": run_id,
-            "diagnosis": report,
-            "failure_bundle": bundle,
-            "view": view_metadata(
-                view_kind="lossy", schema_version="regression-case-v1",
-                source="observability_events", event_count=len(events),
-                truncated=True, derived=True, lossy=True,
-                filters={"run_id": run_id, "scrubbed": True}),
-        }
-        directory = self.layout.observability / "regression-cases"
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"{case_id}.json"
-        path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
-        return {"case_id": case_id, "path": str(path),
+        view = view_metadata(
+            view_kind="lossy", schema_version="regression-case-v1",
+            source="observability_events", event_count=len(events),
+            truncated=True, derived=True, lossy=True,
+            filters={"run_id": run_id, "scrubbed": True})
+        record = build_regression_case_record(
+            run_id=run_id, events=events, diagnosis=report,
+            failure_bundle=bundle, view=view)
+        written = write_regression_case(self.workspace_root, record)
+        return {"case_id": written["case_id"], "path": written["path"],
                 "schema": "regression-case-v1", "view": record["view"]}
 
     def plan_repair(

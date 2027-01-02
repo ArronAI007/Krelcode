@@ -37,6 +37,7 @@ from krelcode.observability.experiments import (
     save_profile,
 )
 from krelcode.observability.models import SCHEMA_VERSION
+from krelcode.state.session.judge import JudgeError
 
 from .store import DashboardStore, safe_run_id
 
@@ -58,6 +59,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         live_status: object | None = None,
         failure_bundle_keys: Sequence[str] = (),
         summary_service: object | None = None,
+        judge_service: object | None = None,
         diagnosis_service: object | None = None,
         span_analysis_service: object | None = None,
     ) -> None:
@@ -67,6 +69,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         self.live_status = live_status
         self.failure_bundle_keys = tuple(failure_bundle_keys)
         self.summary_service = summary_service
+        self.judge_service = judge_service
         self.diagnosis_service = diagnosis_service
         self.span_analysis_service = span_analysis_service
         super().__init__(server_address, DashboardHandler)
@@ -493,34 +496,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     action = str(body.get("action") or "export_regression")
                     if action == "plan_repair":
                         result = getattr(service, "plan_repair")(parts[3], events, contract=contract_map, edit=str(body.get("edit") or ""), instruction=str(body.get("instruction") or ""))
-                    elif action == "judge":
-                        from krelcode.state.session.controller import DiagnosisJudgeService
-                        diagnosis = getattr(service, "diagnose_run")(parts[3], events, contract=contract_map)
-                        result = DiagnosisJudgeService(self.dashboard.store.workspace_root).judge_run(parts[3], events, diagnosis=diagnosis, force=bool(body.get("force")))
-                    elif action == "judge_calibration":
-                        from krelcode.state.session.task_recovery import evaluate_judge_predictions, load_judge_calibration_from_regression_cases
-                        raw_preds = body.get("predictions"); preds = [x for x in raw_preds if isinstance(x, Mapping)] if isinstance(raw_preds, list) else []
-                        if str(body.get("source") or "") == "regression_cases":
-                            result = load_judge_calibration_from_regression_cases(self.dashboard.store.workspace_root, preds)
-                        else:
-                            raw_cases = body.get("cases"); cases = [x for x in raw_cases if isinstance(x, Mapping)] if isinstance(raw_cases, list) else []
-                            result = evaluate_judge_predictions(cases, preds)
-                    elif action == "multi_judge":
-                        from krelcode.state.session.checkpoint import aggregate_judge_reports
-                        raw_reports = body.get("reports"); reports = [x for x in raw_reports if isinstance(x, Mapping)] if isinstance(raw_reports, list) else []
-                        result = aggregate_judge_reports(parts[3], reports)
-                    elif action == "parallel_judge":
-                        from krelcode.state.session.controller import RubricJudgeProvider, StrictRubricJudgeProvider, run_parallel_judges
-                        diagnosis = getattr(service, "diagnose_run")(parts[3], events, contract=contract_map)
-                        result = run_parallel_judges(self.dashboard.store.workspace_root, [RubricJudgeProvider(), StrictRubricJudgeProvider()], parts[3], events, diagnosis=diagnosis, timeout_seconds=float(str(body.get("timeout_seconds") or 5.0)))
-                    elif action == "validate_judge_constraints":
-                        from krelcode.state.session.task_recovery import validate_judge_constraints
-                        raw_proposals = body.get("proposals")
-                        proposals = [x for x in raw_proposals if isinstance(x, Mapping)] if isinstance(raw_proposals, list) else []
-                        result = validate_judge_constraints(proposals, events)
+                    elif action in ("judge", "judge_calibration", "multi_judge", "parallel_judge",
+                                     "validate_judge_constraints", "annotate_regression"):
+                        from .judge_actions import dispatch_judge_action
+                        result = dispatch_judge_action(
+                            self.dashboard.store.workspace_root, service, parts[3], events,
+                            action=action, body=body, contract_map=contract_map,
+                            judge_service=self.dashboard.judge_service)
                     elif action == "validate_repair":
-                        candidate_id = str(body.get("candidate_run_id") or "")
-                        candidate_events = self.dashboard.store.read_events(candidate_id, after=0, limit=50_000) if candidate_id else body.get("candidate_events")
+                        candidate_id = str(body.get("candidate_run_id") or ""); candidate_events = self.dashboard.store.read_events(candidate_id, after=0, limit=50_000) if candidate_id else body.get("candidate_events")
                         result = getattr(service, "validate_repair")(parts[3], events, candidate_events=candidate_events if isinstance(candidate_events, list) else None, candidate_run_id=candidate_id, contract=contract_map, edit=str(body.get("edit") or ""), instruction=str(body.get("instruction") or ""), approval=bool(body.get("approval")))
                     else:
                         result = getattr(service, "export_regression")(parts[3], events, contract=contract_map)
@@ -530,7 +514,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST); return
             except Exception as exc:
                 code = str(getattr(exc, "code", "summary_error"))
-                status = HTTPStatus.FORBIDDEN if code == "summary_disabled" else HTTPStatus.BAD_REQUEST if code == "summary_budget_exhausted" else HTTPStatus.BAD_GATEWAY
+                status = HTTPStatus.FORBIDDEN if code in {"summary_disabled", "judge_disabled"} else HTTPStatus.BAD_REQUEST if code in {"summary_budget_exhausted", "judge_provider_unknown"} else HTTPStatus.BAD_GATEWAY
                 self._send_json({"error": str(exc), "code": code}, status); return
             self._send_json(result); return
         if (len(parts) == 6 and parts[:3] == ["api", "v1", "runs"]
@@ -538,15 +522,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 and parts[5] in {"replay", "fork", "workspace-restore"}):
             try:
                 body = dict(self._read_json_body())
-                sequence = (int(body["sequence"])
-                            if body.get("sequence") is not None else None)
+                sequence = int(body["sequence"]) if body.get("sequence") is not None else None
                 if parts[5] == "replay":
                     result = time_travel_replay(
                         self.dashboard.store.workspace_root,
                         run_id=parts[3], sequence=sequence)
                 elif parts[5] == "fork":
-                    if sequence is None:
-                        raise ValueError("fork 需要 sequence")
+                    if sequence is None: raise ValueError("fork 需要 sequence")
                     result = time_travel_fork(
                         self.dashboard.store.workspace_root,
                         run_id=parts[3], sequence=sequence,
@@ -554,8 +536,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         instruction=str(body.get("instruction") or ""))
                 else:
                     snapshot_id = str(body.get("snapshot_id") or "")
-                    if not snapshot_id:
-                        raise ValueError("workspace-restore 需要 snapshot_id")
+                    if not snapshot_id: raise ValueError("workspace-restore 需要 snapshot_id")
                     result = time_travel_workspace_restore(
                         self.dashboard.store.workspace_root,
                         snapshot_id=snapshot_id,

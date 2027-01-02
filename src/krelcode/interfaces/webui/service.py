@@ -21,6 +21,7 @@ from .server import DashboardHTTPServer
 from .store import DashboardStore
 from krelcode.core.fsutils import DerivedResultStore, run_providers_parallel
 from krelcode.core.layout import WorkspaceLayout
+from krelcode.core.settings import Settings
 from krelcode.core.redact import SecretRedactor
 from krelcode.observability.experiments import (
     _llm_span_checks,
@@ -30,7 +31,7 @@ from krelcode.observability.experiments import (
 )
 from krelcode.observability.metrics import SLOThresholds, thresholds_from_mapping
 from krelcode.observability.settings import SLOConfig, TokenBudgetConfig
-from krelcode.state.session.controller import DiagnosisJudgeService, StrictRubricJudgeProvider, run_parallel_judges, RubricJudgeProvider
+from krelcode.state.session.judge import DiagnosisJudgeService, JudgeError, StrictRubricJudgeProvider, run_parallel_judges, RubricJudgeProvider
 from . import DiagnosisService
 from .event_filters import view_metadata
 from .failure_bundle import (
@@ -76,6 +77,12 @@ class WebUIOptions:
     summary_max_chars: int = 1200
     summary_max_calls_per_run: int = 5
     summary_cache_ttl_seconds: int = 3600
+    judge_enabled: bool = False
+    judge_provider: str = "rubric"
+    judge_prompt_version: str = "judge-v1"
+    judge_max_calls_per_run: int = 5
+    judge_cache_ttl_seconds: int = 3600
+    judge_timeout_seconds: float = 5.0
     slo_thresholds: SLOThresholds = field(default_factory=SLOThresholds)
     slo_config: SLOConfig = field(default_factory=SLOConfig)
     token_budget_config: TokenBudgetConfig = field(
@@ -114,6 +121,7 @@ class WebUIOptions:
             token_budget if isinstance(token_budget, Mapping) else {})
         summary = raw.get("summary")
         summary_raw = summary if isinstance(summary, Mapping) else {}
+        judge = Settings.from_config(config).judge
         return cls(
             enabled=enabled,
             host=str(raw.get("host") or "127.0.0.1"),
@@ -128,6 +136,11 @@ class WebUIOptions:
                 summary_raw.get("max_calls_per_run"), 5, 1, 100),
             summary_cache_ttl_seconds=_bounded_int(
                 summary_raw.get("cache_ttl_seconds"), 3600, 0, 7 * 86400),
+            judge_enabled=judge.enabled, judge_provider=judge.provider,
+            judge_prompt_version=judge.prompt_version,
+            judge_max_calls_per_run=judge.max_calls_per_run,
+            judge_cache_ttl_seconds=judge.cache_ttl_seconds,
+            judge_timeout_seconds=judge.timeout_seconds,
             slo_thresholds=slo_config.thresholds,
             slo_config=slo_config,
             token_budget_config=token_budget_config,
@@ -141,6 +154,7 @@ class _ServerKwargs(TypedDict, total=False):
     live_status: object
     failure_bundle_keys: tuple[str, ...]
     summary_service: object
+    judge_service: object
     diagnosis_service: object
     span_analysis_service: object
 
@@ -394,6 +408,18 @@ class WebUIService:
                 max_calls_per_run=self.options.summary_max_calls_per_run,
                 cache_ttl_seconds=self.options.summary_cache_ttl_seconds,
             ) if self.options.summary_enabled else None)
+        self.judge_service: Optional[DiagnosisJudgeService] = None
+        if self.options.judge_enabled:
+            try:
+                self.judge_service = DiagnosisJudgeService(
+                    self.workspace_root, enabled=True,
+                    provider_spec=self.options.judge_provider,
+                    prompt_version=self.options.judge_prompt_version,
+                    max_calls_per_run=self.options.judge_max_calls_per_run,
+                    cache_ttl_seconds=self.options.judge_cache_ttl_seconds,
+                    timeout_seconds=self.options.judge_timeout_seconds)
+            except JudgeError as exc:
+                self.note(f"[webui] judge 未启用: {exc}")
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._url = ""
@@ -425,6 +451,8 @@ class WebUIService:
             kwargs["failure_bundle_keys"] = self.options.failure_bundle_keys
         if self.summary_service is not None:
             kwargs["summary_service"] = self.summary_service
+        if self.judge_service is not None:
+            kwargs["judge_service"] = self.judge_service
         kwargs["diagnosis_service"] = self.diagnosis_service
         kwargs["span_analysis_service"] = self.span_analysis_service
         last_error = ""

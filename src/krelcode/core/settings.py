@@ -25,6 +25,7 @@ __all__ = [
     "EventDeliverySettings",
     "FeaturesSettings",
     "GatewaySettings",
+    "JudgeSettings",
     "KnowledgeSettings",
     "McpEgressSettings",
     "MemorySettings",
@@ -591,17 +592,10 @@ class PromptSettings:
     calibration_baselines: Mapping[str, object] = field(default_factory=dict)
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "PromptSettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "PromptSettings":
         r = _Reader("prompt", data, issues)
-        return cls(
-            profile=r.text("profile"),
-            release=r.text("release"),
-            authoring=r.flag("authoring", False),
-            calibration_baseline=r.text("calibration_baseline"),
-            calibration_baselines=_mapping(r.raw("calibration_baselines")),
-        )
+        return cls(profile=r.text("profile"), release=r.text("release"), authoring=r.flag("authoring", False),
+                   calibration_baseline=r.text("calibration_baseline"), calibration_baselines=_mapping(r.raw("calibration_baselines")))
 
 @dataclass(frozen=True)
 class KnowledgeSettings:
@@ -614,19 +608,12 @@ class KnowledgeSettings:
     rrf_rank_constant: float = 60.0
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "KnowledgeSettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "KnowledgeSettings":
         r = _Reader("knowledge", data, issues)
-        return cls(
-            embedding_model=r.text("embedding_model"),
-            embedding_base_url=r.text("embedding_base_url"),
-            embedding_api_key_env=r.text("embedding_api_key_env"),
-            embedding_dimensions=r.number("embedding_dimensions", 0),
-            embedding_batch_size=r.number("embedding_batch_size", 0),
-            embedding_timeout=r.real("embedding_timeout", 0.0),
-            rrf_rank_constant=r.real("rrf_rank_constant", 60.0),
-        )
+        return cls(embedding_model=r.text("embedding_model"), embedding_base_url=r.text("embedding_base_url"),
+                   embedding_api_key_env=r.text("embedding_api_key_env"), embedding_dimensions=r.number("embedding_dimensions", 0),
+                   embedding_batch_size=r.number("embedding_batch_size", 0), embedding_timeout=r.real("embedding_timeout", 0.0),
+                   rrf_rank_constant=r.real("rrf_rank_constant", 60.0))
 
 @dataclass(frozen=True)
 class TelemetrySettings:
@@ -635,15 +622,9 @@ class TelemetrySettings:
     mode: str = ""
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "TelemetrySettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "TelemetrySettings":
         r = _Reader("telemetry", data, issues)
-        return cls(
-            endpoint=r.text("endpoint"),
-            sample_rate=r.real("sample_rate", 0.0),
-            mode=r.text("mode"),
-        )
+        return cls(endpoint=r.text("endpoint"), sample_rate=r.real("sample_rate", 0.0), mode=r.text("mode"))
 
 @dataclass(frozen=True)
 class UiSettings:
@@ -659,18 +640,32 @@ class UiSettings:
     show_thinking: bool = False
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]) -> "UiSettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "UiSettings":
         r = _Reader("ui", data, issues)
-        return cls(
-            mode=r.text("mode"),
-            mouse=r.flag("mouse", False),
-            diff_review=r.flag("diff_review", False),
-            output_styles=r.texts("output_styles"),
-            fullscreen_scrollbar=r.text("fullscreen_scrollbar"),
-            fullscreen_exit_output=r.text("fullscreen_exit_output"),
-            show_thinking=r.flag("show_thinking", False),
-        )
+        return cls(mode=r.text("mode"), mouse=r.flag("mouse", False), diff_review=r.flag("diff_review", False),
+                   output_styles=r.texts("output_styles"), fullscreen_scrollbar=r.text("fullscreen_scrollbar"),
+                   fullscreen_exit_output=r.text("fullscreen_exit_output"), show_thinking=r.flag("show_thinking", False))
+
+@dataclass(frozen=True)
+class JudgeSettings:
+    """Opt-in advisory Judge configuration; never a turn-loop dependency."""
+
+    enabled: bool = False
+    provider: str = "rubric"
+    prompt_version: str = "judge-v1"
+    max_calls_per_run: int = 5
+    cache_ttl_seconds: int = 3600
+    timeout_seconds: float = 5.0
+
+    @classmethod
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "JudgeSettings":
+        r = _Reader("judge", data, issues)
+        return cls(enabled=r.flag("enabled", False), provider=r.text("provider") or "rubric",
+                   prompt_version=r.text("prompt_version") or "judge-v1",
+                   max_calls_per_run=max(1, min(r.number("max_calls_per_run", 5), 100)),
+                   cache_ttl_seconds=max(0, r.number("cache_ttl_seconds", 3600)),
+                   timeout_seconds=max(0.1, r.real("timeout_seconds", 5.0)))
+
 
 @dataclass(frozen=True)
 class FeaturesSettings:
@@ -746,6 +741,7 @@ class Settings:
     commands: CommandsSettings = field(default_factory=CommandsSettings)
     plugins: PluginsSettings = field(default_factory=PluginsSettings)
     prompt: PromptSettings = field(default_factory=PromptSettings)
+    judge: JudgeSettings = field(default_factory=JudgeSettings)
     knowledge: KnowledgeSettings = field(default_factory=KnowledgeSettings)
     telemetry: TelemetrySettings = field(default_factory=TelemetrySettings)
     ui: UiSettings = field(default_factory=UiSettings)
@@ -778,6 +774,7 @@ class Settings:
             commands=CommandsSettings.from_config(root.get("commands"), issues),
             plugins=PluginsSettings.from_config(root.get("plugins"), issues),
             prompt=PromptSettings.from_config(root.get("prompt"), issues),
+            judge=JudgeSettings.from_config(root.get("judge"), issues),
             knowledge=KnowledgeSettings.from_config(
                 root.get("knowledge"), issues),
             telemetry=TelemetrySettings.from_config(

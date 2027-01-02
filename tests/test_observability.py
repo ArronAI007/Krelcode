@@ -288,7 +288,7 @@ def test_webui_service_is_background_and_closes_with_cli(
     stopped = threading.Event()
 
     class FakeServer:
-        def __init__(self, address, store, token) -> None:
+        def __init__(self, address, store, token, **kwargs) -> None:
             self.server_address = ("127.0.0.1", 9876)
 
         def serve_forever(self, *, poll_interval: float) -> None:

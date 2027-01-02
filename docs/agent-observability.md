@@ -659,7 +659,7 @@ Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标�
 ### 可选 LLM-as-a-Judge（证据接地、非权威）
 
 借鉴 AgentRx 的“约束日志 + evidence-grounded Judge”模式，新增
-`state/session/controller.py::DiagnosisJudgeService`：
+`state/session/judge.py::DiagnosisJudgeService`（由 controller 拆分以保持职责清晰）：
 - **证据包**：只喂入 diagnosis 摘要（critical/root candidates/非通过约束/协作 findings/
   rerun plan）+ 最近事件的白名单投影（is_error/error_kind/outcome/decision/reason/
   tool_name 等），不传原始大文本或 secret；记录 `source_digest`；
@@ -678,6 +678,41 @@ Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标�
   `{"action":"judge","force":false}`；Web UI Diagnosis 区块新增
   “运行 LLM Judge（非权威）”按钮，展示 findings/ranked_root_causes/rejected_findings、
   缓存与预算状态。
+
+### Judge opt-in、审计、回归集与 AgentRx benchmark adapter
+
+- **默认关闭（opt-in）**：`[judge].enabled=false` 为默认值；`DiagnosisJudgeService`
+  构造参数 `enabled=False`，未启用时抛 `judge_disabled`；Web UI/HTTP 只有在
+  `[judge].enabled=true` 且构造了 `judge_service` 后才暴露 `judge` /
+  `parallel_judge`，否则返回 403；Judge 不进入 `decision/agent/turn` 同步主循环。
+- **可替换且可审计的 provider**：`resolve_judge_provider` 支持 `rubric` /
+  `strict-rubric`，也可以代码注入实现 `JudgeProvider` 协议的自定义 LLM provider；
+  缓存键严格绑定 `source_digest + provider + prompt_version`；报告输出
+  `provider_version`、`cache_binding`、`cache_key`、`budget.hard_cap/clamped` 与
+  `advisory` 字段；每次请求写入 `.krelcode/observability/judgements/audit.jsonl`
+  （仅元数据，不含事件原文/secret），预算硬上限固定 100，配置超限截断并标记
+  `clamped=true`。
+- **高质量回归集**：`state/session/judge_eval.py::build_regression_case_record`
+  为真实失败轨迹生成 `trajectory`（白名单载荷、secret redaction、有界截断）和
+  `labels`（自动取诊断 critical，可用 `annotate_regression_case` 人工覆盖）；
+  `build_regression_corpus` 输出 `label_coverage` / `trajectory_coverage` /
+  `human_labeled_count` / `modes` 质量摘要；HTTP action `annotate_regression`
+  支持人工标注；`load_judge_calibration_from_regression_cases` 优先读取人工标签。
+- **Judge lift 评测**：`evaluate_judge_on_regression_cases` 对比确定性诊断基线
+  （`diagnosis.critical`）与 Judge 的 root cause 命中，输出
+  `judge-regression-eval-v1` 的 baseline/judge metrics、`lift`、
+  `improved_cases`、`regressed_cases`、`verdict` 与 `quality_gate`；CLI
+  `krelcode benchmark judge --workspace . [--provider rubric|strict-rubric]
+  [--json] [--gate] [--require-lift]` 可接入回归门禁（失败不阻塞修复）。
+- **AgentRx benchmark adapter**：`scheduling/benchmarks/agentrx_adapter.py` 将
+  Krelcode 回归轨迹映射为 `agentrx-case-v1`（`trajectory` 步骤、`constraints`、
+  `expected_root_cause`、非权威 provenance/view），通过
+  `krelcode benchmark agentrx --workspace . [--output path]` 导出 JSONL；
+  仅作为离线 benchmark adapter，不复制 AgentRx 运行时框架、不被 turn/agent 导入。
+- **非阻塞保证**：Judge 报告（单 Judge 与多 Judge 共识）显式携带
+  `blocking=false`、`can_block_repair=false`、`authority_scope=advisory_only`、
+  `deterministic_verdicts_unchanged=true`；即使 Judge 失败/拒绝/给出负面结论，
+  `plan_repair` 与 `validate_repair` 的确定性 verdict 与修复验证结果保持不变。
 
 ### 显式 DecisionRecorded 事件
 
