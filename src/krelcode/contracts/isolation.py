@@ -499,6 +499,24 @@ class RemoteMicroVMPort(Protocol):
     async def terminate(self, instance_id: str) -> bool: ...
 
 
+class RemoteRuntimeSnapshotPort(Protocol):
+    """Optional remote runtime snapshot/restore extension."""
+
+    async def snapshot(
+        self,
+        instance_id: str,
+        *,
+        purpose: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> Mapping[str, object]: ...
+
+    async def restore(
+        self,
+        instance_id: str,
+        snapshot: Mapping[str, object],
+    ) -> "RemoteMicroVMInstance": ...
+
+
 @dataclass(frozen=True)
 class RemoteMicroVMInstance:
     instance_id: str
@@ -562,5 +580,6 @@ __all__ = [
     "IsolationRuntimeProfile",
     "RemoteMicroVMPort",
     "RemoteMicroVMInstance",
+    "RemoteRuntimeSnapshotPort",
     "TaskCapabilityGrant",
 ]

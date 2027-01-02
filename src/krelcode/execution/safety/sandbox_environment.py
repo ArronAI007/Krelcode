@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import platform
+import threading
+import time
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
@@ -181,3 +183,93 @@ def container_network_plan(
         "enforced": bool(proxy and allowlist),
         "network_name": network_name or "bridge",
     }
+
+
+class ContainerRuntimeMetrics:
+    """Thread-safe container runtime metrics sink for event_sink callables."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.reset()
+
+    def reset(self) -> None:
+        with self._lock:
+            self.containers_started = 0
+            self.containers_active: set[str] = set()
+            self.exec_count = 0
+            self.exec_failures = 0
+            self.exec_duration_ms_total = 0.0
+            self.artifact_exports = 0
+            self.image_pulls = 0
+            self.image_cache_hits = 0
+            self.image_pruned = 0
+            self.snapshots_committed = 0
+            self.workspace_exports = 0
+            self.workspace_restores = 0
+            self.by_container: dict[str, int] = {}
+            self.last_event_at = 0.0
+
+    def record(self, event: Mapping[str, object]) -> None:
+        event_type = str(event.get("event_type") or "")
+        container = str(event.get("container_name") or event.get("image_reference") or "image")
+        with self._lock:
+            self.last_event_at = max(self.last_event_at, float(str(event.get("timestamp") or time.time())))
+            self.by_container[container] = self.by_container.get(container, 0) + 1
+            if event_type == "container.started":
+                self.containers_started += 1
+                self.containers_active.add(container)
+            elif event_type in {"container.cleaned_up", "container.stopped"}:
+                self.containers_active.discard(container)
+            elif event_type == "container.exec":
+                self.exec_count += 1
+                if int(str(event.get("exit_code") or 0)) != 0:
+                    self.exec_failures += 1
+                self.exec_duration_ms_total += float(str(event.get("duration_ms") or 0.0))
+            elif event_type == "container.artifact_exported":
+                self.artifact_exports += 1
+            elif event_type == "container.image_pulled":
+                self.image_pulls += 1
+            elif event_type == "container.image_cache_hit":
+                self.image_cache_hits += 1
+            elif event_type == "container.image_pruned":
+                self.image_pruned += 1
+            elif event_type == "container.snapshot_committed":
+                self.snapshots_committed += 1
+            elif event_type == "container.workspace_exported":
+                self.workspace_exports += 1
+            elif event_type == "container.workspace_restored":
+                self.workspace_restores += 1
+
+    def snapshot(self) -> dict[str, object]:
+        with self._lock:
+            average = (
+                self.exec_duration_ms_total / self.exec_count
+                if self.exec_count else 0.0)
+            return {
+                "schema": "container-runtime-metrics-v1",
+                "containers_started": self.containers_started,
+                "containers_active": len(self.containers_active),
+                "exec_count": self.exec_count,
+                "exec_failures": self.exec_failures,
+                "exec_duration_ms_total": round(self.exec_duration_ms_total, 3),
+                "exec_duration_ms_avg": round(average, 3),
+                "artifact_exports": self.artifact_exports,
+                "image_pulls": self.image_pulls,
+                "image_cache_hits": self.image_cache_hits,
+                "image_pruned": self.image_pruned,
+                "snapshots_committed": self.snapshots_committed,
+                "workspace_exports": self.workspace_exports,
+                "workspace_restores": self.workspace_restores,
+                "by_container": dict(self.by_container),
+                "last_event_at": self.last_event_at,
+            }
+
+
+def build_container_runtime_metrics(
+    events: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    metrics = ContainerRuntimeMetrics()
+    for event in events:
+        if isinstance(event, Mapping):
+            metrics.record(event)
+    return metrics.snapshot()

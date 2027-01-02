@@ -762,3 +762,142 @@ def test_container_image_cache_templates_prewarm_and_prune(monkeypatch, tmp_path
         missing.ensure_image("new:latest", allow_pull=False)
     with pytest.raises(ValueError, match="sha256"):
         missing.ensure_image("new:latest", digest="bad")
+
+
+def test_container_runtime_metrics_collector() -> None:
+    from krelcode.execution.safety.sandbox_environment import (
+        ContainerRuntimeMetrics,
+        build_container_runtime_metrics,
+    )
+
+    events = [
+        {"event_type": "container.started", "container_name": "c1", "timestamp": 10.0},
+        {"event_type": "container.exec", "container_name": "c1", "exit_code": 0, "duration_ms": 100, "timestamp": 11.0},
+        {"event_type": "container.exec", "container_name": "c1", "exit_code": 2, "duration_ms": 300, "timestamp": 12.0},
+        {"event_type": "container.artifact_exported", "container_name": "c1", "timestamp": 13.0},
+        {"event_type": "container.image_pulled", "image_reference": "img", "timestamp": 14.0},
+        {"event_type": "container.image_cache_hit", "image_reference": "img", "timestamp": 15.0},
+        {"event_type": "container.cleaned_up", "container_name": "c1", "timestamp": 16.0},
+    ]
+    metrics = build_container_runtime_metrics(events)
+    assert metrics["schema"] == "container-runtime-metrics-v1"
+    assert metrics["containers_started"] == 1
+    assert metrics["containers_active"] == 0
+    assert metrics["exec_count"] == 2
+    assert metrics["exec_failures"] == 1
+    assert metrics["exec_duration_ms_total"] == 400.0
+    assert metrics["exec_duration_ms_avg"] == 200.0
+    assert metrics["artifact_exports"] == 1
+    assert metrics["image_pulls"] == 1
+    assert metrics["image_cache_hits"] == 1
+    assert metrics["by_container"]["c1"] == 5
+
+    collector = ContainerRuntimeMetrics()
+    for item in events:
+        collector.record(item)
+    assert collector.snapshot() == metrics
+
+
+def test_container_gc_manager_unifies_image_and_session_gc() -> None:
+    from krelcode.scheduling.runtime.environment.templates import ContainerGCManager
+
+    pruned: dict[str, object] = {}
+    events: list[dict[str, object]] = []
+
+    class FakeImages:
+        def stats(self):
+            return {"entries": [
+                {"image_spec": "a:1", "last_used_at": 10},
+                {"image_spec": "b:1", "last_used_at": 30},
+                {"image_spec": "c:1", "last_used_at": 20},
+            ]}
+        def prune(self, **kwargs):
+            pruned.update(kwargs)
+            return {"removed": ["a:1", "c:1"], "failed": [], "dry_run": kwargs.get("dry_run", False)}
+
+    class FakeSessions:
+        def __init__(self):
+            self.calls: list[dict[str, object]] = []
+        def sweep_orphans(self, refs, **kwargs):
+            self.calls.append({"refs": list(refs), **kwargs})
+            return ("s-old",)
+
+    sessions = FakeSessions()
+    manager = ContainerGCManager(FakeImages(), sessions, event_sink=events.append)
+    report = manager.run(
+        refs=["ref-1"], max_images=1, remove_from_engine=True,
+        active_session_ids=["active"], remove_volumes=True)
+    assert report["schema"] == "container-gc-v1"
+    assert pruned["keep"] == ["b:1"]
+    assert pruned["remove_from_engine"] is True
+    assert sessions.calls[0]["remove_volumes"] is True
+    assert report["swept_sessions"] == ["s-old"]
+    assert events[0]["event_type"] == "container.gc_completed"
+    assert events[0]["removed_images"] == 2
+
+    dry = manager.run(refs=[], dry_run=True)
+    assert dry["dry_run"] is True
+    assert len(sessions.calls) == 1
+
+
+def test_remote_microvm_snapshot_restore_extension() -> None:
+    from krelcode.contracts.environment import EnvironmentCreateRequest
+    from krelcode.contracts.environment_models import EnvironmentWorkspacePolicy
+    from krelcode.contracts.isolation import RemoteMicroVMInstance
+    from krelcode.scheduling.runtime.environment.microvm import RemoteMicroVMEnvironmentProvisioner
+
+    class Remote:
+        def __init__(self, *, supports_snapshot: bool = True):
+            self.supports_snapshot = supports_snapshot
+            self.snapshot_payload: dict[str, object] = {}
+        async def create(self, **kwargs):
+            return RemoteMicroVMInstance(
+                instance_id="microvm-1", workspace_root="/remote/old",
+                backend="firecracker")
+        async def terminate(self, instance_id: str) -> bool:
+            return instance_id == "microvm-1"
+        async def snapshot(self, instance_id: str, *, purpose="", metadata=None):
+            self.snapshot_payload = {
+                "snapshot_id": "snap-1", "workspace_digest": "ws-digest",
+                "image_digest": "sha256:img", "path": "/remote/snap-1",
+                "size_bytes": 1024, "object_count": 3,
+            }
+            return self.snapshot_payload
+        async def restore(self, instance_id: str, snapshot):
+            return RemoteMicroVMInstance(
+                instance_id=instance_id, workspace_root="/remote/restored",
+                backend="firecracker", metadata={"restored": True})
+
+    async def scenario():
+        remote = Remote()
+        provisioner = RemoteMicroVMEnvironmentProvisioner(remote)
+        assert provisioner.capabilities().supports_snapshots is True
+        contract = EnvironmentContract(
+            environment_id="microvm", kind=EnvironmentKind.MANAGED,
+            workspace=EnvironmentWorkspacePolicy(enabled=True))
+        instance = await provisioner.create(EnvironmentCreateRequest(
+            contract=contract, task_id="task-1"))
+        snapshot = await provisioner.snapshot(instance.instance_id, purpose="repair")
+        assert snapshot.snapshot_id == "snap-1"
+        assert snapshot.workspace_digest == "ws-digest"
+        assert snapshot.image_digest == "sha256:img"
+        assert snapshot.object_count == 3
+        restored = await provisioner.restore(instance.instance_id, snapshot)
+        assert restored.workspace_root == "/remote/restored"
+        assert restored.metadata["restored_snapshot_id"] == "snap-1"
+
+        class NoSnapRemote:
+            async def create(self, **kwargs):
+                return RemoteMicroVMInstance(
+                    instance_id="microvm-2", workspace_root="/remote/old",
+                    backend="firecracker")
+            async def terminate(self, instance_id: str) -> bool:
+                return instance_id == "microvm-2"
+        provisioner2 = RemoteMicroVMEnvironmentProvisioner(NoSnapRemote())
+        assert provisioner2.capabilities().supports_snapshots is False
+        instance2 = await provisioner2.create(EnvironmentCreateRequest(
+            contract=contract, task_id="task-2"))
+        with pytest.raises(RuntimeError, match="不支持 Snapshot"):
+            await provisioner2.snapshot(instance2.instance_id)
+
+    asyncio.run(scenario())

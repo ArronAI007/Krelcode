@@ -455,6 +455,25 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
 - 多后端能力仍由 Environment RuntimePort / Isolation Backend Manifest 声明，容器后端
   可作为本地执行/修复验证后端，远程 MicroVM 保留远程隔离扩展端口。
 
+### 容器沙箱 P2 收尾：指标、统一 GC 与 Remote Runtime Snapshot
+
+- `execution/safety/sandbox_environment.py::ContainerRuntimeMetrics` 可作为
+  `event_sink` 消费容器事件，聚合 containers_started/active、exec_count/failures、
+  total/avg duration、artifact_exports、image_pulls/cache_hits/pruned、
+  snapshots_committed、workspace_exports/restores、by_container；
+  `build_container_runtime_metrics(events)` 支持离线事件汇总；
+- `scheduling/runtime/environment/templates.py::ContainerGCManager` 统一编排
+  `ContainerImageCacheManager.prune`（支持 `max_images` 保留最近使用镜像）与
+  `ContainerSessionManager.sweep_orphans`，支持 dry-run、remove_volumes、
+  remove_from_engine，并发出 `container.gc_completed` 事件；
+- **Remote multi-backend snapshot/restore**：`contracts/isolation.py` 新增
+  `RemoteRuntimeSnapshotPort`（可选 snapshot/restore 协议）；
+  `scheduling/runtime/environment/microvm.py::RemoteMicroVMEnvironmentProvisioner`
+  支持远程 snapshot/restore（返回 `EnvironmentSnapshotRef`、更新实例 workspace/metadata），
+  `supports_snapshots` 根据 remote 能力真实声明，不支持时显式拒绝；
+- 至此容器沙箱链完整覆盖：image template/cache → session start/exec/file/artifact →
+  egress proxy → workspace/container snapshot → metrics → unified GC。
+
 ### 可选派生摘要（Derived Summary）
 
 `interfaces/webui/service.py::DerivedSummaryService` 提供 opt-in 的非权威摘要派生视图：

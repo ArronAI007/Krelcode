@@ -590,6 +590,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   提供 image inspect/pull/digest 校验、模板注册/查询、缓存元数据、`prune` GC 与
   image cache 事件；与既有 templates/shared_cache/pool/microvm adapter 共同构成
   镜像预热与多后端环境能力链。
+- 容器沙箱 P2 收尾：`sandbox_environment.py::ContainerRuntimeMetrics` 聚合运行指标；
+  `templates.py::ContainerGCManager` 统一 image cache prune + container orphan sweep；
+  `contracts/isolation.py::RemoteRuntimeSnapshotPort` 与 `microvm.py` 远程
+  snapshot/restore 扩展，capabilities 按 remote 实际方法声明 `supports_snapshots`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
