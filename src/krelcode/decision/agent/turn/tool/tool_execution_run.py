@@ -59,7 +59,7 @@ _NON_RETRYABLE_TOOLS = frozenset({
     "update_plan", "exit_plan_mode",
 })
 _TRANSIENT_TOOL_ERROR_KINDS = frozenset({
-    "timeout", "connection_error", "rate_limited",
+    "timeout", "tool_timeout", "connection_error", "rate_limited",
 })
 _TRANSIENT_EXCEPTION_TYPES = frozenset({
     "TimeoutError", "ConnectionError", "OSError", "URLError",

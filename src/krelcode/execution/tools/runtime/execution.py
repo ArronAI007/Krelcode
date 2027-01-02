@@ -7,17 +7,25 @@ import hashlib
 import json
 import time
 from dataclasses import replace
-from typing import Mapping, Optional
+from typing import Awaitable, Mapping, Optional, TypeVar
 
 from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.contracts.gateway_ports import MCPGatewayPort
 from krelcode.contracts.json import JsonObject, JsonValueError, ensure_json_object
 from krelcode.contracts.loop import WaitCondition
-from krelcode.contracts.tool import ActionInterrupted, DurableTool, DurableToolOperation, DurableToolStatus, Tool, ToolContext, ToolExecutionRuntime, ToolResult
-from krelcode.contracts.tool_execution import ToolExecutionResult, ToolIntent, ToolResolverPort
+from krelcode.contracts.tool import ActionInterrupted, DurableTool, DurableToolOperation, DurableToolStatus, SideEffectKind, Tool, ToolContext, ToolExecutionRuntime, ToolResult
+from krelcode.contracts.tool_execution import ActionResultStatus, ToolExecutionResult, ToolIntent, ToolResolverPort
 from krelcode.core.messages import INVALID_ARGUMENTS_KEY
 from krelcode.core.tool_schema import validate_json_value, validate_tool_arguments
 from krelcode.contracts.tool_execution import evaluate_outbound, tool_data_classification
+
+_T = TypeVar("_T")
+
+
+class _ToolTimeout(Exception):
+    def __init__(self, timeout: float) -> None:
+        super().__init__(f"tool timeout after {timeout:g}s")
+        self.timeout = timeout
 
 
 class _CallableToolResolver:
@@ -37,6 +45,67 @@ class _BaseToolRuntime:
 
     def supports(self, intent: ToolIntent) -> bool:
         return intent.runtime is self.runtime
+
+    @staticmethod
+    def _timeout_seconds(intent: ToolIntent) -> float:
+        descriptor_timeout = float(
+            getattr(intent.descriptor, "timeout_seconds", 0.0) or 0.0)
+        if descriptor_timeout > 0:
+            return descriptor_timeout
+        action = intent.action
+        return float(getattr(action, "timeout_seconds", 0.0) or 0.0) if action is not None else 0.0
+
+    async def _await_with_timeout(
+        self, intent: ToolIntent, awaitable: Awaitable[_T],
+    ) -> _T:
+        timeout = self._timeout_seconds(intent)
+        if timeout <= 0:
+            return await awaitable
+        timeout_context = asyncio.timeout(timeout)
+        try:
+            async with timeout_context:
+                return await awaitable
+        except TimeoutError:
+            if timeout_context.expired():
+                raise _ToolTimeout(timeout) from None
+            raise
+
+    @staticmethod
+    def _pre_side_effect(intent: ToolIntent) -> bool:
+        descriptor = intent.descriptor
+        if bool(descriptor.read_only):
+            return True
+        try:
+            return SideEffectKind(descriptor.side_effect.kind) is SideEffectKind.NONE
+        except (TypeError, ValueError):
+            return False
+
+    def _timeout_error(
+        self, intent: ToolIntent, timeout: float,
+    ) -> ToolExecutionResult:
+        pre_side_effect = self._pre_side_effect(intent)
+        phase = "before_side_effect" if pre_side_effect else "after_or_unknown"
+        return ToolExecutionResult(
+            content=(
+                f"工具执行超时（>{timeout:g}s）: {intent.call.name}"),
+            is_error=True,
+            runtime=self.runtime,
+            status=(
+                ActionResultStatus.FAILURE
+                if pre_side_effect else ActionResultStatus.UNKNOWN
+            ),
+            retryable=pre_side_effect,
+            side_effect_observed=False,
+            diagnostics=self._diagnostics(
+                intent,
+                error_kind="tool_timeout",
+                timeout_seconds=round(timeout, 4),
+                timeout_phase=phase,
+                retryable=pre_side_effect,
+                side_effect_state=(
+                    "none" if pre_side_effect else "unknown"),
+            ),
+        )
 
     async def execute(self, intent: ToolIntent) -> ToolExecutionResult:
         if not self.supports(intent):
@@ -90,7 +159,10 @@ class _BaseToolRuntime:
             )
 
         try:
-            raw = await tool.execute(arguments, intent.context)
+            raw = await self._await_with_timeout(
+                intent, tool.execute(arguments, intent.context))
+        except _ToolTimeout as exc:
+            return self._timeout_error(intent, exc.timeout)
         except ActionInterrupted:
             raise
         except Exception as exc:
@@ -451,7 +523,7 @@ class MCPRuntime(_BaseToolRuntime):
         if intent.context.runtime.tool_allowlist is not None:
             metadata["mcp_tool_allowlist"] = tuple(
                 sorted(intent.context.runtime.tool_allowlist))
-        gateway_result = await self.gateway.execute(MCPGatewayRequest(
+        gateway_request = MCPGatewayRequest(
             context=GatewayContext(
                 request_id=(
                     action.action_id
@@ -484,7 +556,12 @@ class MCPRuntime(_BaseToolRuntime):
             arguments=arguments,
             remote_tool=remote_name,
             tool_call_id=str(intent.call.id or ""),
-        ))
+        )
+        try:
+            gateway_result = await self._await_with_timeout(
+                intent, self.gateway.execute(gateway_request))
+        except _ToolTimeout as exc:
+            return self._timeout_error(intent, exc.timeout)
         if not gateway_result.allowed:
             return self._error(
                 intent,

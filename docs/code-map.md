@@ -134,6 +134,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   L5 系统）、`ErrorAction`、`SideEffectState`、`ErrorEnvelope`、`failure_owner()` 与
   `build_error_envelope()`；矩阵规定每个 `FailureClass` 的 owner 层与动作；
   committed/unknown 副作用禁止 retry，unknown 强转 human；
+- `execution/tools/runtime/execution.py`：非 Durable 工具按 `ToolDescriptor.timeout_seconds`
+  （或 `ActionRequest.timeout_seconds`）执行 `asyncio.timeout` 硬超时；只读/无副作用超时
+  返回 `tool_timeout`（`before_side_effect`、可 L1 重试），副作用工具超时返回
+  `ActionResultStatus.UNKNOWN`（`after_or_unknown`，不自动重试、进入对账）；
 - `decision/agent/turn/tool/tool_execution_run.py`：L1 仅对显式纯只读/幂等、无 tool
   side effect、无审批 grant 的工具做一次瞬时失败重试（timeout/connection/rate_limited）；
   写操作、用户交互工具和确定性错误直接返回结构化 `ToolExecutionResult` 给 L2/L3；

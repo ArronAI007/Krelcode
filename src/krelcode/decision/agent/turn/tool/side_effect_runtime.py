@@ -280,7 +280,9 @@ async def _complete_side_effect_attempt(
             "credential_broker_missing",
             "credential_broker_error",
         )
-    ) or bool(event.diagnostics.get("sandbox_denied"))
+    ) or bool(event.diagnostics.get("sandbox_denied")) or (
+        error_kind == "tool_timeout"
+        and str(event.diagnostics.get("timeout_phase") or "") == "before_side_effect")
     not_applied = {
         "tool_unavailable",
         "unknown_tool",
