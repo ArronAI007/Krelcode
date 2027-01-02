@@ -617,6 +617,29 @@ Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标�
 - Web UI Failure Context Diagnosis 区块提供“生成修复计划”、候选 Run 选择和
   “验证候选 Run”，展示 validation_status / fix_validated / before-after deltas。
 
+### 可选 LLM-as-a-Judge（证据接地、非权威）
+
+借鉴 AgentRx 的“约束日志 + evidence-grounded Judge”模式，新增
+`state/session/controller.py::DiagnosisJudgeService`：
+- **证据包**：只喂入 diagnosis 摘要（critical/root candidates/非通过约束/协作 findings/
+  rerun plan）+ 最近事件的白名单投影（is_error/error_kind/outcome/decision/reason/
+  tool_name 等），不传原始大文本或 secret；记录 `source_digest`；
+- **Provider 协议**：`provider.judge(packet) -> {findings, ranked_root_causes}`；默认
+  `RubricJudgeProvider`（确定性离线，不调用模型/网络），可注入 LLM provider；
+- **输出校验**：finding 必须 mode 在允许集合、sequence 存在、`evidence_refs` 至少包含
+  一个真实存在的 `seq:/span:/event:` 引用；不合法/无证据 finding 进入
+  `rejected_findings` 可见而非静默丢弃；confidence 截断 0..1，rationale 截断/可 redact；
+- **非权威边界**：报告标记 `provenance.authoritative=false / derived=true / lossy=true /
+  synthesized=true` 与 `view`（derived/lossy）；不修改任何确定性 verdict、FailureClass、
+  approval/sandbox/side-effect 或 RepairValidation 结果；
+- **缓存/预算/失败可见**：cache key 绑定 source_digest+provider+prompt_version，
+  按 run 限制 `max_calls_per_run`（默认 5），provider 失败/预算耗尽/禁用分别抛
+  `judge_provider_error / judge_budget_exhausted / judge_disabled`；
+- **API/UI**：`POST /api/v1/runs/{id}/failure-diagnosis` 支持
+  `{"action":"judge","force":false}`；Web UI Diagnosis 区块新增
+  “运行 LLM Judge（非权威）”按钮，展示 findings/ranked_root_causes/rejected_findings、
+  缓存与预算状态。
+
 ### 显式 DecisionRecorded 事件
 
 `core/context_events.py::DecisionRecorded` 是显式、内容无关的决策事实事件

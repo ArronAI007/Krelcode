@@ -8,10 +8,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, cast, Optional, Sequence
+from typing import Any, Callable, cast, Mapping, Optional, Sequence
 
 from krelcode.decision.agent.turn.entry.loop import AgentLoop
 from krelcode.decision.agent.context.context_checkpoint_ports import CheckpointLoopPort
@@ -24,6 +26,7 @@ from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.execution.safety.runtime import PlanApprovalCoordinator, RuntimePermissionManager
 from krelcode.contracts.tool import CommandDescriptor, ToolResult, ToolServices
 from krelcode.core.events import AgentEvent, EventBus, RunCancelled, RunFailed, RunFinished, RunStarted, StepStarted, ToolCallCompleted, ToolCallStarted
+from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.messages import ImageRef, SteeringInput
 from .continuation import SessionContinuationAdapter
 from .recovery_resources import RuntimeResourceInventory
@@ -519,3 +522,279 @@ class WorkspaceCheckpointRecorder:
             self._capture(event, "run_finished", "final")
             self._turn_id = ""
             self._step = 0
+
+
+# -- Optional evidence-grounded LLM-as-a-Judge diagnosis enhancement -------------------
+
+class JudgeError(RuntimeError):
+    """LLM Judge request/validation error (visible, non-authoritative)."""
+
+    def __init__(self, message: str, *, code: str = "judge_error") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class RubricJudgeProvider:
+    """Deterministic offline fallback; never calls a model or network."""
+
+    name = "rubric-v1"
+
+    def judge(self, packet: Mapping[str, object]) -> Mapping[str, object]:
+        diagnosis = packet.get("diagnosis")
+        report = diagnosis if isinstance(diagnosis, Mapping) else {}
+        findings: list[dict[str, object]] = []
+        ranked: list[dict[str, object]] = []
+        for item in report.get("collaboration_findings", []) if isinstance(report.get("collaboration_findings"), list) else []:
+            if not isinstance(item, Mapping):
+                continue
+            mode = str(item.get("mode") or "")
+            if not mode:
+                continue
+            findings.append({
+                "mode": mode,
+                "category": str(item.get("family") or "coordination"),
+                "sequence": item.get("sequence"),
+                "span_id": item.get("span_id"),
+                "confidence": item.get("confidence", 0.5),
+                "evidence_refs": list(item.get("evidence") or []),
+                "rationale": str(item.get("detail") or mode),
+            })
+        for check in report.get("constraint_checks", []) if isinstance(report.get("constraint_checks"), list) else []:
+            if not isinstance(check, Mapping) or check.get("verdict") == "passed":
+                continue
+            findings.append({
+                "mode": str(check.get("constraint_id") or "constraint"),
+                "category": "constraint",
+                "sequence": check.get("sequence"),
+                "span_id": check.get("span_id"),
+                "confidence": 0.75,
+                "evidence_refs": list(check.get("evidence") or []),
+                "rationale": str(check.get("detail") or "constraint issue"),
+            })
+        for item in report.get("root_cause_candidates", []) if isinstance(report.get("root_cause_candidates"), list) else []:
+            if not isinstance(item, Mapping):
+                continue
+            ranked.append({
+                "mode": str(item.get("mode") or "unknown"),
+                "sequence": item.get("sequence"),
+                "span_id": item.get("span_id"),
+                "confidence": item.get("confidence", 0.5),
+                "evidence_refs": list(item.get("evidence") or []),
+                "reason": str(item.get("detail") or item.get("suggestion") or ""),
+            })
+        return {"findings": findings[:20], "ranked_root_causes": ranked[:12]}
+
+
+class DiagnosisJudgeService:
+    """Evidence-grounded, cached, budgeted advisory judge over diagnosis data.
+
+    The judge never mutates events, never changes authoritative verdicts and
+    rejects findings without valid evidence references.
+    """
+
+    PROMPT_VERSION = "judge-v1"
+    ALLOWED_MODES = frozenset({
+        "reasoning_action_mismatch", "premature_termination", "repeated_tool_loop",
+        "handoff_information_loss", "no_progress", "goal_drift",
+        "context_forgetting", "behavior_consistency", "cumulative_errors",
+        "prompt_context", "output_consistency", "aspect_coverage",
+        "policy.security", "permission.approval", "tool.arguments",
+        "side_effect.safety", "acceptance.contract", "plan.progress",
+        "run.terminal", "root_cause", "constraint",
+    })
+
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        enabled: bool = True,
+        provider: object | None = None,
+        max_calls_per_run: int = 5,
+        cache_ttl_seconds: int = 3600,
+        redactor: object | None = None,
+    ) -> None:
+        self.workspace_root = Path(workspace_root).expanduser().resolve()
+        self.layout = WorkspaceLayout.for_workspace(self.workspace_root)
+        self.enabled = bool(enabled)
+        self.provider = provider or RubricJudgeProvider()
+        self.provider_name = str(getattr(self.provider, "name", "") or type(self.provider).__name__)
+        self.max_calls_per_run = max(1, min(int(max_calls_per_run), 100))
+        self.cache_ttl_seconds = max(0, int(cache_ttl_seconds))
+        self.redactor = redactor
+        self.cache_root = self.layout.observability / "judgements"
+        self.budget_root = self.cache_root / "budget"
+
+    @staticmethod
+    def _safe(value: str) -> str:
+        safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
+        return safe.strip(".") or "run"
+
+    @staticmethod
+    def _digest(value: object) -> str:
+        return hashlib.sha256(json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            default=str).encode("utf-8")).hexdigest()
+
+    def _evidence(self, run_id: str, events: Sequence[Mapping[str, object]],
+                  diagnosis: Mapping[str, object]) -> tuple[dict[str, object], set[str], dict[int, str]]:
+        ordered = sorted((dict(e) for e in events if isinstance(e, Mapping)),
+                         key=lambda e: int(str(e.get("sequence") or 0) or 0))
+        valid_refs: set[str] = set(); seq_to_span: dict[int, str] = {}
+        samples: list[dict[str, object]] = []
+        allowed_payload = {"is_error", "error", "error_kind", "error_category", "outcome", "termination",
+                           "status", "decision", "reason", "step", "attempt_index", "model", "provider",
+                           "tool_name", "passed", "failure_class", "strategy", "retryable"}
+        for event in ordered:
+            seq = int(str(event.get("sequence") or 0) or 0)
+            span = str(event.get("span_id") or "")
+            if seq: valid_refs.add(f"seq:{seq}")
+            if span: valid_refs.add(f"span:{span}")
+            if event.get("event_id"): valid_refs.add(f"event:{event.get('event_id')}")
+            seq_to_span[seq] = span
+            raw_payload = event.get("payload")
+            payload: Mapping[str, Any] = raw_payload if isinstance(raw_payload, Mapping) else {}
+            projected = {}
+            for key in sorted(allowed_payload):
+                if key in payload:
+                    value = payload.get(key)
+                    if isinstance(value, (str, int, float, bool)) or value is None:
+                        projected[key] = str(value)[:200] if isinstance(value, str) else value
+            samples.append({"sequence": seq, "name": str(event.get("name") or ""),
+                            "span_id": span, "payload": projected})
+        report: Mapping[str, Any] = diagnosis if isinstance(diagnosis, Mapping) else {}
+        raw_roots = report.get("root_cause_candidates")
+        raw_checks = report.get("constraint_checks")
+        raw_findings = report.get("collaboration_findings")
+        summary = {
+            "critical": report.get("critical"),
+            "root_cause_candidates": list(raw_roots[:8]) if isinstance(raw_roots, list) else [],
+            "constraint_checks": [c for c in (raw_checks if isinstance(raw_checks, list) else []) if isinstance(c, Mapping) and c.get("verdict") != "passed"][:20],
+            "collaboration_findings": list(raw_findings[:12]) if isinstance(raw_findings, list) else [],
+            "rerun_plan": report.get("rerun_plan", {}),
+        }
+        return {
+            "run_id": run_id,
+            "diagnosis": summary,
+            "event_samples": samples[-50:],
+        }, valid_refs, seq_to_span
+
+    def _validate_findings(
+        self,
+        raw: object,
+        valid_refs: set[str],
+        seq_to_span: Mapping[int, str],
+    ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+        payload = raw if isinstance(raw, Mapping) else {}
+        findings: list[dict[str, object]] = []
+        rejected: list[dict[str, object]] = []
+        raw_findings = payload.get("findings")
+        for item in raw_findings if isinstance(raw_findings, list) else []:
+            if not isinstance(item, Mapping):
+                rejected.append({"reason": "invalid_finding_shape"}); continue
+            mode = str(item.get("mode") or "")
+            refs = item.get("evidence_refs")
+            refs_list = [str(ref) for ref in refs if str(ref) in valid_refs] if isinstance(refs, (list, tuple)) else []
+            sequence = item.get("sequence")
+            if isinstance(sequence, (int, float)) and int(sequence) not in seq_to_span:
+                rejected.append({"mode": mode, "reason": "unknown_sequence", "sequence": sequence}); continue
+            if mode not in self.ALLOWED_MODES:
+                rejected.append({"mode": mode, "reason": "mode_not_allowed"}); continue
+            if not refs_list:
+                rejected.append({"mode": mode, "reason": "missing_or_unknown_evidence_ref"}); continue
+            try:
+                confidence = max(0.0, min(1.0, float(str(item.get("confidence", 0.5)))))
+            except ValueError:
+                confidence = 0.5
+            rationale = str(item.get("rationale") or "")[:500]
+            if self.redactor is not None and hasattr(self.redactor, "redact"):
+                rationale = str(self.redactor.redact(rationale))
+            findings.append({
+                "mode": mode, "category": str(item.get("category") or "semantic")[:40],
+                "sequence": int(sequence) if isinstance(sequence, (int, float)) else 0,
+                "span_id": str(item.get("span_id") or (seq_to_span.get(int(sequence)) if isinstance(sequence, (int, float)) else "") or ""),
+                "confidence": round(confidence, 3), "evidence_refs": refs_list,
+                "rationale": rationale, "authoritative": False, "derived": True,
+            })
+        ranked: list[dict[str, object]] = []
+        raw_ranked = payload.get("ranked_root_causes")
+        for item in raw_ranked if isinstance(raw_ranked, list) else []:
+            if not isinstance(item, Mapping):
+                continue
+            mode = str(item.get("mode") or "unknown")
+            refs = item.get("evidence_refs")
+            refs_list = [str(ref) for ref in refs if str(ref) in valid_refs] if isinstance(refs, (list, tuple)) else []
+            if not refs_list:
+                rejected.append({"mode": mode, "reason": "root_cause_missing_evidence"}); continue
+            ranked.append({
+                "mode": mode, "sequence": item.get("sequence"), "span_id": str(item.get("span_id") or ""),
+                "confidence": item.get("confidence", 0.5), "evidence_refs": refs_list,
+                "reason": str(item.get("reason") or "")[:300],
+            })
+        return findings, ranked, rejected
+
+    def judge_run(
+        self,
+        run_id: str,
+        events: Sequence[Mapping[str, object]],
+        *,
+        diagnosis: Mapping[str, object] | None = None,
+        force: bool = False,
+    ) -> dict[str, object]:
+        if not self.enabled:
+            raise JudgeError("judge 未启用", code="judge_disabled")
+        packet, valid_refs, seq_to_span = self._evidence(run_id, events, diagnosis or {})
+        source_digest = self._digest(packet)
+        cache_key = self._digest({"source": source_digest, "provider": self.provider_name,
+                                  "prompt": self.PROMPT_VERSION})
+        run_key = self._safe(run_id)
+        cache_path = self.cache_root / run_key / f"{cache_key}.json"
+        now = time.time()
+        if not force and cache_path.is_file():
+            try:
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                cached = None
+            if isinstance(cached, Mapping) and (self.cache_ttl_seconds <= 0 or now - float(str(cached.get("generated_at") or 0)) <= self.cache_ttl_seconds):
+                result = dict(cached); result["cached"] = True; return result
+        budget_path = self.budget_root / f"{run_key}.json"
+        calls: list[float] = []
+        if budget_path.is_file():
+            try:
+                raw_budget = json.loads(budget_path.read_text(encoding="utf-8"))
+                calls = [float(x) for x in raw_budget.get("calls", []) if isinstance(x, (int, float))] if isinstance(raw_budget, Mapping) and isinstance(raw_budget.get("calls"), list) else []
+            except (OSError, json.JSONDecodeError):
+                calls = []
+        if len(calls) >= self.max_calls_per_run:
+            raise JudgeError(f"judge 预算耗尽: {len(calls)}/{self.max_calls_per_run}", code="judge_budget_exhausted")
+        calls.append(now)
+        self.budget_root.mkdir(parents=True, exist_ok=True)
+        budget_path.write_text(json.dumps({"calls": calls[-100:]}, ensure_ascii=False), encoding="utf-8")
+        try:
+            raw = self.provider.judge(packet)  # type: ignore[attr-defined]
+        except Exception as exc:
+            raise JudgeError(f"judge provider 失败: {type(exc).__name__}: {exc}", code="judge_provider_error") from exc
+        findings, ranked, rejected = self._validate_findings(raw, valid_refs, seq_to_span)
+        result = {
+            "schema": "diagnosis-judge-v1", "run_id": run_id, "provider": self.provider_name,
+            "prompt_version": self.PROMPT_VERSION, "source_digest": source_digest,
+            "findings": findings, "ranked_root_causes": ranked, "rejected_findings": rejected,
+            "cached": False, "generated_at": now,
+            "provenance": {"authoritative": False, "derived": True, "lossy": True,
+                           "synthesized": True, "provider": self.provider_name,
+                           "prompt_version": self.PROMPT_VERSION, "source_digest": source_digest},
+            "budget": {"used": len(calls), "max": self.max_calls_per_run,
+                       "remaining": max(0, self.max_calls_per_run - len(calls))},
+            "view": {"view_kind": "derived", "schema_version": "diagnosis-judge-v1",
+                     "source": "diagnosis_judge", "canonical_source": "observability_events",
+                     "derived": True, "lossy": True, "authoritative": False,
+                     "truncated": False, "event_cursor": max(seq_to_span, default=0),
+                     "event_count": len(events), "filters": {"run_id": run_id}},
+        }
+        self.cache_root.mkdir(parents=True, exist_ok=True)
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_name(cache_path.name + f".tmp-{int(time.time_ns())}")
+        tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        try: tmp.chmod(0o600)
+        except OSError: pass
+        tmp.replace(cache_path)
+        return result

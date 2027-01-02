@@ -1131,3 +1131,116 @@ def test_session_evolution_checks_behavior_context_goals_errors(tmp_path: Path) 
     good = DiagnosisService(good_dir).diagnose_session("session-views")
     assert good["verdict"] == "pass"
     assert all(item["verdict"] == "pass" for item in good["checks"].values())
+
+
+def test_diagnosis_judge_evidence_grounding_cache_budget(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui import build_diagnosis_report
+    from krelcode.state.session.controller import (
+        DiagnosisJudgeService,
+        JudgeError,
+    )
+
+    calls = {"n": 0}
+
+    class Provider:
+        name = "fake-judge"
+        def judge(self, packet):
+            calls["n"] += 1
+            assert "diagnosis" in packet and "event_samples" in packet
+            return {
+                "findings": [
+                    {"mode": "reasoning_action_mismatch", "sequence": 7,
+                     "confidence": 0.8, "evidence_refs": ["seq:7"],
+                     "rationale": "intent/action mismatch"},
+                    {"mode": "not_allowed", "sequence": 7,
+                     "confidence": 0.9, "evidence_refs": ["seq:7"],
+                     "rationale": "bad mode"},
+                    {"mode": "goal_drift", "sequence": 7,
+                     "confidence": 0.5, "evidence_refs": ["seq:999"],
+                     "rationale": "hallucinated evidence"},
+                ],
+                "ranked_root_causes": [
+                    {"mode": "root_cause", "sequence": 7,
+                     "evidence_refs": ["seq:7"], "reason": "primary cause"},
+                ],
+            }
+
+    events = _events()
+    diagnosis = build_diagnosis_report(events, run_id="run-views")
+    service = DiagnosisJudgeService(
+        tmp_path, provider=Provider(), max_calls_per_run=1,
+        cache_ttl_seconds=3600)
+    result = service.judge_run("run-views", events, diagnosis=diagnosis)
+    assert result["schema"] == "diagnosis-judge-v1"
+    assert result["provenance"]["authoritative"] is False
+    assert result["provenance"]["derived"] is True
+    assert result["view"]["view_kind"] == "derived"
+    assert result["view"]["authoritative"] is False
+    assert result["cached"] is False
+    assert len(result["findings"]) == 1
+    finding = result["findings"][0]
+    assert finding["mode"] == "reasoning_action_mismatch"
+    assert finding["evidence_refs"] == ["seq:7"]
+    assert finding["authoritative"] is False
+    reasons = {item["reason"] for item in result["rejected_findings"]}
+    assert "mode_not_allowed" in reasons
+    assert "missing_or_unknown_evidence_ref" in reasons
+    assert result["ranked_root_causes"][0]["mode"] == "root_cause"
+    assert calls["n"] == 1
+    cached = service.judge_run("run-views", events, diagnosis=diagnosis)
+    assert cached["cached"] is True
+    assert calls["n"] == 1
+    try:
+        service.judge_run("run-views", events, diagnosis=diagnosis, force=True)
+    except JudgeError as exc:
+        assert exc.code == "judge_budget_exhausted"
+    else:
+        raise AssertionError("judge budget not enforced")
+    disabled = DiagnosisJudgeService(tmp_path, enabled=False)
+    try:
+        disabled.judge_run("run-views", events)
+    except JudgeError as exc:
+        assert exc.code == "judge_disabled"
+    else:
+        raise AssertionError("disabled judge ran")
+    class Broken:
+        name = "broken"
+        def judge(self, packet):
+            raise RuntimeError("judge down")
+    broken = DiagnosisJudgeService(tmp_path, provider=Broken(), max_calls_per_run=2)
+    try:
+        broken.judge_run("run-other", events)
+    except JudgeError as exc:
+        assert exc.code == "judge_provider_error"
+        assert "judge down" in str(exc)
+    else:
+        raise AssertionError("provider error swallowed")
+    # Default deterministic rubric provider remains offline and grounded.
+    rubric = DiagnosisJudgeService(tmp_path)
+    default_result = rubric.judge_run("run-views", events, diagnosis=diagnosis)
+    assert default_result["provider"] == "rubric-v1"
+    assert all(item["evidence_refs"] for item in default_result["findings"])
+
+
+def test_failure_diagnosis_judge_http_action(tmp_path: Path) -> None:
+    _write_run(tmp_path, _events())
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            data=json.dumps({"action": "judge", "force": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert body["schema"] == "diagnosis-judge-v1"
+        assert body["provenance"]["authoritative"] is False
+        assert body["view"]["lossy"] is True
+        assert "findings" in body and "rejected_findings" in body
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)

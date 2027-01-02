@@ -291,8 +291,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             self.dashboard.store.workspace_root,
                             run_id=parts[3], sequence=seq))
                 except (TypeError, ValueError) as exc:
-                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                return
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "health":
                 self._send_json(self.dashboard.store.execution_health(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "diagnosis":
@@ -312,8 +311,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
                 control = self._control_for(query)
                 if control is None:
-                    self._send_json({"error": "control_plane_unavailable"}, HTTPStatus.NOT_FOUND)
-                    return
+                    self._send_json({"error": "control_plane_unavailable"}, HTTPStatus.NOT_FOUND); return
                 self._send_json(getattr(control, "snapshot_dict" if path.endswith("tools") else "policy_dict")())
                 return
             if path == "/api/v1/experiments/knobs":
@@ -322,8 +320,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 limit = _query_int(query, "limit", 10_000, 1, 50_000)
                 self._send_json({"outcomes": [o.to_dict() for o in self.dashboard.store.outcomes(limit=limit)]}); return
             if path == "/api/v1/slo":
-                self._send_json(self.dashboard.store.slo())
-                return
+                self._send_json(self.dashboard.store.slo()); return
             if path == "/api/v1/business-flows":
                 self._send_json(self.dashboard.store.business_flows(
                     session_id=_query_string(query, "session_id"), run_id=_query_string(query, "run_id")))
@@ -333,11 +330,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     _query_string(query, "success_run_id"), _query_string(query, "failed_run_id")))
                 return
             if path == "/api/v1/reliability":
-                self._send_json(self.dashboard.store.reliability())
-                return
+                self._send_json(self.dashboard.store.reliability()); return
             if path == "/api/v1/llm-latency":
-                self._send_json(self.dashboard.store.llm_latency())
-                return
+                self._send_json(self.dashboard.store.llm_latency()); return
             if path == "/api/v1/token-budget":
                 self._send_json(self.dashboard.store.token_budget())
                 return
@@ -511,6 +506,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     action = str(body.get("action") or "export_regression")
                     if action == "plan_repair":
                         result = getattr(service, "plan_repair")(parts[3], events, contract=contract_map, edit=str(body.get("edit") or ""), instruction=str(body.get("instruction") or ""))
+                    elif action == "judge":
+                        from krelcode.state.session.controller import DiagnosisJudgeService
+                        diagnosis = getattr(service, "diagnose_run")(parts[3], events, contract=contract_map)
+                        result = DiagnosisJudgeService(self.dashboard.store.workspace_root).judge_run(
+                            parts[3], events, diagnosis=diagnosis, force=bool(body.get("force")))
                     elif action == "validate_repair":
                         candidate_id = str(body.get("candidate_run_id") or "")
                         candidate_events = self.dashboard.store.read_events(candidate_id, after=0, limit=50_000) if candidate_id else body.get("candidate_events")

@@ -37,6 +37,7 @@ const state = {
   traceAnalysis: null,
   repairPlan: null,
   repairValidation: null,
+  judgeReport: null,
   memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
@@ -2668,6 +2669,7 @@ function bindUI() {
   $("fc-export-regression")?.addEventListener("click", exportRegressionCase);
   $("fc-plan-repair")?.addEventListener("click", planRepair);
   $("fc-validate-repair")?.addEventListener("click", validateRepair);
+  $("fc-run-judge")?.addEventListener("click", runJudge);
   $("tt-ws-preview")?.addEventListener("click", previewWorkspaceRestore);
   $("tt-ws-restore")?.addEventListener("click", restoreWorkspaceSnapshot);
   $("tt-slider")?.addEventListener("input", (event) => {
@@ -3115,6 +3117,49 @@ function renderRepairValidation(plan, validation) {
     for (const error of validation.errors || []) {
       root.append(make("div", "mini-event fc-failure", `validation error: ${error}`));
     }
+  }
+}
+
+async function runJudge() {
+  if (!state.currentRunId) return;
+  const root = $("fc-judge");
+  if (root) {
+    root.className = "mini-events";
+    root.textContent = "Run Judge 中…";
+  }
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/failure-diagnosis`,
+      { method: "POST", body: JSON.stringify({ action: "judge", force: false }) },
+    );
+    state.judgeReport = result;
+    renderJudge(result);
+  } catch (error) {
+    if (root) {
+      root.className = "mini-events";
+      root.textContent = `Judge 不可用：${error.message}`;
+    }
+  }
+}
+
+function renderJudge(report) {
+  const root = $("fc-judge");
+  if (!root || !report) return;
+  root.className = "mini-events";
+  root.replaceChildren();
+  root.append(make("div", "mini-event",
+    `Judge ${report.provider || "rubric"} · cached=${report.cached ? "yes" : "no"} · authoritative=false · budget ${report.budget?.used ?? 0}/${report.budget?.max ?? 0}`));
+  for (const finding of report.findings || []) {
+    root.append(make("div", "mini-event",
+      `finding seq ${finding.sequence} · ${finding.mode} · conf ${finding.confidence} · ${finding.rationale || ""}`));
+  }
+  for (const ranked of report.ranked_root_causes || []) {
+    root.append(make("div", "mini-event",
+      `ranked root cause seq ${ranked.sequence} · ${ranked.mode} · ${ranked.reason || ""}`));
+  }
+  for (const rejected of report.rejected_findings || []) {
+    root.append(make("div", "mini-event fc-failure",
+      `rejected judge finding: ${rejected.mode || "?"} · ${rejected.reason || "invalid"}`));
   }
 }
 

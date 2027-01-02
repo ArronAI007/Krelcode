@@ -594,6 +594,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `templates.py::ContainerGCManager` 统一 image cache prune + container orphan sweep；
   `contracts/isolation.py::RemoteRuntimeSnapshotPort` 与 `microvm.py` 远程
   snapshot/restore 扩展，capabilities 按 remote 实际方法声明 `supports_snapshots`。
+- LLM-as-a-Judge 派生增强：`state/session/controller.py::DiagnosisJudgeService` +
+  `RubricJudgeProvider` 提供证据包、schema/evidence 校验、拒绝不合法 finding、非权威
+  provenance、缓存与预算；`POST /api/v1/runs/{id}/failure-diagnosis` action=judge 与
+  Web UI Diagnosis Judge 按钮对接；不参与安全/副作用/修复验证权威判定。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
