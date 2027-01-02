@@ -381,6 +381,7 @@ def build_diagnosis_report(
     }
     return {
         "schema": "diagnosis-v1",
+        "analysis_level": "trace",
         "run_id": run_id,
         "critical": critical,
         "root_cause_candidates": candidates[:12],
@@ -628,6 +629,63 @@ class DiagnosisService:
                 "baseline_constraint_issues": before.get("constraint_violations"),
                 "candidate_constraint_issues": after.get("constraint_violations"),
             })
+
+    def diagnose_session(self, session_id: str) -> dict[str, object]:
+        runs: list[dict[str, Any]] = []
+        root = self.layout.observability_runs
+        for manifest_path in sorted(root.glob("*/manifest.json")) if root.is_dir() else []:
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(manifest, Mapping) or str(manifest.get("session_id") or "") != session_id: continue
+            run_id = str(manifest.get("run_id") or manifest_path.parent.name)
+            events: list[Mapping[str, Any]] = []
+            events_path = manifest_path.parent / "events.jsonl"
+            if events_path.is_file():
+                for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    try: raw = json.loads(line) if line.strip() else None
+                    except json.JSONDecodeError: continue
+                    if isinstance(raw, Mapping): events.append(raw)
+            run_report = build_diagnosis_report(events, run_id=run_id)
+            runs.append({"run_id": run_id, "started_at": float(str(manifest.get("started_at") or 0.0)), "metrics": _validation_metrics(events, run_report), "critical": run_report.get("critical"), "report": run_report})
+        runs.sort(key=lambda item: (float(str(item.get("started_at") or 0.0)), str(item.get("run_id") or "")))
+        mode_counts: dict[str, int] = {}; class_by_mode: dict[str, str] = {}
+        constraint_counts: dict[str, int] = {}; suggestions: dict[str, dict[str, object]] = {}
+        for entry in runs:
+            raw_report = entry.get("report")
+            entry_report: Mapping[str, Any] = raw_report if isinstance(raw_report, Mapping) else {}
+            for item in entry_report.get("root_cause_candidates", []) if isinstance(entry_report.get("root_cause_candidates"), list) else []:
+                if isinstance(item, Mapping):
+                    mode = str(item.get("mode") or "unknown")
+                    mode_counts[mode] = mode_counts.get(mode, 0) + 1
+                    class_by_mode.setdefault(mode, str(item.get("failure_class") or ""))
+            for check in entry_report.get("constraint_checks", []) if isinstance(entry_report.get("constraint_checks"), list) else []:
+                if isinstance(check, Mapping) and check.get("verdict") in {"violated", "unknown"}:
+                    cid = str(check.get("constraint_id") or "constraint")
+                    constraint_counts[cid] = constraint_counts.get(cid, 0) + 1
+            for item in entry_report.get("recovery_suggestions", []) if isinstance(entry_report.get("recovery_suggestions"), list) else []:
+                if isinstance(item, Mapping) and item.get("mode"):
+                    suggestions.setdefault(str(item.get("mode")), dict(item))
+        failing = [entry for entry in runs if entry.get("critical")]; session_critical = None
+        if failing:
+            crit = failing[0].get("critical")
+            session_critical = {"run_id": failing[0].get("run_id"), "started_at": failing[0].get("started_at"), **(dict(crit) if isinstance(crit, Mapping) else {}), "scope": "session"}
+        failed_runs = sum(1 for entry in runs if isinstance(entry.get("metrics"), Mapping) and not bool(entry["metrics"].get("run_succeeded")))
+        recurring = [{"mode": mode, "count": count, "failure_class": class_by_mode.get(mode, ""), "recurring": count > 1} for mode, count in sorted(mode_counts.items(), key=lambda pair: (-pair[1], pair[0]))]
+        event_count = sum(int(str(entry["metrics"].get("event_count") or 0)) for entry in runs if isinstance(entry.get("metrics"), Mapping))
+        return {
+            "schema": "session-diagnosis-v1", "analysis_level": "session", "session_id": session_id,
+            "run_count": len(runs), "failed_run_count": failed_runs, "succeeded_run_count": len(runs) - failed_runs,
+            "session_critical": session_critical,
+            "runs": [{"run_id": e.get("run_id"), "started_at": e.get("started_at"), "metrics": e.get("metrics"), "critical": e.get("critical")} for e in runs],
+            "root_cause_candidates": [suggestions[m] for m in sorted(suggestions, key=lambda m: (-mode_counts.get(m, 0), m))][:12],
+            "recurring_patterns": recurring, "constraint_issue_counts": dict(sorted(constraint_counts.items())),
+            "recovery_suggestions": list(suggestions.values())[:12],
+            "view": view_metadata(view_kind="derived", schema_version="session-diagnosis-v1", source="session_observability_runs",
+                                  event_count=event_count, truncated=len(runs) > 100, derived=True, lossy=True,
+                                  canonical_source="observability_events", filters={"session_id": session_id}),
+        }
 
     @staticmethod
     def _safe(value: str) -> str:

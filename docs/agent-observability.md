@@ -442,6 +442,22 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   `POST /api/v1/runs/{id}/failure-diagnosis`（导出回归包）；Web UI Failure Context
   页签新增 Diagnosis 区块、约束/根因候选/rerun plan 展示与“导出回归包”按钮。
 
+### 三层根因分析：Span → Trace → Session
+
+Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标注：
+- **Span 级**：`observability/health_stats.py::build_span_health_report()` /
+  `GET /api/v1/runs/{id}/span-health`，按 span 类型评分、first_failure/propagation、
+  flags/dimensions/penalties；
+- **Trace/Run 级**：`build_diagnosis_report()` / `GET .../failure-diagnosis`，聚合
+  Failure Context + 确定性约束日志 + 协作 detector + earliest root cause candidate/
+  symptoms + recovery suggestions + rerun plan；
+- **Session 级**：`DiagnosisService.diagnose_session()` /
+  `GET /api/v1/runs/{id}/failure-diagnosis?scope=session`，聚合同一 session 下多个
+  run 的 trace-level diagnosis，输出 `session_critical`（最早失败 Run/事件）、
+  `runs` 摘要、`recurring_patterns`（跨 Run 重复模式）、`constraint_issue_counts`、
+  session 级 root causes/recovery suggestions；Web UI Failure Context 新增
+  **Session Root Cause** 区块展示 Session → Runs → Patterns。
+
 ### 修复验证闭环（Repair Validation）
 
 `DiagnosisService` 在诊断之上补齐修复验证闭环：

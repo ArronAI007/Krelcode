@@ -32,6 +32,7 @@ const state = {
   narrative: null,
   derivedSummary: null,
   diagnosis: null,
+  sessionDiagnosis: null,
   repairPlan: null,
   repairValidation: null,
   memoryOperations: null,
@@ -3176,6 +3177,37 @@ async function exportRegressionCase() {
   }
 }
 
+function renderSessionDiagnosis(report) {
+  const root = $("fc-session-diagnosis");
+  const detail = $("fc-session-detail");
+  if (!root || !detail || !report) return;
+  root.className = "kv";
+  root.replaceChildren();
+  detail.className = "mini-events";
+  detail.replaceChildren();
+  const crit = report.session_critical || {};
+  for (const [label, value] of [
+    ["Session", report.session_id || "—"],
+    ["Runs", `${report.run_count ?? 0} · failed ${report.failed_run_count ?? 0} · succeeded ${report.succeeded_run_count ?? 0}`],
+    ["Session critical", crit.mode ? `${crit.run_id || "?"} · seq ${crit.sequence} · ${crit.mode}` : "none"],
+    ["Trace-level runs", (report.runs || []).length],
+    ["Recurring patterns", (report.recurring_patterns || []).filter((p) => p.recurring).length],
+    ["Schema", report.view?.schema_version || "session-diagnosis-v1"],
+  ]) {
+    root.append(make("span", "key", label), make("span", "value", String(value ?? "—")));
+  }
+  for (const run of report.runs || []) {
+    const m = run.metrics || {};
+    const c = run.critical || {};
+    detail.append(make("div", "mini-event",
+      `run ${shortId(run.run_id, 16)} · succeeded=${m.run_succeeded} · acceptance=${m.acceptance_passed} · issues=${(m.constraint_violations ?? 0) + (m.error_events ?? 0)} · critical=${c.mode || "none"}${c.sequence != null ? ` @${c.sequence}` : ""}`));
+  }
+  for (const pattern of report.recurring_patterns || []) {
+    detail.append(make("div", `mini-event${pattern.recurring ? " fc-failure" : ""}`,
+      `pattern ${pattern.mode} · count ${pattern.count} · ${pattern.failure_class}${pattern.recurring ? " · recurring" : ""}`));
+  }
+}
+
 function renderNarrative(narrative) {
   const root = $("fc-narrative");
   if (!root) return;
@@ -3224,21 +3256,24 @@ async function loadFailureContext() {
   if (!state.currentRunId) return;
   try {
     const run = encodeURIComponent(state.currentRunId);
-    const [failure, decisions, tools, narrative, diagnosis] = await Promise.all([
+    const [failure, decisions, tools, narrative, diagnosis, sessionDiagnosis] = await Promise.all([
       fetchJSON(`/api/v1/runs/${run}/failure-context?before=40&after=20`),
       fetchJSON(`/api/v1/runs/${run}/decision-chain`),
       fetchJSON(`/api/v1/runs/${run}/tool-chain`),
       fetchJSON(`/api/v1/runs/${run}/narrative?after_sequence=0&limit=120`),
       fetchJSON(`/api/v1/runs/${run}/failure-diagnosis`),
+      fetchJSON(`/api/v1/runs/${run}/failure-diagnosis?scope=session`),
     ]);
     state.failureContext = failure;
     state.decisionChain = decisions;
     state.toolChain = tools;
     state.narrative = narrative;
     state.diagnosis = diagnosis;
+    state.sessionDiagnosis = sessionDiagnosis;
     renderFailureContext(failure, decisions, tools);
     renderNarrative(narrative);
     renderDiagnosis(diagnosis);
+    renderSessionDiagnosis(sessionDiagnosis);
   } catch (error) {
     showError(`Failure Context 加载失败：${error.message}`);
   }

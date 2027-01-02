@@ -733,3 +733,61 @@ def test_repair_plan_and_validate_http_actions(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def test_three_layer_root_cause_analysis_span_trace_session(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui import DiagnosisService, build_diagnosis_report
+    from krelcode.observability.health_stats import build_span_health_report
+    from krelcode.observability.semantic_trace import build_semantic_trace
+
+    # Layer 1: span-level health report.
+    span_report = build_span_health_report(build_semantic_trace([]))
+    assert span_report["analysis_level"] == "span"
+    assert span_report["view"]["schema_version"] == "span-health-v1"
+
+    # Layer 2: trace/run-level diagnosis.
+    trace_report = build_diagnosis_report(_events(), run_id="run-views")
+    assert trace_report["analysis_level"] == "trace"
+    assert trace_report["critical"] is not None
+    assert trace_report["constraint_checks"]
+
+    # Layer 3: session-level diagnosis across multiple runs in one session.
+    _write_run(tmp_path, _events())
+    _write_run(tmp_path, _candidate_events(), run_id="run-fixed")
+    service = DiagnosisService(tmp_path)
+    session = service.diagnose_session("session-views")
+    assert session["schema"] == "session-diagnosis-v1"
+    assert session["analysis_level"] == "session"
+    assert session["run_count"] == 2
+    assert session["failed_run_count"] == 1
+    assert session["succeeded_run_count"] == 1
+    assert session["session_critical"]["run_id"] == "run-views"
+    assert session["session_critical"]["scope"] == "session"
+    assert session["view"]["schema_version"] == "session-diagnosis-v1"
+    patterns = {item["mode"]: item for item in session["recurring_patterns"]}
+    assert "side_effect.safety" in patterns
+    assert len(session["runs"]) == 2
+    assert any(run["run_id"] == "run-fixed" and run["metrics"]["run_succeeded"] for run in session["runs"])
+
+
+def test_session_diagnosis_http_scope(tmp_path: Path) -> None:
+    _write_run(tmp_path, _events())
+    _write_run(tmp_path, _candidate_events(), run_id="run-fixed")
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        with urllib.request.urlopen(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?scope=session&token={TOKEN}",
+            timeout=5,
+        ) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert body["schema"] == "session-diagnosis-v1"
+        assert body["analysis_level"] == "session"
+        assert body["run_count"] == 2
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)

@@ -461,11 +461,12 @@ def build_span_health_report(trace: AgentSemanticTrace, events: Iterable[EventEn
     if not spans:
         return {
             "trace_id": trace.trace_id, "session_id": trace.session_id,
-            "policy_version": SPAN_HEALTH_POLICY_VERSION, "span_count": 0,
+            "analysis_level": "span", "policy_version": SPAN_HEALTH_POLICY_VERSION, "span_count": 0,
             "spans": [], "by_span_id": {}, "worst_spans": [],
             "summary": {"healthy": 0, "warning": 0, "degraded": 0, "critical": 0,
                         "average_score": None, "first_failure_span_id": ""},
             "metadata": {"read_only_projection": True, "source": "agent_semantic_trace"},
+            "view": {"view_kind": "derived", "schema_version": "span-health-v1", "source": "agent_semantic_trace", "canonical_source": "observability_events", "derived": True, "lossy": False, "authoritative": False, "truncated": False, "event_cursor": 0, "event_count": 0, "filters": {}},
         }
     by_id = {span.span_id: span for span in spans}
     children: dict[str, list[AgentSemanticSpan]] = {}
@@ -561,7 +562,7 @@ def build_span_health_report(trace: AgentSemanticTrace, events: Iterable[EventEn
     grades = [item.grade for item in ordered]
     return {
         "trace_id": trace.trace_id, "session_id": trace.session_id,
-        "policy_version": SPAN_HEALTH_POLICY_VERSION, "span_count": len(ordered),
+        "analysis_level": "span", "policy_version": SPAN_HEALTH_POLICY_VERSION, "span_count": len(ordered),
         "spans": [item.to_dict() for item in ordered],
         "by_span_id": {item.span_id: item.to_dict() for item in ordered},
         "worst_spans": [item.to_dict() for item in worst],

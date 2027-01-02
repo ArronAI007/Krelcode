@@ -255,7 +255,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     run_payload = self.dashboard.store.get_run(parts[3])
                     contract = run_payload.get("agent_contract")
                     service = self.dashboard.diagnosis_service or DiagnosisService(self.dashboard.store.workspace_root)
-                    payload = getattr(service, "diagnose_run")(parts[3], events, contract=contract if isinstance(contract, Mapping) else None)
+                    if _query_string(query, "scope") == "session":
+                        manifest = run_payload.get("manifest")
+                        session_id = str(manifest.get("session_id") or "") if isinstance(manifest, Mapping) else ""
+                        payload = getattr(service, "diagnose_session")(session_id)
+                    else:
+                        payload = getattr(service, "diagnose_run")(parts[3], events, contract=contract if isinstance(contract, Mapping) else None)
                 else:
                     payload = build_decision_chain_report(events, run_id=parts[3])
                 self._send_json(payload)
@@ -308,21 +313,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(getattr(control, "snapshot_dict" if path.endswith("tools") else "policy_dict")())
                 return
             if path == "/api/v1/experiments/knobs":
-                self._send_json({
-                    "knobs": [knob.to_dict() for knob in KNOBS],
-                    "applies_next_run": True,
-                })
-                return
+                self._send_json({"knobs": [knob.to_dict() for knob in KNOBS], "applies_next_run": True}); return
             if path == "/api/v1/outcomes":
-                self._send_json({
-                    "outcomes": [
-                        outcome.to_dict()
-                        for outcome in self.dashboard.store.outcomes(
-                            limit=_query_int(
-                                query, "limit", 10_000, 1, 50_000))
-                    ],
-                })
-                return
+                limit = _query_int(query, "limit", 10_000, 1, 50_000)
+                self._send_json({"outcomes": [o.to_dict() for o in self.dashboard.store.outcomes(limit=limit)]}); return
             if path == "/api/v1/slo":
                 self._send_json(self.dashboard.store.slo())
                 return

@@ -549,6 +549,12 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   持久化 `.krelcode/observability/repairs|validations/*.json`；HTTP
   `POST /api/v1/runs/{id}/failure-diagnosis` 支持 plan_repair/validate_repair 动作，
   Web UI Diagnosis 区块支持生成计划和验证候选 Run。
+- 三层根因分析：Span 级 `build_span_health_report().analysis_level="span"`；Trace 级
+  `build_diagnosis_report().analysis_level="trace"`；Session 级
+  `DiagnosisService.diagnose_session()`（`analysis_level="session"`，读取同 session 全部
+  Run manifest/events，输出 session_critical、runs、recurring_patterns 与汇总建议）；
+  `GET /api/v1/runs/{id}/failure-diagnosis?scope=session` 与 Web UI Session Root Cause
+  区块对接。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
