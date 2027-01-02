@@ -60,7 +60,8 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
                 tool_call, result)
             return result
 
-        return StreamingToolExecutor(pool, run_and_record, host=self.host)
+        return StreamingToolExecutor(pool, run_and_record, host=self.host,
+                                     preflight=getattr(self.host, "confidence_gate_preflight", None))
 
 
 

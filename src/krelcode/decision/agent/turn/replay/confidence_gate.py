@@ -1,0 +1,297 @@
+"""Turn-loop confidence gate: deterministic pause, human review or bounded fallback.
+
+The gate only evaluates semantic nodes with explicit confidence assessments.
+Deterministic controls (approval/sandbox/egress/side-effect/acceptance) remain
+authoritative and are never replaced by probabilistic confidence.
+"""
+
+from __future__ import annotations
+
+import inspect
+from typing import Any, Mapping, Sequence
+
+from krelcode.contracts.loop import (
+    LoopTerminationReason,
+    Observation,
+    WaitCondition,
+    WaitKind,
+)
+from krelcode.core.confidence import (
+    ConfidenceAssessment,
+    ConfidenceGateDecision,
+    assess_task_classification,
+    evaluate_confidence_gate,
+)
+from krelcode.core.messages import Message
+
+_APPROVE = {"approve_once", "approve", "approved", "yes", "y", "批准", "通过"}
+_FALLBACK = {"fallback", "clarify", "replan", "retry", "澄清", "回退", "重新规划"}
+_ROLLBACK = {"rollback", "revert", "restore", "回滚", "恢复"}
+_ABORT = {"abort", "cancel", "reject", "no", "n", "取消", "中止"}
+
+
+def _config_enabled(config: object | None) -> bool:
+    return bool(getattr(config, "enabled", False)) if config is not None else False
+
+
+def _resolve_sequence(value: object) -> list[object]:
+    if isinstance(value, Mapping):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return []
+
+
+async def _assess_node(
+    runner: Any,
+    host: Any,
+    node: str,
+    *,
+    step: int,
+    llm_turn: object | None = None,
+    tool_call: object | None = None,
+) -> list[ConfidenceAssessment]:
+    assessor = getattr(host, "confidence_assessor", None)
+    raw: object = None
+    if callable(assessor):
+        tool_calls: list[dict[str, object]] = []
+        message = getattr(llm_turn, "message", None) if llm_turn is not None else None
+        for call in list(getattr(message, "tool_calls", None) or []):
+            tool_calls.append({"name": str(getattr(call, "name", "") or ""),
+                               "arguments": dict(getattr(call, "arguments", {}) or {})})
+        context = {
+            "turn_id": str(getattr(runner, "turn_id", "") or ""),
+            "step": step, "node": node, "tool_calls": tool_calls,
+            "has_tool_calls": bool(tool_calls),
+        }
+        if tool_call is not None:
+            context["tool_call"] = {
+                "name": str(getattr(tool_call, "name", "") or ""),
+                "arguments": dict(getattr(tool_call, "arguments", {}) or {}),
+            }
+        try:
+            raw = assessor(node, context)
+            if inspect.isawaitable(raw):
+                raw = await raw
+        except Exception as exc:
+            raw = {"node": node, "score": None, "method": "assessor_error",
+                   "calibrated": False,
+                   "metadata": {"error": f"{type(exc).__name__}: {exc}"}}
+    if raw is None and node == "task_classification":
+        workflow = getattr(host, "_turn_workflow", None)
+        classification = getattr(workflow, "classification", None)
+        label = str(getattr(classification, "confidence", "low") or "low")
+        task_type = getattr(getattr(workflow, "task_type", None), "value", "")
+        return [assess_task_classification(label, task_type=str(task_type or ""))]
+    if raw is None:
+        return []
+    assessments: list[ConfidenceAssessment] = []
+    for item in _resolve_sequence(raw):
+        if not isinstance(item, Mapping):
+            continue
+        payload = dict(item)
+        payload.setdefault("node", node)
+        try:
+            assessments.append(ConfidenceAssessment.from_mapping(payload))
+        except Exception as exc:
+            assessments.append(ConfidenceAssessment(
+                node=node, score=None, method="invalid_assessment", calibrated=False,
+                metadata={"error": f"{type(exc).__name__}: {exc}"}))
+    return assessments
+
+
+async def _record(host: Any, runner: Any, observation_id: str, summary: str,
+                  data: Mapping[str, object], *, status: str = "pending") -> None:
+    recorder = getattr(host, "_record_observation", None)
+    if not callable(recorder):
+        return
+    observation = Observation(
+        observation_id=observation_id,
+        turn_id=str(getattr(runner, "turn_id", "") or ""),
+        source="system", kind="confidence.gate", status=status,
+        summary=summary, data=dict(data), trust="derived",
+        requires_validation=True,
+        evidence_ids=(str(data.get("node") or ""),),
+    )
+    try:
+        await recorder(observation)
+    except Exception:
+        return
+
+
+def _append_fallback_note(host: Any, note: str) -> None:
+    history = getattr(host, "history", None)
+    if not isinstance(history, list):
+        return
+    if history and str(getattr(history[-1], "role", "")) == "assistant":
+        history.pop()
+    if history and str(getattr(history[-1], "role", "")) == "user":
+        previous = str(getattr(history[-1], "content", "") or "")
+        merged = Message.user(f"{previous}\n\n[confidence gate] {note}" if previous else f"[confidence gate] {note}")
+        history[-1] = merged
+    else:
+        history.append(Message.user(f"[confidence gate] {note}"))
+
+
+async def _fail_gate(runner: Any, reason: str) -> bool:
+    host = getattr(runner, "host", None)
+    history = getattr(host, "history", None)
+    if isinstance(history, list) and history:
+        last = history[-1]
+        if str(getattr(last, "role", "")) == "assistant" and getattr(last, "tool_calls", None):
+            history.pop()
+    fail = getattr(runner, "_fail", None)
+    if callable(fail):
+        await fail(LoopTerminationReason.REVIEW_REQUIRED, reason, source="confidence_gate")
+    return False
+
+
+async def _handle_blocked(
+    runner: Any, host: Any, decision: ConfidenceGateDecision, *, step: int,
+) -> bool:
+    counter = int(getattr(runner, "_confidence_gate_counter", 0) or 0) + 1
+    runner._confidence_gate_counter = counter
+    turn_id = str(getattr(runner, "turn_id", "") or "turn")
+    gate_id = f"confidence-{turn_id}-{step}-{counter}"
+    consumed = getattr(runner, "_confidence_consumed_approvals", None)
+    if not isinstance(consumed, set):
+        consumed = set()
+        runner._confidence_consumed_approvals = consumed
+    decision_record = decision.to_record()
+    decision_record.update({"gate_id": gate_id, "step": step})
+    await _record(host, runner, f"obs-{gate_id}", decision.reason, decision_record)
+    config = getattr(host, "confidence_gate_config", None)
+    max_fallbacks = max(0, int(getattr(config, "max_fallbacks", 1) or 0))
+    fallback_count = int(getattr(runner, "_confidence_fallback_count", 0) or 0)
+    condition = WaitCondition(
+        kind=WaitKind.REVIEW, request_id=gate_id, resume_token=gate_id,
+        reason=f"置信度门控阻断 {decision.node}: {decision.reason}",
+        metadata=decision_record,
+    )
+    enter_waiting = getattr(host, "_enter_waiting", None)
+    if callable(enter_waiting):
+        await enter_waiting(condition)
+    prompt = (
+        f"步骤 {decision.node} 置信度不足（score={decision.score}, threshold={decision.threshold}）。"
+        f"原因: {decision.reason}。请选择: {', '.join(decision.allowed_resolutions)}"
+    )
+    answer: str | None = None
+    ask = getattr(host, "request_user_input", None)
+    if callable(ask):
+        try:
+            answer = await ask(prompt, decision.allowed_resolutions, allow_free_text=False)
+        except Exception:
+            answer = None
+    resume_waiting = getattr(host, "_resume_waiting", None)
+    if callable(resume_waiting):
+        try:
+            await resume_waiting(gate_id)
+        except Exception:
+            pass
+    normalized = str(answer or "").strip().lower()
+    resolution = ""
+    if normalized in _APPROVE:
+        resolution = "approve_once"
+    elif normalized in _FALLBACK:
+        resolution = "fallback"
+    elif normalized in _ROLLBACK:
+        resolution = "rollback"
+    elif normalized in _ABORT:
+        resolution = "abort"
+    elif not normalized:
+        if decision.fallback_allowed and fallback_count < max_fallbacks:
+            resolution = "fallback"
+        else:
+            resolution = "abort"
+    else:
+        resolution = "abort"
+    if resolution == "approve_once" and resolution not in decision.allowed_resolutions:
+        resolution = "abort"
+    if resolution == "fallback" and (
+            not decision.fallback_allowed or fallback_count >= max_fallbacks):
+        resolution = "abort"
+    if resolution == "rollback" and "rollback" not in decision.allowed_resolutions:
+        resolution = "abort"
+    if resolution == "approve_once":
+        if gate_id in consumed:
+            return await _fail_gate(runner, "confidence approval already consumed (single-use)")
+        consumed.add(gate_id)
+        resolved = {**decision_record, "resolution": "approve_once", "actor": "human"}
+        await _record(host, runner, f"obs-{gate_id}-resolved", "confidence gate approved once",
+                      resolved, status="ok")
+        return True
+    if resolution == "fallback":
+        runner._confidence_fallback_count = fallback_count + 1
+        note = (
+            f"步骤 {decision.node} 置信度不足（{decision.reason}）。"
+            "不要直接执行该低置信度步骤；请先向用户澄清目标或重新规划，再继续。"
+        )
+        _append_fallback_note(host, note)
+        resolved = {**decision_record, "resolution": "fallback", "fallback_index": fallback_count + 1}
+        runner._confidence_fallback_pending = True
+        await _record(host, runner, f"obs-{gate_id}-resolved", "confidence gate bounded fallback",
+                      resolved, status="ok")
+        return False
+    if resolution == "rollback":
+        hook = getattr(host, "confidence_gate_rollback", None) or getattr(runner, "confidence_gate_rollback", None)
+        if callable(hook):
+            try:
+                result = hook(decision_record, {"turn_id": turn_id, "step": step, "node": decision.node})
+                if inspect.isawaitable(result):
+                    result = await result
+                if result is False:
+                    return await _fail_gate(runner, "confidence gate rollback failed")
+            except Exception as exc:
+                return await _fail_gate(runner, f"confidence gate rollback failed: {type(exc).__name__}: {exc}")
+        resolved = {**decision_record, "resolution": "rollback"}
+        await _record(host, runner, f"obs-{gate_id}-resolved", "confidence gate rollback executed",
+                      resolved, status="ok")
+        return await _fail_gate(runner, f"confidence gate triggered rollback: {decision.node}: {decision.reason}")
+    resolved = {**decision_record, "resolution": "abort"}
+    await _record(host, runner, f"obs-{gate_id}-resolved", "confidence gate aborted", resolved, status="error")
+    return await _fail_gate(
+        runner, f"confidence gate blocked {decision.node}: {decision.reason} (human review required)")
+
+
+async def enforce_confidence_gates(
+    runner: Any,
+    nodes: Sequence[str],
+    *,
+    step: int,
+    llm_turn: object | None = None,
+    tool_call: object | None = None,
+) -> bool:
+    """Evaluate configured semantic nodes; False means pause/fallback was taken."""
+    if getattr(runner, "_confidence_fallback_pending", False):
+        runner._confidence_fallback_pending = False
+        return False
+    host = getattr(runner, "host", None)
+    if host is None:
+        return True
+    config = getattr(host, "confidence_gate_config", None)
+    if not _config_enabled(config):
+        return True
+    raw_thresholds = getattr(config, "thresholds", None)
+    thresholds = {str(k): float(str(v)) for k, v in raw_thresholds.items()} if isinstance(raw_thresholds, Mapping) else {}
+    require_calibrated = bool(getattr(config, "require_calibrated", True))
+    fail_closed_unknown = bool(getattr(config, "fail_closed_unknown", True))
+    max_fallbacks = max(0, int(getattr(config, "max_fallbacks", 1) or 0))
+    for node in nodes:
+        if node not in thresholds:
+            continue
+        assessments = await _assess_node(
+            runner, host, node, step=step, llm_turn=llm_turn, tool_call=tool_call)
+        for assessment in assessments:
+            fallback_allowed = int(getattr(runner, "_confidence_fallback_count", 0) or 0) < max_fallbacks
+            decision = evaluate_confidence_gate(
+                assessment.node, assessment, thresholds=thresholds,
+                require_calibrated=require_calibrated,
+                fail_closed_unknown=fail_closed_unknown,
+                fallback_allowed=fallback_allowed)
+            if not decision.blocked:
+                continue
+            return await _handle_blocked(runner, host, decision, step=step)
+    return True
+
+
+__all__ = ["enforce_confidence_gates"]

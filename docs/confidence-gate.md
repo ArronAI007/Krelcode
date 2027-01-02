@@ -1,0 +1,93 @@
+# 置信度门控（Confidence Gate）
+
+Krelcode 的置信度门控把“低置信度语义步骤”转换为**确定性的暂停、人工审核或有界
+回退**。它只作用于语义判断节点；审批、权限、沙箱、egress、凭据、副作用、Acceptance
+与 RepairValidation 仍由确定性控制层负责，概率置信度不能放行或绕过这些控制。
+
+## 配置
+
+```toml
+[confidence_gate]
+enabled = false                    # 默认关闭；显式 opt-in
+require_calibrated = true          # 未校准置信度按保守路径处理
+fail_closed_unknown = true         # 缺失/未知 score 默认阻断
+max_fallbacks = 1                  # 单 turn 有界回退次数（0..5）
+
+[confidence_gate.thresholds]
+task_classification = 0.70         # 只允许语义节点；控制节点配置会被拒绝
+context_selection = 0.65
+model_response = 0.75
+plan = 0.75
+tool_selection = 0.80
+tool_arguments = 0.85
+memory_candidate = 0.70
+```
+
+`ConfidenceGateSettings` 的唯一来源是 `core/settings.py::Settings.from_config`。
+配置控制节点或未知节点阈值会产生 `SettingsIssue` 并被忽略；超范围 `max_fallbacks`
+会被截断到 0..5。
+
+## 置信度信封
+
+`core/confidence.py::ConfidenceAssessment`：
+
+- `node`：仅允许语义节点白名单；控制节点构造直接报错；
+- `score`：0..1 或 `None`（unknown）；非法 score 报错；
+- `calibrated`：是否经过校准；
+- `method`：`calibrated / heuristic / model_self_report / ...`；
+- `evidence_refs`、`subject_id`、`side_effect_state`、`metadata`；
+- 输出标记 `provenance.authoritative=false / derived=true / lossy=true`。
+
+`assess_task_classification()` 将现有 workflow 的 high/medium/low 映射为启发式
+assessment（`calibrated=false`，high=0.90/medium=0.65/low=0.30）。
+
+## 确定性 gate 判定
+
+`core/confidence.py::evaluate_confidence_gate` 是纯函数：
+
+- 节点不在配置阈值中 → `continue`；
+- 控制节点 → `continue`，并说明 deterministic 控制不概率化；
+- `assessment` 缺失或 `score=None`：`fail_closed_unknown=true` 时 `wait_human`，否则放行；
+- `require_calibrated=true` 且未校准 → `wait_human`；
+- `score < threshold` → `wait_human`；score 等于阈值通过；
+- `side_effect_state` 为 `committed/unknown` → `action=reconcile`、禁止 fallback，
+  必须人工对账/审批/中止。
+
+## Turn 管道接入
+
+`decision/agent/turn/replay/confidence_gate.py::enforce_confidence_gates` 已接入：
+
+1. **任务分类**：每个 step 准备后、调用模型前评估 `task_classification`；
+2. **模型回答/计划**：无工具调用时，在验收前评估 `model_response` / `plan`；
+3. **工具调用前**：`StreamingToolExecutor` 在调度任何工具前执行 async preflight，
+   对 `model_response / plan / tool_selection / tool_arguments` 做门控；被阻断的
+   批次不会执行任何工具（`diagnostics.error_kind=confidence_gate_blocked`）；
+4. **可注入评估器**：`AgentLoop.confidence_assessor(node, context)` 可返回单个
+   mapping 或列表；`AgentLoop.confidence_gate_config` 由组合根从
+   `[confidence_gate]` 注入。
+
+### 阻断后的处理
+
+- 立即进入 `WaitCondition(kind=review, resume_token=confidence-...)` 并发出
+  `TaskStateChanged(waiting, wait_kind=review)`；后续步骤不执行；
+- 记录 `Observation(kind="confidence.gate")`，包含 node/score/threshold/reason/
+  allowed_resolutions；
+- 人工可选择：
+  - `approve_once`：单次批准当前 gate（`gate_id` 记录在已消费集合，不可重放），继续一次；
+  - `fallback`：有界回退（受 `max_fallbacks` 约束），把低置信度说明注入历史，回到下一轮
+    模型重新澄清/规划；
+  - `rollback`：调用 `AgentLoop.confidence_gate_rollback(decision, context)` 钩子；成功后
+    以 `REVIEW_REQUIRED` 停止当前 turn（fail-closed），不会自动重试副作用；
+  - `abort` / 无人工输入且无可用 fallback：以
+    `LoopTerminationReason.REVIEW_REQUIRED` 终止，并清理未执行的 assistant tool_call，
+    不留悬挂工具调用。
+- 评估器异常、非法 assessment 或缺失 score 都按 `unknown` 保守处理并可见记录。
+
+## 设计边界
+
+- 置信度不是安全权威：控制节点没有阈值，也不会被置信度门控放行；
+- 未校准模型自报置信度不等于校准概率；默认 `require_calibrated=true`；
+- 低置信度门控不自动重试已产生副作用的操作；`committed/unknown` 只走人工对账；
+- 回退必须有界（`max_fallbacks` + turn max steps/budget）；
+- 门控事件/observation 进入现有事件与观测投影，便于 Trace、Failure Context 和回放
+  harness 审计。

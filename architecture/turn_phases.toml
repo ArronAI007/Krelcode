@@ -92,6 +92,7 @@ modules = [
 [phases.replay]
 modules = [
   "cancel_budget",
+  "confidence_gate",
   "loop_control",
   "loop_runner",
   "loop_state",

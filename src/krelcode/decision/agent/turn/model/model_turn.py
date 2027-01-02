@@ -265,7 +265,7 @@ class ModelTurnExecutor:
             # Writes stay deferred until the assistant message and response
             # event are committed. A later failure in this block must not
             # leave an executed side effect without history.
-            executor.register_final(final_calls)
+            await executor.register_final_with_preflight(final_calls)
 
             results = (
                 await executor.wait_results(len(final_calls))
@@ -444,8 +444,7 @@ class ModelTurnExecutor:
 
         if runnable:
             executor = self.tools.streaming_executor(tool_pool)
-            for local_index, (_, call) in enumerate(runnable):
-                executor.register(local_index, call)
+            await executor.register_final_with_preflight([call for _, call in runnable])
             executed = await executor.wait_results(len(runnable))
             for (_, call), result in zip(runnable, executed):
                 results[call.id] = result

@@ -192,6 +192,9 @@ class AgentLoop(
 
         # Non-service executor dependencies remain explicit attributes.
         self.max_steps = max_steps
+        self.confidence_gate_config: Any = None
+        self.confidence_assessor: Any = None
+        self.confidence_gate_rollback: Any = None
         self.default_task_shape = default_task_shape
         self.repeat_failure_limit = repeat_failure_limit
         self.tool_output_inline_limit = tool_output_inline_limit

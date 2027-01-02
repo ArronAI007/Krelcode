@@ -49,6 +49,7 @@ from ..assemble.acceptance import AcceptanceGateError, AcceptanceReviewRequired
 from krelcode.contracts.acceptance import HumanReviewSignature
 from ..assemble.contract_gate import contract_verification_gaps
 from .cancel_budget import finish_cancel_turn, persist_terminal_checkpoint
+from .confidence_gate import enforce_confidence_gates
 from .loop_state import AgentLoopStateMachine
 from ..model.model_turn import finish_reason_failure
 from .progress import (
@@ -69,20 +70,16 @@ from ..assemble.budget_control import (
     record_llm_budget,
 )
 def _failure_category(reason: LoopTerminationReason) -> str:
-    if reason is LoopTerminationReason.POLICY_DENIED:
-        return "policy"
-    if reason is LoopTerminationReason.TIMED_OUT:
-        return "timeout"
+    if reason is LoopTerminationReason.POLICY_DENIED: return "policy"
+    if reason is LoopTerminationReason.TIMED_OUT: return "timeout"
     if reason in {
         LoopTerminationReason.BUDGET_EXHAUSTED,
         LoopTerminationReason.PARTIAL_DELIVERY,
         LoopTerminationReason.MAX_STEPS,
     }:
         return "budget"
-    if reason is LoopTerminationReason.PROTOCOL_ERROR:
-        return "provider"
-    if reason is LoopTerminationReason.NO_PROGRESS:
-        return "no_progress"
+    if reason is LoopTerminationReason.PROTOCOL_ERROR: return "provider"
+    if reason is LoopTerminationReason.NO_PROGRESS: return "no_progress"
     return "internal"
 
 class _ExtensionTerminated(Exception):
@@ -115,10 +112,12 @@ class TurnLoopRunner:
         self.token_budget = token_budget
         self.budget_model = budget_model
         self.state = AgentLoopStateMachine(turn_id, host._emit)
+        config = getattr(host, "confidence_gate_config", None); enabled = bool(getattr(config, "enabled", False)) if config is not None else False
+        setattr(host, "confidence_gate_preflight", (lambda tool_call: enforce_confidence_gates(
+            self, ("model_response", "plan", "tool_selection", "tool_arguments"),
+            step=self.state.step, tool_call=tool_call)) if enabled else None)
         self.progress = ProgressMonitor()
-        self._overflow_retries = 0
-        # 收尾超预算时记录残留阶段（空串表示收尾完整）。
-        self.last_cancel_residual = ""
+        self._overflow_retries = 0; self.last_cancel_residual = ""  # 收尾超预算时记录残留阶段
 
     async def run(self) -> str:
         """Drive the loop until a terminal state, returning the final text."""
@@ -206,10 +205,13 @@ class TurnLoopRunner:
     ) -> str | None:
         """One loop iteration; ``None`` means "run another step"."""
         await self._step_prepare(step, budget_host)
+        if not await enforce_confidence_gates(self, ("task_classification",), step=step): return None
         llm_turn = await self._step_model(step, budget_host)
         assistant = llm_turn.message
         if not assistant.tool_calls:
+            if not await enforce_confidence_gates(self, ("model_response", "plan"), step=step, llm_turn=llm_turn): return None
             return await self._verify(assistant.content or "")
+        if not await enforce_confidence_gates(self, (), step=step): return None
         await self._step_act(step, llm_turn)
         return None
     async def _step_prepare(
@@ -218,8 +220,7 @@ class TurnLoopRunner:
         budget_host: BudgetControlHost,
     ) -> None:
         host = self.host
-        await self.state.set_step(step)
-        await host._emit(StepStarted(step))
+        await self.state.set_step(step); await host._emit(StepStarted(step))
         if host.step_gate is not None:
             await host.step_gate()
         await host._inject_steering()
@@ -372,8 +373,7 @@ class TurnLoopRunner:
         step: int,
         llm_turn: LLMTurnResultPort,
     ) -> None:
-        host = self.host
-        assistant = llm_turn.message
+        host = self.host; assistant = llm_turn.message
         await self._extension(
             ExtensionLifecyclePoint.ACTION_BEFORE,
             metadata={"tool_call_count": len(assistant.tool_calls or ())},

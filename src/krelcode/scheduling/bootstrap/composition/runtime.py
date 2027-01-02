@@ -468,6 +468,7 @@ async def build_loop(
         tool_definition_trust=ToolDefinitionTrustStore(
             layout.tool_definition_trust),
     )
+    loop.confidence_gate_config = Settings.from_config(config).confidence_gate
     loop.services.core.gateway_quota = gateway_quota_of(llm)
     loop.services.core.gateway_mode = resolve_gateway_mode(
         Settings.from_config(config).gateway.mode,

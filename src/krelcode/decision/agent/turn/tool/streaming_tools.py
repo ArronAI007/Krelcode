@@ -35,9 +35,12 @@ class StreamingToolExecutor:
         *,
         host: Optional[object] = None,
         turn_aborted: Optional[Callable[[], bool]] = None,
+        preflight: Optional[Callable[[ToolCall], Awaitable[bool]]] = None,
     ) -> None:
         self._pool = pool
         self._runner = runner
+        self._preflight = preflight
+        self._blocked_calls: Optional[List[ToolCall]] = None
         # 区分"单工具被取消"与"整轮被用户中止"：后者必须继续向上传播。
         self._turn_aborted = turn_aborted or _turn_aborted_probe(host)
         self._ready: Dict[int, ToolCall] = {}
@@ -96,6 +99,8 @@ class StreamingToolExecutor:
         self._drain()
 
     def _drain(self) -> None:
+        if self._preflight is not None and not self._finalized:
+            return
         while self._next_index in self._ready:
             index = self._next_index
             tool_call = self._ready[index]
@@ -128,6 +133,36 @@ class StreamingToolExecutor:
                 self._barrier_task = task
             self._next_index += 1
 
+    async def register_final_with_preflight(self, tool_calls: List[ToolCall]) -> None:
+        """Run async confidence preflight before scheduling any tool."""
+        if self._preflight is None:
+            self.register_final(tool_calls)
+            return
+        self._finalized = True
+        for index, tool_call in enumerate(tool_calls):
+            existing = self._ready.get(index)
+            if existing is not None and existing != tool_call:
+                raise ValueError(
+                    f"工具索引 {index} 的最终参数与增量参数不一致")
+            if not await self._preflight(tool_call):
+                self._ready.clear()
+                self._blocked_calls = list(tool_calls)
+                return
+        self.register_final(tool_calls)
+
+    @staticmethod
+    def _blocked_result(tool_call: ToolCall) -> ToolExecutionResult:
+        return ToolExecutionResult(
+            content=(
+                "工具未执行：置信度门控阻断，已交给人工审核或回退流程；"
+                f"tool={tool_call.name}"
+            ),
+            is_error=True,
+            status=ActionResultStatus.FAILURE,
+            diagnostics={"error_kind": "confidence_gate_blocked",
+                         "not_executed": True, "tool_name": tool_call.name},
+        )
+
     async def _run_after(
         self,
         waits: tuple[asyncio.Task[ToolExecutionResult], ...],
@@ -149,6 +184,9 @@ class StreamingToolExecutor:
         合成为 error result，其余结果保留，保证 assistant 的每个 tool_call
         都有对应的 tool result。
         """
+        if self._blocked_calls is not None:
+            self._closed = True
+            return [self._blocked_result(call) for call in self._blocked_calls]
         if len(self._tasks) != count:
             raise RuntimeError(
                 f"工具执行数量不一致: 已调度 {len(self._tasks)}，期望 {count}")

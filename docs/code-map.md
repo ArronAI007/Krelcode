@@ -629,6 +629,13 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `original_failure`/`safety_adversarial` 回归提升；CLI
   `krelcode benchmark replay --events|--fixture|--run-all --gate`；不进入 turn 主循环、
   不执行真实外部工具。文档见 `docs/replay-harness.md`。
+- 置信度门控：`core/confidence.py`（`ConfidenceAssessment` / `ConfidenceGateDecision` /
+  纯函数 `evaluate_confidence_gate`；控制节点白名单拒绝概率阈值）；
+  `decision/agent/turn/replay/confidence_gate.py::enforce_confidence_gates` 在 turn
+  准备、模型回答验收前和工具流式调度前（`StreamingToolExecutor` async preflight）执行
+  低置信度阻断，`Observation(kind="confidence.gate")` + `WaitCondition(review)` 可见；
+  支持 `approve_once` 单次审批、有界 `fallback`、`confidence_gate_rollback` 钩子回退与
+  `abort` fail-closed；`[confidence_gate]` 默认关闭；文档见 `docs/confidence-gate.md`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

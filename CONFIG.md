@@ -803,6 +803,22 @@ max_calls_per_run = 5                # 单 run 预算；硬上限 100（超限�
 cache_ttl_seconds = 3600
 timeout_seconds = 5.0                # 并行多 Judge 超时降级预算
 
+[confidence_gate]                    # 语义步骤低置信度门控（默认关闭；不作用于安全控制节点）
+enabled = false
+require_calibrated = true            # 未校准置信度按保守路径处理
+fail_closed_unknown = true           # 缺失/未知 score 默认阻断
+max_fallbacks = 1                    # 单 turn 有界回退次数（0..5）
+
+# 只允许语义节点；控制节点（approval/sandbox/egress/side_effect/acceptance 等）配置会被拒绝
+[confidence_gate.thresholds]
+task_classification = 0.70
+context_selection = 0.65
+model_response = 0.75
+plan = 0.75
+tool_selection = 0.80
+tool_arguments = 0.85
+memory_candidate = 0.70
+
 [webui]                              # 与当前 CLI 生命周期同步的本地 Web 前端
 enabled = "auto"                     # auto / true / false；auto 仅在交互式 REPL 启动
 host = "127.0.0.1"                   # 只允许 loopback

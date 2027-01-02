@@ -18,8 +18,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Sequence, Tuple
 
+from .confidence import ALLOWED_CONFIDENCE_NODES, DEFAULT_CONFIDENCE_THRESHOLDS
+
 __all__ = [
     "CommandsSettings",
+    "ConfidenceGateSettings",
     "ContextSettings",
     "EnvironmentSettings",
     "EventDeliverySettings",
@@ -289,19 +292,12 @@ class SandboxSettings:
     user_install_paths: Tuple[str, ...] = ()
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "SandboxSettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "SandboxSettings":
         r = _Reader("sandbox", data, issues)
-        return cls(
-            backend=r.text("backend", "auto"),
-            network=r.flag("network", False),
-            api_key_env=r.texts("api_key_env"),
-            install_network=r.flag("install_network", False),
-            user_install=r.flag("user_install", False),
-            install_paths=r.texts("install_paths"),
-            user_install_paths=r.texts("user_install_paths"),
-        )
+        return cls(backend=r.text("backend", "auto"), network=r.flag("network", False),
+                   api_key_env=r.texts("api_key_env"), install_network=r.flag("install_network", False),
+                   user_install=r.flag("user_install", False), install_paths=r.texts("install_paths"),
+                   user_install_paths=r.texts("user_install_paths"))
 
 
 @dataclass(frozen=True)
@@ -319,23 +315,14 @@ class PermissionsSettings:
     resources: Mapping[str, object] = field(default_factory=dict)
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "PermissionsSettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "PermissionsSettings":
         r = _Reader("permissions", data, issues)
-        return cls(
-            mode=r.text("mode", "default"),
-            disabled=r.flag("disabled", False),
-            network=r.flag("network", False),
-            backend=r.text("backend"),
-            container_image=r.text("container_image"),
-            allowed_domains=r.texts("allowed_domains"),
-            install_network=r.flag("install_network", False),
-            user_install=r.flag("user_install", False),
-            install_paths=r.texts("install_paths"),
-            user_install_paths=r.texts("user_install_paths"),
-            resources=_mapping(r.raw("resources")),
-        )
+        return cls(mode=r.text("mode", "default"), disabled=r.flag("disabled", False),
+                   network=r.flag("network", False), backend=r.text("backend"),
+                   container_image=r.text("container_image"), allowed_domains=r.texts("allowed_domains"),
+                   install_network=r.flag("install_network", False), user_install=r.flag("user_install", False),
+                   install_paths=r.texts("install_paths"), user_install_paths=r.texts("user_install_paths"),
+                   resources=_mapping(r.raw("resources")))
 
 
 @dataclass(frozen=True)
@@ -389,14 +376,9 @@ class McpEgressSettings:
     allowed_domains: Tuple[str, ...] = ()
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "McpEgressSettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "McpEgressSettings":
         r = _Reader("mcp_egress", data, issues)
-        return cls(
-            proxy_url=r.text("proxy_url"),
-            allowed_domains=r.texts("allowed_domains"),
-        )
+        return cls(proxy_url=r.text("proxy_url"), allowed_domains=r.texts("allowed_domains"))
 
 
 @dataclass(frozen=True)
@@ -668,19 +650,42 @@ class JudgeSettings:
 
 
 @dataclass(frozen=True)
+class ConfidenceGateSettings:
+    enabled: bool = False
+    require_calibrated: bool = True
+    fail_closed_unknown: bool = True
+    max_fallbacks: int = 1
+    thresholds: Mapping[str, float] = field(default_factory=lambda: dict(DEFAULT_CONFIDENCE_THRESHOLDS))
+
+    @classmethod
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "ConfidenceGateSettings":
+        r = _Reader("confidence_gate", data, issues)
+        thresholds = dict(DEFAULT_CONFIDENCE_THRESHOLDS)
+        for raw_key, raw_value in _mapping(r.raw("thresholds")).items():
+            node = str(raw_key or "").strip()
+            if node not in ALLOWED_CONFIDENCE_NODES:
+                issues.append(SettingsIssue("confidence_gate", f"thresholds.{node}", "semantic confidence node", "control_or_unknown_node")); continue
+            try:
+                numeric = float(str(raw_value))
+            except (TypeError, ValueError):
+                issues.append(SettingsIssue("confidence_gate", f"thresholds.{node}", "0..1 float", type(raw_value).__name__)); continue
+            if not 0.0 <= numeric <= 1.0:
+                issues.append(SettingsIssue("confidence_gate", f"thresholds.{node}", "0..1 float", str(raw_value))); continue
+            thresholds[node] = round(numeric, 4)
+        return cls(enabled=r.flag("enabled", False), require_calibrated=r.flag("require_calibrated", True),
+                   fail_closed_unknown=r.flag("fail_closed_unknown", True),
+                   max_fallbacks=max(0, min(r.number("max_fallbacks", 1), 5)), thresholds=thresholds)
+
+
+@dataclass(frozen=True)
 class FeaturesSettings:
     enabled: Tuple[str, ...] = ()
     experiment_profile: str = ""
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "FeaturesSettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "FeaturesSettings":
         r = _Reader("features", data, issues)
-        return cls(
-            enabled=r.texts("enabled"),
-            experiment_profile=r.text("experiment_profile"),
-        )
+        return cls(enabled=r.texts("enabled"), experiment_profile=r.text("experiment_profile"))
 
 # ---------------------------------------------------------------------------
 # root
@@ -701,21 +706,13 @@ class EventDeliverySettings:
     cancel_finish_budget_seconds: float = 10.0
 
     @classmethod
-    def from_config(
-        cls, data: object, issues: list[SettingsIssue]
-    ) -> "EventDeliverySettings":
+    def from_config(cls, data: object, issues: list[SettingsIssue]) -> "EventDeliverySettings":
         r = _Reader("event_delivery", data, issues)
-        return cls(
-            subscriber_timeout_seconds=max(
-                0.0, r.real("subscriber_timeout_seconds", 5.0)),
-            stream_degrade_after_seconds=max(
-                0.0, r.real("stream_degrade_after_seconds", 2.0)),
-            event_queue_size=max(1, r.number("event_queue_size", 256)),
-            journal_flush_timeout_seconds=max(
-                0.0, r.real("journal_flush_timeout_seconds", 5.0)),
-            cancel_finish_budget_seconds=max(
-                0.0, r.real("cancel_finish_budget_seconds", 10.0)),
-        )
+        return cls(subscriber_timeout_seconds=max(0.0, r.real("subscriber_timeout_seconds", 5.0)),
+                   stream_degrade_after_seconds=max(0.0, r.real("stream_degrade_after_seconds", 2.0)),
+                   event_queue_size=max(1, r.number("event_queue_size", 256)),
+                   journal_flush_timeout_seconds=max(0.0, r.real("journal_flush_timeout_seconds", 5.0)),
+                   cancel_finish_budget_seconds=max(0.0, r.real("cancel_finish_budget_seconds", 10.0)))
 
 @dataclass(frozen=True)
 class Settings:
@@ -742,6 +739,7 @@ class Settings:
     plugins: PluginsSettings = field(default_factory=PluginsSettings)
     prompt: PromptSettings = field(default_factory=PromptSettings)
     judge: JudgeSettings = field(default_factory=JudgeSettings)
+    confidence_gate: ConfidenceGateSettings = field(default_factory=ConfidenceGateSettings)
     knowledge: KnowledgeSettings = field(default_factory=KnowledgeSettings)
     telemetry: TelemetrySettings = field(default_factory=TelemetrySettings)
     ui: UiSettings = field(default_factory=UiSettings)
@@ -775,6 +773,8 @@ class Settings:
             plugins=PluginsSettings.from_config(root.get("plugins"), issues),
             prompt=PromptSettings.from_config(root.get("prompt"), issues),
             judge=JudgeSettings.from_config(root.get("judge"), issues),
+            confidence_gate=ConfidenceGateSettings.from_config(
+                root.get("confidence_gate"), issues),
             knowledge=KnowledgeSettings.from_config(
                 root.get("knowledge"), issues),
             telemetry=TelemetrySettings.from_config(

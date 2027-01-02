@@ -797,6 +797,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [Agent 可观测性与 Live Timeline / Trace Tree](docs/agent-observability.md)
 - [安全威胁模型与 AIRT 红队基准](docs/security-threat-model.md)
 - [Trace → Test：Agent 回放测试 Harness](docs/replay-harness.md)
+- [置信度门控：暂停、人工审核与有界回退](docs/confidence-gate.md)
 - [Web 观测台（面板 / trace / 导出）](docs/webui-observability.md)
 - [Agent 审计与 Finding](docs/agent-audit.md)
 - [开源 Agent Memory 全景调研](docs/agent-memory-landscape.md)
