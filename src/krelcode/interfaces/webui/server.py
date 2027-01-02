@@ -92,7 +92,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
     @property
     def dashboard(self) -> DashboardHTTPServer:
         return cast(DashboardHTTPServer, self.server)
-
     def _live(self) -> dict[str, object]:
         """CLI 进程的实时状态（无投影器时返回空 dict）。"""
         provider = self.dashboard.live_status
@@ -402,8 +401,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/api/v1/outcomes",
             "/api/v1/control/tools/policy",
         } and not visible_output:
-            self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
-            return
+            self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND); return
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -442,8 +440,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     {"error": f"policy_write_failed: {exc}"},
                     HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
-            self._send_json(updated)
-            return
+            self._send_json(updated); return
         if visible_output:
             try:
                 observation = self.dashboard.store.record_visible_output(parts[3], raw)
@@ -478,11 +475,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         query = parse_qs(parsed.query, keep_blank_values=True)
         if not self._authorized(query):
-            self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
-            return
+            self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED); return
         if not self._same_origin():
-            self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
-            return
+            self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN); return
         parts = [part for part in parsed.path.split("/") if part]
         if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"summary", "failure-diagnosis"}:
             is_diagnosis = parts[4] == "failure-diagnosis"
@@ -504,10 +499,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         result = DiagnosisJudgeService(self.dashboard.store.workspace_root).judge_run(
                             parts[3], events, diagnosis=diagnosis, force=bool(body.get("force")))
                     elif action == "judge_calibration":
-                        from krelcode.state.session.task_recovery import evaluate_judge_predictions
-                        cases = [x for x in body.get("cases", []) if isinstance(x, Mapping)] if isinstance(body.get("cases"), list) else []
-                        preds = [x for x in body.get("predictions", []) if isinstance(x, Mapping)] if isinstance(body.get("predictions"), list) else []
-                        result = evaluate_judge_predictions(cases, preds)
+                        from krelcode.state.session.task_recovery import evaluate_judge_predictions, load_judge_calibration_from_regression_cases
+                        raw_preds = body.get("predictions")
+                        preds = [x for x in raw_preds if isinstance(x, Mapping)] if isinstance(raw_preds, list) else []
+                        if str(body.get("source") or "") == "regression_cases":
+                            result = load_judge_calibration_from_regression_cases(self.dashboard.store.workspace_root, preds)
+                        else:
+                            raw_cases = body.get("cases")
+                            cases = [x for x in raw_cases if isinstance(x, Mapping)] if isinstance(raw_cases, list) else []
+                            result = evaluate_judge_predictions(cases, preds)
+                    elif action == "multi_judge":
+                        from krelcode.state.session.checkpoint import aggregate_judge_reports
+                        raw_reports = body.get("reports")
+                        reports = [x for x in raw_reports if isinstance(x, Mapping)] if isinstance(raw_reports, list) else []
+                        result = aggregate_judge_reports(parts[3], reports)
                     elif action == "validate_judge_constraints":
                         from krelcode.state.session.task_recovery import validate_judge_constraints
                         raw_proposals = body.get("proposals")
@@ -527,8 +532,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 code = str(getattr(exc, "code", "summary_error"))
                 status = HTTPStatus.FORBIDDEN if code == "summary_disabled" else HTTPStatus.BAD_REQUEST if code == "summary_budget_exhausted" else HTTPStatus.BAD_GATEWAY
                 self._send_json({"error": str(exc), "code": code}, status); return
-            self._send_json(result)
-            return
+            self._send_json(result); return
         if (len(parts) == 6 and parts[:3] == ["api", "v1", "runs"]
                 and parts[4] == "time-travel"
                 and parts[5] in {"replay", "fork", "workspace-restore"}):
@@ -565,8 +569,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     {"error": f"time_travel_write_failed: {exc}"},
                     HTTPStatus.INTERNAL_SERVER_ERROR)
             else:
-                self._send_json(result)
-            return
+                self._send_json(result); return
         if (
             len(parts) == 6
             and parts[:4] == ["api", "v1", "control", "tools"]
@@ -590,8 +593,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(
                     {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
-            self._send_json({"name": name, "changed": bool(ok)})
-            return
+            self._send_json({"name": name, "changed": bool(ok)}); return
         self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
     def _read_json_body(self) -> Mapping[str, Any]:
         try:
@@ -684,14 +686,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _serve_static(self, name: str, *, set_cookie: bool = False) -> None:
         if name not in {"index.html", "app.js", "style.css"}:
-            self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
-            return
+            self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND); return
         path = STATIC_ROOT / name
         try:
             content = path.read_bytes()
         except OSError:
-            self._send_json({"error": "asset_missing"}, HTTPStatus.NOT_FOUND)
-            return
+            self._send_json({"error": "asset_missing"}, HTTPStatus.NOT_FOUND); return
         content_type = {
             "index.html": "text/html; charset=utf-8",
             "app.js": "text/javascript; charset=utf-8",

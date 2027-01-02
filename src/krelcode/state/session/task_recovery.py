@@ -15,6 +15,8 @@ from typing import (
     Sequence,
 )
 
+from pathlib import Path
+from krelcode.core.layout import WorkspaceLayout
 from krelcode.decision.agent.context.context_checkpoint_workspace import workspace_fingerprint
 from krelcode.decision.agent.turn.entry.steering_runtime import project_recovery_directives
 from krelcode.contracts.application import TaskBudget
@@ -766,3 +768,33 @@ def validate_judge_constraints(
                 "derived": True, "lossy": True, "authoritative": False,
                 "truncated": False, "event_cursor": int(str(ordered[-1].get("sequence") or 0)) if ordered else 0,
                 "event_count": len(ordered), "filters": {}}}
+
+
+def load_judge_calibration_from_regression_cases(
+    workspace_root: Path,
+    predictions: Sequence[Mapping[str, object]] = (),
+) -> dict[str, object]:
+    """Build calibration cases from saved scrubbed regression cases."""
+    layout = WorkspaceLayout.for_workspace(Path(workspace_root))
+    directory = layout.observability / "regression-cases"
+    cases: list[dict[str, object]] = []
+    predictions_list: list[dict[str, object]] = [dict(p) for p in predictions if isinstance(p, Mapping)]
+    by_id = {str(p.get("case_id") or ""): p for p in predictions_list}
+    for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+        try: raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError): continue
+        if not isinstance(raw, Mapping): continue
+        raw_map: Mapping[str, Any] = raw
+        raw_diag = raw_map.get("diagnosis")
+        diagnosis: Mapping[str, Any] = raw_diag if isinstance(raw_diag, Mapping) else {}
+        raw_crit = diagnosis.get("critical")
+        critical: Mapping[str, Any] = raw_crit if isinstance(raw_crit, Mapping) else {}
+        cid = str(raw_map.get("case_id") or path.stem)
+        if not critical.get("mode"): continue
+        cases.append({"case_id": cid, "expected_mode": critical.get("mode"), "expected_sequence": critical.get("sequence")})
+        if cid in by_id: continue
+        raw_judge = raw_map.get("judge_report")
+        judge: Mapping[str, Any] | None = raw_judge if isinstance(raw_judge, Mapping) else None
+        if judge is not None:
+            predictions_list.append({"case_id": cid, "findings": judge.get("findings", [])})
+    report = evaluate_judge_predictions(cases, predictions_list); report["source"] = "regression_cases"; report["case_source"] = ".krelcode/observability/regression-cases"; return report

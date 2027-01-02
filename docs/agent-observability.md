@@ -630,6 +630,17 @@ Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标�
   `disputed_findings`、`ranked_root_causes`、`unanimous`；所有结果仍为
   derived/non-authoritative，不修改确定性诊断与安全判定。
 
+### Judge 回归样本校准与多模型聚合 API
+
+- `state/session/task_recovery.py::load_judge_calibration_from_regression_cases()`
+  从 `.krelcode/observability/regression-cases/*.json` 读取回归样本（diagnosis.critical
+  作为 expected mode/sequence，内置 `judge_report.findings` 或外部 predictions 作为预测），
+  直接产出 `judge-calibration-v1`，把 Judge 校准接入已保存回归样本；
+- HTTP `POST /api/v1/runs/{id}/failure-diagnosis` 新增：
+  - `{"action":"judge_calibration","source":"regression_cases","predictions":[...]}`
+  - `{"action":"multi_judge","reports":[...]}` 返回 `multi-judge-consensus-v1`；
+- 多 Judge consensus/disputed/unanimous 聚合与回归校准均保持 derived/non-authoritative 语义。
+
 ### Judge 校准评测与提议约束的确定性验证
 
 - **Judge 校准**：`state/session/task_recovery.py::evaluate_judge_predictions(cases, predictions)`

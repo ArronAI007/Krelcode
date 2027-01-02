@@ -605,6 +605,9 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
 - Judge 约束自动校验与多模型聚合：`controller.py::DiagnosisJudgeService.judge_run`
   自动验证 `proposed_constraints`；`checkpoint.py::aggregate_judge_reports` 聚合
   多 provider findings 为 consensus/disputed/ranked 结果（multi-judge-consensus-v1）。
+- Judge 回归校准与多模型 API：`task_recovery.py::load_judge_calibration_from_regression_cases`
+  从 regression-case 文件构造 calibration；HTTP failure-diagnosis 支持
+  `judge_calibration(source=regression_cases)` 与 `multi_judge(reports)`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

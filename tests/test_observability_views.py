@@ -1418,3 +1418,61 @@ def test_multi_judge_consensus_aggregation() -> None:
     ranked = report["ranked_root_causes"]
     assert ranked[0]["mode"] == "reasoning_action_mismatch"
     assert ranked[0]["agreement"] == round(2 / 3, 3)
+
+
+def test_judge_calibration_from_regression_cases_and_http_multi(tmp_path: Path) -> None:
+    from krelcode.state.session.task_recovery import (
+        load_judge_calibration_from_regression_cases,
+    )
+
+    _write_run(tmp_path, _events())
+    directory = tmp_path / ".krelcode" / "observability" / "regression-cases"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "case-1.json").write_text(json.dumps({
+        "schema": "regression-case-v1",
+        "case_id": "case-1",
+        "diagnosis": {"critical": {"mode": "side_effect_unknown", "sequence": 7}},
+        "judge_report": {"findings": [{
+            "mode": "side_effect_unknown", "sequence": 7,
+            "confidence": 0.9, "evidence_refs": ["seq:7"]}]},
+    }), encoding="utf-8")
+    report = load_judge_calibration_from_regression_cases(tmp_path)
+    assert report["source"] == "regression_cases"
+    assert report["case_count"] == 1
+    assert report["exact_accuracy"] == 1.0
+
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            data=json.dumps({"action": "judge_calibration", "source": "regression_cases"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            calibrated = json.loads(response.read().decode("utf-8"))
+        assert calibrated["source"] == "regression_cases"
+        assert calibrated["case_count"] == 1
+
+        reports = [
+            {"provider": "a", "findings": [
+                {"mode": "reasoning_action_mismatch", "sequence": 7,
+                 "confidence": 0.8, "evidence_refs": ["seq:7"]}]},
+            {"provider": "b", "findings": [
+                {"mode": "reasoning_action_mismatch", "sequence": 7,
+                 "confidence": 0.6, "evidence_refs": ["seq:7"]}]},
+        ]
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            data=json.dumps({"action": "multi_judge", "reports": reports}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            consensus = json.loads(response.read().decode("utf-8"))
+        assert consensus["schema"] == "multi-judge-consensus-v1"
+        assert consensus["unanimous"] is True
+        assert consensus["consensus_findings"][0]["agreement"] == 1.0
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)
