@@ -6,6 +6,8 @@ import hashlib
 import json
 import mimetypes
 import os
+import shutil
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +18,8 @@ from krelcode.contracts.environment_models import EnvironmentWorkspacePolicy
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.contracts.workspace import WorkspaceArea, WorkspaceManifest, WorkspaceObject, WorkspaceObjectStatus, WorkspaceRetention
 from krelcode.execution.safety.sandbox_runtime import (
+    ContainerRunResult,
+    ContainerSessionError,
     ContainerSessionManager,
     SandboxRuntimePolicy,
 )
@@ -280,6 +284,146 @@ def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
     os.replace(temporary, path)
 
 
+class ContainerSnapshotManager:
+    """Commit container layers and export/restore workspace directories."""
+
+    def __init__(
+        self,
+        *,
+        runner: Callable[[list[str], float], ContainerRunResult] | None = None,
+        timeout: float = 60.0,
+        event_sink: Callable[[Mapping[str, object]], None] | None = None,
+    ) -> None:
+        self._runner = runner or _run_snapshot_cli
+        self.timeout = max(1.0, float(timeout))
+        self.event_sink = event_sink
+        self.last_event_error = ""
+
+    @staticmethod
+    def _executable() -> str:
+        executable = shutil.which("docker") or shutil.which("podman") or shutil.which("nerdctl")
+        if not executable:
+            raise ContainerSessionError("container snapshot 需要 docker、podman 或 nerdctl")
+        return executable
+
+    def _emit(self, event_type: str, ref: ContainerSessionRef, **fields: object) -> None:
+        if self.event_sink is None:
+            return
+        try:
+            self.event_sink({
+                "event_type": event_type, "timestamp": time.time(),
+                "container_name": ref.container_name,
+                "session_id": ref.session_id,
+                "environment_id": ref.environment_id,
+                "container_id": ref.metadata.get("container_id", ""),
+                "image_digest": ref.image_digest, **fields,
+            })
+            self.last_event_error = ""
+        except Exception as exc:
+            self.last_event_error = f"{type(exc).__name__}: {exc}"
+
+    def commit(
+        self,
+        ref: ContainerSessionRef,
+        image_reference: str,
+        *,
+        message: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, object]:
+        image = str(image_reference or "").strip()
+        if not image:
+            raise ValueError("snapshot image_reference 不能为空")
+        argv = [self._executable(), "commit"]
+        if message:
+            argv += ["-m", str(message)[:300]]
+        argv += [ref.container_name, image]
+        result = self._runner(argv, self.timeout if timeout is None else max(1.0, float(timeout)))
+        self._emit("container.snapshot_committed", ref,
+                   image_reference=image, exit_code=result.exit_code)
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                f"container commit 失败: {result.stderr.strip()[:200]}")
+        return {
+            "schema": "container-snapshot-v1",
+            "kind": "image_commit",
+            "container_name": ref.container_name,
+            "session_id": ref.session_id,
+            "image_reference": image,
+            "image_id": result.stdout.strip(),
+            "message": str(message),
+            "created_at": time.time(),
+        }
+
+    def export_workspace(
+        self,
+        ref: ContainerSessionRef,
+        host_dir: Path,
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, object]:
+        destination = Path(host_dir).expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True)
+        mount = ref.workspace_mount or "/workspace"
+        argv = [self._executable(), "cp", f"{ref.container_name}:{mount}/.", str(destination)]
+        result = self._runner(argv, self.timeout if timeout is None else max(1.0, float(timeout)))
+        self._emit("container.workspace_exported", ref,
+                   host_dir=str(destination), exit_code=result.exit_code)
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                f"container workspace export 失败: {result.stderr.strip()[:200]}")
+        return {
+            "schema": "container-snapshot-v1",
+            "kind": "workspace_export",
+            "container_name": ref.container_name,
+            "session_id": ref.session_id,
+            "host_dir": str(destination),
+            "workspace_mount": mount,
+            "created_at": time.time(),
+        }
+
+    def restore_workspace(
+        self,
+        ref: ContainerSessionRef,
+        host_dir: Path,
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, object]:
+        source = Path(host_dir).expanduser().resolve()
+        if not source.is_dir():
+            raise ValueError(f"workspace snapshot 目录不存在: {source}")
+        mount = ref.workspace_mount or "/workspace"
+        argv = [self._executable(), "cp", f"{source}/.", f"{ref.container_name}:{mount}"]
+        result = self._runner(argv, self.timeout if timeout is None else max(1.0, float(timeout)))
+        self._emit("container.workspace_restored", ref,
+                   host_dir=str(source), exit_code=result.exit_code)
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                f"container workspace restore 失败: {result.stderr.strip()[:200]}")
+        return {
+            "schema": "container-snapshot-v1",
+            "kind": "workspace_restore",
+            "container_name": ref.container_name,
+            "session_id": ref.session_id,
+            "host_dir": str(source),
+            "workspace_mount": mount,
+            "created_at": time.time(),
+        }
+
+
+def _run_snapshot_cli(argv: list[str], timeout: float) -> ContainerRunResult:
+    try:
+        completed = subprocess.run(
+            argv, capture_output=True, text=True, errors="replace",
+            timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ContainerSessionError(f"container snapshot command timed out after {timeout:g}s") from exc
+    except OSError as exc:
+        raise ContainerSessionError(f"container snapshot command failed: {exc}") from exc
+    return ContainerRunResult(
+        exit_code=int(completed.returncode or 0),
+        stdout=str(completed.stdout or ""), stderr=str(completed.stderr or ""))
+
+
 class ContainerRepairExecutor:
     """Run one repair-rerun command inside an isolated container workspace.
 
@@ -404,6 +548,7 @@ class ContainerRepairExecutor:
 
 __all__ = [
     "ContainerRepairExecutor",
+    "ContainerSnapshotManager",
     "TaskWorkspaceVerification",
     "build_task_workspace_manifest",
     "prepare_task_workspace",

@@ -603,3 +603,101 @@ def test_container_repair_executor_runs_candidate_and_validates(tmp_path) -> Non
     isolated_workspaces = list(
         (tmp_path / ".krelcode" / "time-travel" / "workspaces").glob("repair-*"))
     assert isolated_workspaces and (isolated_workspaces[0] / "app.py").read_text() == "value = 1\n"
+
+
+def test_container_network_proxy_policy_and_capabilities(monkeypatch, tmp_path) -> None:
+    from krelcode.execution.safety.sandbox_environment import (
+        container_network_plan,
+        sandbox_environment_capabilities,
+    )
+
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    runtime = SandboxRuntimePolicy(SandboxResourceLimits(), allowed_domains=("api.example.com",))
+    policy = ContainerSessionPolicy(
+        enabled=True, container_name="krelcode-net",
+        workspace_volume="krelcode-ws-net", workspace_mount="/workspace",
+        image_reference="python:3.12-slim",
+        metadata={"network_proxy_url": "http://proxy.local:8080",
+                  "network_allowlist": ["api.example.com"]},
+    )
+    args, env, plan = container_network_plan(policy, network_allowed=True)
+    assert args == ["--network", "bridge"]
+    assert env["HTTP_PROXY"] == "http://proxy.local:8080"
+    assert env["HTTPS_PROXY"] == "http://proxy.local:8080"
+    assert plan["mode"] == "proxy" and plan["enforced"] is True
+    argv = runtime.container_session_run_argv(
+        policy, platform=current_process_platform(), network_allowed=True)
+    text = " ".join(argv)
+    assert "--env HTTP_PROXY=http://proxy.local:8080" in text
+    assert "krelcode.network_mode=proxy" in text
+
+    no_proxy = ContainerSessionPolicy(
+        enabled=True, container_name="krelcode-net2",
+        workspace_volume="krelcode-ws-net2", workspace_mount="/workspace",
+        image_reference="python:3.12-slim",
+        metadata={"network_allowlist": ["api.example.com"]},
+    )
+    with pytest.raises(ValueError, match="egress proxy"):
+        runtime.container_session_run_argv(
+            no_proxy, platform=current_process_platform(), network_allowed=True)
+    none_args, none_env, none_plan = container_network_plan(policy, network_allowed=False)
+    assert none_args == ["--network", "none"] and none_env == {}
+    assert none_plan["enforced"] is True
+
+    caps = sandbox_environment_capabilities(SimpleNamespace(
+        backend="container", process_platform=current_process_platform(),
+        network=False, resource_limits=SandboxResourceLimits(),
+        container_image="python:3.12-slim", allowed_domains=()))
+    assert caps.supports_agent_in_sandbox is True
+    assert caps.supports_isolated_workspace is True
+    assert caps.supports_filesystem_snapshot is True
+    assert caps.domain_egress_control is True
+    assert caps.metadata["supports_image_digest"] is True
+    assert caps.metadata["supports_artifact_transfer"] is True
+
+
+def test_container_snapshot_manager_commit_export_restore(tmp_path) -> None:
+    from krelcode.execution.safety.sandbox_runtime import ContainerRunResult
+    from krelcode.scheduling.runtime.environment.workspace import ContainerSnapshotManager
+
+    calls: list[list[str]] = []
+    events: list[dict[str, object]] = []
+
+    def fake_runner(argv, timeout):
+        calls.append(list(argv))
+        if argv[1] == "commit":
+            return ContainerRunResult(0, stdout="sha256:img\n")
+        return ContainerRunResult(0)
+
+    manager = ContainerSnapshotManager(
+        runner=fake_runner, event_sink=events.append)
+    ref = ContainerSessionRef(
+        session_id="s-snap", environment_id="env-snap",
+        container_name="krelcode-snap", workspace_volume="krelcode-ws-snap",
+        workspace_mount="/workspace", image_reference="python:3.12-slim",
+        state=ContainerSessionState.RUNNING, metadata={"container_id": "cid-snap"})
+    before = len(calls)
+    committed = manager.commit(ref, "krelcode-snapshot:latest", message="checkpoint")
+    assert committed["schema"] == "container-snapshot-v1"
+    assert committed["image_reference"] == "krelcode-snapshot:latest"
+    assert committed["image_id"] == "sha256:img"
+    assert calls[before][-2:] == ["krelcode-snap", "krelcode-snapshot:latest"]
+    assert "commit" in calls[before] and "-m" in calls[before]
+
+    host_dir = tmp_path / "exported"
+    exported = manager.export_workspace(ref, host_dir)
+    assert exported["kind"] == "workspace_export"
+    assert host_dir.is_dir()
+    assert calls[-1][1:3] == ["cp", "krelcode-snap:/workspace/."]
+    restored = manager.restore_workspace(ref, host_dir)
+    assert restored["kind"] == "workspace_restore"
+    assert calls[-1][1:3] == ["cp", f"{host_dir.resolve()}/."]
+    types = [item["event_type"] for item in events]
+    assert types == [
+        "container.snapshot_committed",
+        "container.workspace_exported",
+        "container.workspace_restored",
+    ]

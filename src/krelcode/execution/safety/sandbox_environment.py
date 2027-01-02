@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import platform
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, Optional, Sequence
 
 from krelcode.contracts.environment import EnvironmentCapabilities, EnvironmentContract, EnvironmentImage, EnvironmentIsolation, EnvironmentKind, EnvironmentResourceLimits, FilesystemMount, MountMode, NetworkMode, NetworkPolicy
 
@@ -33,7 +33,7 @@ def sandbox_environment_capabilities(sandbox: object) -> EnvironmentCapabilities
         isolation=isolation,
         filesystem_isolation=isolated,
         network_isolation=isolated and not network,
-        domain_egress_control=False,
+        domain_egress_control=backend == "container",
         supports_snapshots=backend == "container",
         supports_isolated_workspace=backend == "container",
         supports_filesystem_snapshot=backend == "container",
@@ -45,7 +45,7 @@ def sandbox_environment_capabilities(sandbox: object) -> EnvironmentCapabilities
         supports_desktop=False,
         supports_code_execution=True,
         supports_persistent_kernel=False,
-        supports_agent_in_sandbox=False,
+        supports_agent_in_sandbox=backend == "container",
         supports_pooling=True,
         supported_os=(os_name,),
         supported_architectures=(platform.machine().lower(),),
@@ -59,8 +59,9 @@ def sandbox_environment_capabilities(sandbox: object) -> EnvironmentCapabilities
             "supports_images": backend == "container",
             "supports_image_digest": backend == "container",
             "secret_delivery_modes": ["env"],
-            "allowlist_enforcement": "container_network_none_when_disabled; static_precheck_when_enabled",
+            "allowlist_enforcement": "container_egress_proxy_when_configured; static_precheck_when_enabled",
             "supports_artifact_transfer": backend == "container",
+            "optional_features": ["persistent_exec", "file_api", "artifact_export", "egress_proxy", "agent_in_sandbox"],
             "container_image": str(
                 getattr(sandbox, "container_image", "")),
         },
@@ -131,3 +132,52 @@ __all__ = [
     "sandbox_environment_capabilities",
     "sandbox_environment_contract",
 ]
+
+
+def container_network_plan(
+    policy: object,
+    *,
+    network_allowed: bool,
+    default_allowed_domains: Sequence[str] = (),
+) -> tuple[list[str], dict[str, str], dict[str, object]]:
+    """Resolve container network/proxy enforcement from policy metadata.
+
+    Fail closed when an allowlist is requested without an egress proxy; when
+    a proxy is configured, direct container bridge access is replaced by the
+    proxy contract plus standard proxy environment variables.
+    """
+    metadata = getattr(policy, "metadata", None)
+    meta = metadata if isinstance(metadata, Mapping) else {}
+    if not network_allowed:
+        return ["--network", "none"], {}, {
+            "mode": "none", "proxy": "", "allowlist": [], "enforced": True}
+    allowlist = tuple(
+        str(item).strip().lower()
+        for item in (meta.get("network_allowlist")
+                     or meta.get("allowed_domains")
+                     or default_allowed_domains or ())
+        if str(item).strip())
+    proxy = str(meta.get("network_proxy_url") or meta.get("egress_proxy_url") or "").strip()
+    require_proxy = bool(meta.get("require_egress_proxy", bool(allowlist)))
+    if require_proxy and not proxy:
+        raise ValueError(
+            "container 网络 allowlist 需要 egress proxy；拒绝直接 bridge 出网")
+    network_name = str(meta.get("network_name") or "").strip()
+    if proxy and allowlist and not network_name:
+        network_name = "bridge"
+    args = ["--network", network_name or "bridge"]
+    env: dict[str, str] = {}
+    if proxy:
+        no_proxy = str(meta.get("no_proxy") or "localhost,127.0.0.1").strip()
+        env = {
+            "HTTP_PROXY": proxy, "HTTPS_PROXY": proxy,
+            "ALL_PROXY": proxy, "NO_PROXY": no_proxy,
+            "http_proxy": proxy, "https_proxy": proxy,
+            "all_proxy": proxy, "no_proxy": no_proxy,
+        }
+    return args, env, {
+        "mode": "proxy" if proxy else "bridge",
+        "proxy": proxy, "allowlist": list(allowlist),
+        "enforced": bool(proxy and allowlist),
+        "network_name": network_name or "bridge",
+    }

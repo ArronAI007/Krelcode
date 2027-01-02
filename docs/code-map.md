@@ -580,6 +580,12 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   命令，读取候选 SessionEvent JSONL 并返回标准 executor payload，可直接注入
   `DiagnosisService.validate_repair(..., executor=..., approval=True)`；实时容器事件
   通过 `event_sink` 可写入 EnvironmentEvent/轨迹。
+- 容器沙箱 P1：`execution/safety/sandbox_environment.py::container_network_plan`
+  强制 proxy/allowlist 网络计划（缺 proxy fail-closed）；`sandbox_runtime.py`
+  `container_session_run_argv` 注入 proxy env/network label；
+  `scheduling/runtime/environment/workspace.py::ContainerSnapshotManager` 提供
+  container commit 与 workspace export/restore 事件；container capabilities 声明
+  agent-in-sandbox、filesystem snapshot、isolated workspace、image digest 与 artifact transfer。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

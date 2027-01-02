@@ -420,6 +420,24 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   `DiagnosisService.validate_repair(..., executor=..., approval=True)` 后完成
   before/after 验证，默认仍要求审批与隔离，不绕过副作用规则。
 
+### 容器沙箱 P1：Egress Proxy、Snapshot 与 Agent-in-Sandbox 能力
+
+- **Egress/网络策略**：`execution/safety/sandbox_environment.py::container_network_plan`
+  从 `ContainerSessionPolicy.metadata` 读取 `network_proxy_url`/`network_allowlist`/
+  `network_name`/`require_egress_proxy`：无网络强制 `--network none`；开启网络且配置
+  proxy 时注入 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY` 与
+  `krelcode.network_mode=proxy` 标签；声明 allowlist 但未配置 proxy 时 fail-closed
+  拒绝直接 bridge 出网；返回 `enforced` 计划供审计/事件使用；
+- **容器/工作区快照**：`scheduling/runtime/environment/workspace.py::ContainerSnapshotManager`
+  提供 `commit()`（docker/podman/nerdctl commit 容器为镜像）、
+  `export_workspace()` / `restore_workspace()`（`cp` 导出/恢复 workspace），支持
+  `event_sink` 发出 `container.snapshot_committed/workspace_exported/workspace_restored`；
+- **Agent-in-Sandbox 能力**：`sandbox_environment.py` 对 container 后端声明
+  `supports_agent_in_sandbox=True`、`supports_filesystem_snapshot=True`、
+  `supports_isolated_workspace=True`、`domain_egress_control=True`、
+  `supports_image_digest=True`、`supports_artifact_transfer=True`，并列出
+  `persistent_exec/file_api/artifact_export/egress_proxy/agent_in_sandbox` 能力。
+
 ### 可选派生摘要（Derived Summary）
 
 `interfaces/webui/service.py::DerivedSummaryService` 提供 opt-in 的非权威摘要派生视图：

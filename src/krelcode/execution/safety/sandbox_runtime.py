@@ -28,6 +28,7 @@ from krelcode.core.process import (
     ProcessPlatform,
     current_process_platform,
 )
+from .sandbox_environment import container_network_plan
 
 
 class SandboxRuntimePolicy:
@@ -197,17 +198,18 @@ class SandboxRuntimePolicy:
             "--read-only",
             "--tmpfs",
             "/run:rw",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--network",
-            "bridge" if network_allowed else "none",
-            "--workdir",
-            mount,
-            "--volume",
-            f"{volume_source}:{mount}:rw",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--workdir", mount,
+            "--volume", f"{volume_source}:{mount}:rw",
         ]
+        network_args, network_env, network_plan = container_network_plan(
+            policy, network_allowed=network_allowed,
+            default_allowed_domains=self.allowed_domains)
+        out += network_args
+        for key, value in sorted(network_env.items()):
+            out += ["--env", f"{key}={value}"]
+        out += ["--label", f"krelcode.network_mode={network_plan.get('mode', '')}"]
         if not platform.windows:
             out += ["--user", f"{os.getuid()}:{os.getgid()}"]
         if limits.memory_mb is not None:
@@ -564,9 +566,7 @@ class ContainerSessionManager:
         session_id: str = "",
     ) -> ContainerSessionRef:
         if policy.image_digest:
-            self.runtime_policy.verify_image_digest(
-                policy.image_reference or self.runtime_policy.container_image,
-                policy.image_digest, runner=self._runner, timeout=self.timeout)
+            self.runtime_policy.verify_image_digest(policy.image_reference or self.runtime_policy.container_image, policy.image_digest, runner=self._runner, timeout=self.timeout)
         argv = self.runtime_policy.container_session_run_argv(
             policy,
             platform=self.platform,
@@ -691,10 +691,7 @@ class ContainerSessionManager:
             env=env,
         )
         started = time.monotonic()
-        result = self._runner(
-            command,
-            self.timeout if timeout is None else max(0.1, float(timeout)),
-        )
+        result = self._runner(command, self.timeout if timeout is None else max(0.1, float(timeout)))
         self._emit("container.exec", ref, argv=list(argv),
                    exit_code=result.exit_code,
                    duration_ms=round((time.monotonic() - started) * 1000.0, 3))
