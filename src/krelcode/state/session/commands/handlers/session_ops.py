@@ -443,6 +443,36 @@ async def handle_timeline(ctx: CommandContext) -> CommandResult:
             target = int(parts[1])
         except ValueError:
             target = None
+    if command == "blob":
+        import re
+        from krelcode.core.fsutils import ContentBlobStore
+        layout = _layout(ctx.workspace_root)
+        blobs = ContentBlobStore(layout.time_travel / "blobs")
+        sub = parts[1] if len(parts) > 1 else "stats"
+        if sub == "get" and len(parts) >= 3:
+            try:
+                text = blobs.get_text(parts[2])
+            except (ValueError, FileNotFoundError) as exc:
+                return _ok(f"  [timeline blob] {exc}")
+            return _ok(f"  ref={parts[2]} · chars={len(text)}", text[:2000])
+        if sub == "gc":
+            refs: set[str] = set()
+            for path in layout.time_travel.glob("*.jsonl"):
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except OSError:
+                    continue
+                refs.update(re.findall(r"blob:sha256:[0-9a-f]{64}", text))
+            gc_result = blobs.prune(refs, dry_run="--dry-run" in parts)
+            removed_items = gc_result.get("removed")
+            return _ok(
+                f"  [timeline blob] removed={len(removed_items) if isinstance(removed_items, list) else 0} "
+                f"kept={gc_result.get('kept')} freed_bytes={gc_result.get('freed_bytes')} "
+                f"dry_run={gc_result.get('dry_run')}")
+        stats = blobs.stats()
+        return _ok(
+            f"  blob store: count={stats.get('count')} bytes={stats.get('total_bytes')}",
+            "  用法: /timeline blob get <ref> | /timeline blob gc [--dry-run]")
     if command == "workspace":
         from ...lifecycle import WorkspaceSnapshotStore
         store = WorkspaceSnapshotStore(ctx.workspace_root)
@@ -481,18 +511,21 @@ async def handle_timeline(ctx: CommandContext) -> CommandResult:
                 if idx + 1 < len(parts):
                     mode = parts[idx + 1]
             try:
-                result = store.restore(
+                restore_result = store.restore(
                     parts[2], mode=mode, force=force,
                     delete_extra=delete_extra, session_id=session_id)
             except ValueError as exc:
                 return _ok(f"  [timeline workspace] {exc}")
+            def _count(key: str) -> int:
+                value = restore_result.get(key)
+                return len(value) if isinstance(value, list) else 0
             lines = [
-                f"  status={result.get('status')} · restored={len(result.get('restored') or [])} "
-                f"merged={len(result.get('merged') or [])} deleted={len(result.get('deleted') or [])} "
-                f"skipped={len(result.get('skipped_conflicts') or [])}",
-                f"  safety_snapshot={result.get('safety_snapshot_id') or '-'}",
+                f"  status={restore_result.get('status')} · restored={_count('restored')} "
+                f"merged={_count('merged')} deleted={_count('deleted')} "
+                f"skipped={_count('skipped_conflicts')}",
+                f"  safety_snapshot={restore_result.get('safety_snapshot_id') or '-'}",
             ]
-            if result.get("status") in {"conflict_requires_force", "aborted"}:
+            if restore_result.get("status") in {"conflict_requires_force", "aborted"}:
                 lines.append("  存在冲突或未确认恢复；请先 preview，显式 --mode apply --force 覆盖或 --mode keep_current")
             return _ok(*lines)
         return _ok("  用法: /timeline workspace [list|preview <snapshot>|restore <snapshot> --mode abort|keep_current|apply|merge [--force] [--delete-extra]]")

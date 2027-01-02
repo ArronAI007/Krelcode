@@ -16,10 +16,12 @@ from krelcode.interfaces.webui.event_filters import (
 from krelcode.interfaces.webui.failure_bundle import (
     build_decision_chain_report,
     build_failure_context_report,
+    build_narrative_report,
     build_tool_chain_report,
 )
 from krelcode.interfaces.webui.server import DashboardHTTPServer
 from krelcode.interfaces.webui.store import DashboardStore
+from krelcode.core.messages import Message, ToolCall
 from krelcode.observability.models import EventEnvelope, RunManifest
 from krelcode.observability.semantic_trace import build_semantic_trace
 
@@ -204,6 +206,7 @@ def test_failure_decision_tool_http_endpoints(tmp_path: Path) -> None:
             ("failure-context?before=2&after=1", "failure-context-v1"),
             ("decision-chain", "decision-chain-v1"),
             ("tool-chain", "tool-chain-v1"),
+            ("narrative?after_sequence=0&limit=3", "narrative-v1"),
         ):
             with urllib.request.urlopen(
                 f"{base}/api/v1/runs/run-views/{path}&token={TOKEN}"
@@ -222,3 +225,139 @@ def test_failure_decision_tool_http_endpoints(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def test_narrative_report_is_incremental_and_viewed_as_lossy() -> None:
+    events = _events()
+    first = build_narrative_report(events, run_id="run-views", after_sequence=0, limit=4)
+    assert first["count"] == 4
+    assert first["incremental"]["has_more"] is True
+    assert first["incremental"]["cursor"] == 4
+    assert first["view"]["lossy"] is True
+    assert first["view"]["truncated"] is True
+    second = build_narrative_report(
+        events, run_id="run-views",
+        after_sequence=int(first["incremental"]["next_after_sequence"]), limit=10)
+    assert all(node["sequence"] > 4 for node in second["nodes"])
+    assert second["incremental"]["has_more"] is False
+    assert second["incremental"]["cursor"] == 8
+    kinds = {node["name"]: node["kind"] for node in first["nodes"] + second["nodes"]}
+    assert kinds["model_route_selected"] == "event"
+    assert kinds["tool_call_completed"] == "tool"
+    assert kinds["approval_requested"] == "decision"
+
+
+def test_content_blob_store_redacts_dedupes_and_prunes(tmp_path: Path) -> None:
+    from krelcode.core.fsutils import ContentBlobStore
+
+    store = ContentBlobStore(tmp_path / "blobs", redactor=lambda text: text.replace("secret", "***"))
+    ref1 = store.put_text("hello secret")
+    ref2 = store.put_text("hello secret")
+    assert ref1 == ref2
+    assert ref1.startswith("blob:sha256:")
+    assert store.get_text(ref1) == "hello ***"
+    ref3 = store.put_json({"b": 2, "a": 1})
+    assert store.get_json(ref3) == {"a": 1, "b": 2}
+    assert store.stats()["count"] == 2
+    result = store.prune([ref1], dry_run=True)
+    assert len(result["removed"]) == 1
+    assert store.stats()["count"] == 2
+    result = store.prune([ref1])
+    assert result["removed"] == [ref3.split(":")[-1]]
+    assert store.stats()["count"] == 1
+    try:
+        store.parse_ref("blob:sha256:../../etc/passwd")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid ref accepted")
+
+
+def test_time_travel_large_tool_content_uses_blob_ref(tmp_path: Path) -> None:
+    from krelcode.state.session.session_files import TimeTravelRecorder, load_time_travel_records
+    from krelcode.core.events import EventBus, ToolCallCompleted
+
+    big = "line\n" * 2_000
+    history: list[Message] = [Message.system("system")]
+    bus = EventBus()
+    recorder = TimeTravelRecorder(tmp_path, lambda: history, session_id="session-blob")
+    recorder.attach(bus)
+    call = ToolCall(id="big-1", name="run_command", arguments={"command": "cat big"})
+    import asyncio
+    asyncio.run(bus.emit(ToolCallCompleted(call, big, False, observed_at=20.0)))
+    recorder.detach()
+    records, meta = load_time_travel_records(tmp_path, session_id="session-blob")
+    assert meta["source"] == "time_travel_recorder"
+    tool_record = next(item for item in records if item.get("type") == "tool_result")
+    assert tool_record.get("content_blob") is True
+    ref = str(tool_record.get("content_ref") or "")
+    assert ref.startswith("blob:sha256:")
+    from krelcode.core.fsutils import ContentBlobStore
+    from krelcode.core.layout import WorkspaceLayout
+
+    blobs = ContentBlobStore(WorkspaceLayout.for_workspace(tmp_path).time_travel / "blobs")
+    assert blobs.get_text(ref) == big
+    assert len(str(tool_record.get("content") or "")) <= 500
+
+
+def test_trace_block_and_traced_helpers_are_opt_in_bounded() -> None:
+    import asyncio
+
+    from krelcode.core.trace_spans import (
+        trace_active,
+        trace_block,
+        trace_capture,
+        trace_last_error,
+        traced,
+    )
+
+    seen: list[dict[str, object]] = []
+    assert trace_active() is False
+    with trace_block("inactive"):
+        pass
+    assert seen == []
+
+    with trace_capture(seen.append):
+        assert trace_active() is True
+        with trace_block("block", payload={"api_key": "secret", "items": list(range(100))},
+                         redact=lambda text: text.replace("secret", "***")):
+            pass
+
+        @traced(capture_args=True, capture_return=True)
+        def add(a: int, b: int) -> int:
+            return a + b
+
+        @traced(capture_return=True)
+        async def async_add(a: int, b: int) -> int:
+            return a + b
+
+        assert add(1, 2) == 3
+
+        async def run_async() -> int:
+            return await async_add(2, 3)
+
+        assert asyncio.run(run_async()) == 5
+        try:
+            with trace_block("boom"):
+                raise RuntimeError("bad")
+        except RuntimeError:
+            pass
+    assert trace_active() is False
+    assert len(seen) >= 8
+    starts = [item for item in seen if item.get("type") == "span.start"]
+    assert starts[0]["name"] == "block"
+    payload = starts[0]["payload"]
+    assert isinstance(payload, dict)
+    assert payload["api_key"] == "***REDACTED***"
+    assert len(payload["items"]) == 50
+    ends = [item for item in seen if item.get("type") == "span.end"]
+    assert any(item.get("status") == "error" for item in ends)
+    values = [item for item in seen if item.get("type") == "span.value"]
+    assert len(values) == 2
+    # A broken sink records visibility but never breaks the wrapped function.
+    def bad_sink(_: object) -> None:
+        raise RuntimeError("sink down")
+    with trace_capture(bad_sink):
+        with trace_block("safe"):
+            pass
+    assert "sink down" in trace_last_error()

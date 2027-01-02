@@ -526,6 +526,12 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `build_decision_chain_report()`、`build_tool_chain_report()`，对应
   `GET /api/v1/runs/{id}/failure-context|decision-chain|tool-chain` 与 Web UI
   **Failure Context** 页签；payload 复用白名单脱敏投影。
+- 可观测性第二批：`core/fsutils.py::ContentBlobStore` 提供统一 `blob:sha256:` 引用存储、
+  redaction 与 `prune` GC；`state/session/session_files.py::TimeTravelRecorder` 对大工具
+  输出写入 blob ref；`interfaces/webui/failure_bundle.py::build_narrative_report()` 提供
+  带 `after_sequence` 游标的增量叙事投影与 `/narrative` API；
+  `core/trace_spans.py::trace_capture/trace_block/traced` 提供 opt-in SDK/扩展埋点
+  （有界捕获、redaction、no-op inactive、异常继续抛出）。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

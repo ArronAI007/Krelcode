@@ -17,6 +17,7 @@ from .event_filters import trace_tree, view_metadata
 
 __all__ = [
     "build_decision_chain_report",
+    "build_narrative_report",
     "build_failure_context_report",
     "build_tool_chain_report",
     "ALWAYS_DENIED_KEYS",
@@ -642,4 +643,124 @@ def build_decision_chain_report(
             source="observability_events", event_count=len(ordered),
             event_cursor=_seq(ordered[-1]) if ordered else 0,
             derived=True, lossy=False, filters={"run_id": run_id}),
+    }
+
+
+def build_narrative_report(
+    events: Sequence[Mapping[str, object]],
+    *,
+    run_id: str = "",
+    after_sequence: int = 0,
+    limit: int = 200,
+) -> dict[str, object]:
+    """Incremental, derived story/narrative projection over execution events."""
+    ordered = sorted(
+        (dict(event) for event in events),
+        key=lambda item: (_seq(item), str(item.get("name") or "")))
+    after = max(0, int(after_sequence))
+    available = [event for event in ordered if _seq(event) > after]
+    capped = max(1, min(int(limit), 2_000))
+    selected = available[:capped]
+    nodes: list[dict[str, object]] = []
+    current_phase = "run"
+    for event in selected:
+        name = str(event.get("name") or "")
+        payload = event.get("payload")
+        payload_map = payload if isinstance(payload, Mapping) else {}
+        sequence = _seq(event)
+        title = name
+        status = "ok"
+        kind = "event"
+        refs: dict[str, object] = {
+            "span_id": str(event.get("span_id") or ""),
+            "turn_id": str(event.get("turn_id") or ""),
+        }
+        if name == "run_started":
+            kind, current_phase, status = "phase", "turn", "running"
+            raw_input = str(payload_map.get("user_input") or payload_map.get("goal") or "")
+            title = f"turn: {raw_input[:120]}" if raw_input else "turn started"
+        elif name == "step_started":
+            kind, current_phase, status = "phase", f"step:{payload_map.get('step', 0)}", "running"
+            title = f"step {payload_map.get('step', 0)}"
+        elif name == "loop_phase":
+            kind, status = "phase", str(payload_map.get("phase") or "phase")
+            title = f"phase {payload_map.get('phase') or '?'}"
+        elif name == "plan_updated":
+            kind = "plan"
+            items = payload_map.get("items")
+            statuses = payload_map.get("statuses")
+            item_list = [str(item) for item in items[:10]] if isinstance(items, (list, tuple)) else []
+            refs["item_count"] = len(items) if isinstance(items, (list, tuple)) else 0
+            title = f"plan updated: {', '.join(item_list)[:160]}" if item_list else "plan updated"
+            if isinstance(statuses, (list, tuple)):
+                refs["statuses"] = [str(item) for item in statuses[:10]]
+        elif name in {"llm_response_received", "llm_attempt_completed"}:
+            kind = "model"
+            model = str(payload_map.get("model") or "")
+            outcome = str(payload_map.get("outcome") or "completed")
+            status = "ok" if outcome in {"completed", "success"} else outcome
+            title = f"model {model} · {outcome}" if model else f"model {outcome}"
+        elif name == "tool_call_started":
+            kind = "tool"
+            call = payload_map.get("tool_call")
+            call_map = call if isinstance(call, Mapping) else {}
+            refs["tool_call_id"] = str(call_map.get("id") or "")
+            title = f"tool {call_map.get('name') or '?'} started"
+            status = "running"
+        elif name == "tool_call_completed":
+            kind = "tool"
+            call = payload_map.get("tool_call")
+            call_map = call if isinstance(call, Mapping) else {}
+            refs["tool_call_id"] = str(call_map.get("id") or "")
+            is_error = bool(payload_map.get("is_error"))
+            status = "error" if is_error else "ok"
+            title = f"tool {call_map.get('name') or '?'} {'failed' if is_error else 'completed'}"
+        elif name in {"approval_requested", "approval_resolved",
+                      "security_decision_recorded", "permission_denied",
+                      "acceptance_evaluated", "hook_triggered"}:
+            kind = "decision"
+            status = str(payload_map.get("decision") or payload_map.get("action") or "recorded")
+            title = f"{name}: {status}"
+        elif name in {"memory_loaded", "memory_written", "memory_governance_changed",
+                      "knowledge_loaded"}:
+            kind = "context"
+            title = name
+        elif name in {"context_compressed", "context_microcompacted"}:
+            kind = "compaction"
+            title = f"{name}: {payload_map.get('before_tokens', 0)}->{payload_map.get('after_tokens', 0)}"
+        elif name in {"run_finished", "run_failed", "run_cancelled"}:
+            kind, current_phase = "phase", "done"
+            status = "succeeded" if name == "run_finished" else name.removeprefix("run_")
+            title = f"run {status}"
+        elif name in {"error_occurred", "error_classified"}:
+            kind, status = "error", "error"
+            title = f"{name}: {str(payload_map.get('error') or payload_map.get('reason') or '')[:120]}"
+        nodes.append({
+            "sequence": sequence, "timestamp": _timestamp(event),
+            "kind": kind, "phase": current_phase, "name": name,
+            "title": title, "status": status, "refs": refs,
+        })
+    cursor = _seq(selected[-1]) if selected else after
+    total_cursor = _seq(ordered[-1]) if ordered else after
+    return {
+        "schema_version": 1,
+        "kind": "krelcode.narrative",
+        "run_id": run_id,
+        "nodes": nodes,
+        "count": len(nodes),
+        "incremental": {
+            "after_sequence": after,
+            "cursor": cursor,
+            "next_after_sequence": cursor,
+            "has_more": len(available) > capped,
+            "returned": len(nodes),
+            "total_available": len(available),
+            "latest_sequence": total_cursor,
+        },
+        "view": view_metadata(
+            view_kind="lossy", schema_version="narrative-v1",
+            source="observability_events", event_cursor=cursor,
+            event_count=len(ordered),
+            truncated=len(available) > capped, derived=True, lossy=True,
+            filters={"run_id": run_id, "after_sequence": after, "limit": limit}),
     }

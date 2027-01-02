@@ -402,6 +402,22 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
 - **Tool Chain**（`GET /api/v1/runs/{id}/tool-chain`）：按工具调用聚合参数摘要、
   审批/安全决策、状态、错误、延迟、side-effect 事实，用于与 Failure Context 交叉定位。
 
+### Blob 引用、叙事增量投影与 SDK 轻量埋点
+
+- **统一内容寻址 Blob（`core/fsutils.py::ContentBlobStore`）**：支持
+  `blob:sha256:<hex>` 引用、文本/JSON 写入、可选 redactor、去重、`stats()` 与
+  `prune(referenced)` GC；TimeTravelRecorder 对超过 2,000 字符的 tool result 内容
+  改为 `content_ref` + 有界 preview，避免大输出重复进入事件时间线；CLI
+  `/timeline blob get <ref>`、`/timeline blob gc [--dry-run]` 可读取/回收；
+- **Narrative 增量投影**：`build_narrative_report(..., after_sequence, limit)` 将事件
+  投影为可增量拉取的阶段/模型/工具/决策/上下文叙事节点，返回
+  `incremental.cursor / next_after_sequence / has_more / total_available`，供前端
+  长任务增量刷新；API `GET /api/v1/runs/{id}/narrative?after_sequence=&limit=`；
+- **SDK/扩展轻量埋点**：`core/trace_spans.py::trace_capture / trace_block / traced`
+  提供 opt-in 同步/异步装饰器与上下文块，不在 trace_capture 中时接近 no-op；捕获
+  参数/返回值有深度、items、repr 上限及敏感 key redaction；异常记录后继续抛出；
+  sink 异常只写入 `trace_last_error()`，不破坏被包装函数。
+
 ### Memory 操作可观测性（第一类公民）
 
 Memory 的读、写、删除不依赖普通日志，而是进入独立的

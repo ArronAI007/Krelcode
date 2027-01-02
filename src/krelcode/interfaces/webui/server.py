@@ -19,7 +19,7 @@ from typing import Any, Mapping, Optional, Sequence, cast
 from .event_filters import filter_events as _filter_events
 from .failure_bundle import (
     build_decision_chain_report, build_failure_bundle,
-    build_failure_context_report, build_tool_chain_report,
+    build_failure_context_report, build_narrative_report, build_tool_chain_report,
 )
 from .event_filters import group_traces as _group_traces
 from .event_filters import trace_tree as _trace_tree
@@ -235,12 +235,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 body = json.dumps(bundle, ensure_ascii=False, indent=2, default=str).encode("utf-8")
                 self._send_download(body, _export_name(parts[3], "", "failure-bundle"))
                 return
-            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain"}:
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain", "narrative"}:
                 events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
                 if parts[4] == "failure-context":
                     payload = build_failure_context_report(events, run_id=parts[3], before=_query_int(query, "before", 40, 0, 500), after=_query_int(query, "after", 20, 0, 500))
                 elif parts[4] == "tool-chain":
                     payload = build_tool_chain_report(events, run_id=parts[3])
+                elif parts[4] == "narrative":
+                    payload = build_narrative_report(
+                        events, run_id=parts[3],
+                        after_sequence=_query_int(query, "after_sequence", 0, 0, 2_000_000_000),
+                        limit=_query_int(query, "limit", 200, 1, 2_000))
                 else:
                     payload = build_decision_chain_report(events, run_id=parts[3])
                 self._send_json(payload)

@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import os
 import stat
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Callable, Iterable, List, Mapping, Optional, Sequence
 
 from .errors import KrelcodeError
 
@@ -190,3 +191,134 @@ def read_text_file(path: Path) -> str:
     """读文本文件；拒绝硬链接、符号链接切换和超大文件。"""
     text, _ = read_text_file_with_snapshot(path)
     return text
+
+
+class ContentBlobStore:
+    """Content-addressed blob storage with optional redaction and GC.
+
+    References use the stable ``blob:sha256:<hex>`` form. Large payloads can
+    live once in the blob directory while events/logs keep refs, digests and
+    bounded previews instead of duplicating content.
+    """
+
+    PREFIX = "blob:sha256:"
+
+    def __init__(
+        self,
+        base_path: Path,
+        *,
+        redactor: Optional[Callable[[str], str]] = None,
+    ) -> None:
+        self.base_path = Path(base_path)
+        self.root = self.base_path / "sha256"
+        self.redactor = redactor
+        self._lock = threading.RLock()
+
+    def _redact(self, text: str) -> str:
+        return self.redactor(text) if self.redactor is not None else text
+
+    def put_bytes(self, data: bytes) -> str:
+        digest = hashlib.sha256(data).hexdigest()
+        target = self.root / digest
+        with self._lock:
+            if not target.exists():
+                self.root.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_name(target.name + f".tmp-{threading.get_ident()}")
+                tmp.write_bytes(data)
+                try:
+                    tmp.replace(target)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+                    if not target.exists():
+                        raise
+        return f"{self.PREFIX}{digest}"
+
+    def put_text(self, text: str) -> str:
+        return self.put_bytes(self._redact(str(text)).encode("utf-8"))
+
+    def put_json(self, value: object) -> str:
+        canonical = json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            default=str)
+        return self.put_bytes(self._redact(canonical).encode("utf-8"))
+
+    @classmethod
+    def parse_ref(cls, ref: str) -> str:
+        text = str(ref or "")
+        if not text.startswith(cls.PREFIX):
+            raise ValueError("非法 blob 引用")
+        digest = text[len(cls.PREFIX):]
+        if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            raise ValueError("非法 blob digest")
+        return digest
+
+    def path_for(self, ref: str) -> Path:
+        return self.root / self.parse_ref(ref)
+
+    def exists(self, ref: str) -> bool:
+        try:
+            return self.path_for(ref).is_file()
+        except ValueError:
+            return False
+
+    def get_bytes(self, ref: str) -> bytes:
+        path = self.path_for(ref)
+        if not path.is_file():
+            raise FileNotFoundError(f"blob 不存在: {ref}")
+        return path.read_bytes()
+
+    def get_text(self, ref: str) -> str:
+        return self.get_bytes(ref).decode("utf-8", errors="replace")
+
+    def get_json(self, ref: str) -> object:
+        return json.loads(self.get_text(ref))
+
+    def stats(self) -> dict[str, int]:
+        count = 0
+        total = 0
+        if self.root.is_dir():
+            for path in self.root.iterdir():
+                if not path.is_file():
+                    continue
+                count += 1
+                try:
+                    total += path.stat().st_size
+                except OSError:
+                    continue
+        return {"count": count, "total_bytes": total}
+
+    def prune(
+        self,
+        referenced: Iterable[str],
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, object]:
+        keep = {self.parse_ref(ref) for ref in referenced if str(ref).startswith(self.PREFIX)}
+        removed: list[str] = []
+        kept = 0
+        freed = 0
+        if not self.root.is_dir():
+            return {"removed": [], "kept": 0, "freed_bytes": 0,
+                    "dry_run": bool(dry_run)}
+        for path in sorted(self.root.iterdir()):
+            if not path.is_file() or len(path.name) != 64:
+                continue
+            if path.name in keep:
+                kept += 1
+                continue
+            try:
+                size = path.stat().st_size
+                if not dry_run:
+                    path.unlink(missing_ok=True)
+                removed.append(path.name)
+                freed += size
+            except OSError:
+                continue
+        return {"removed": removed, "kept": kept, "freed_bytes": freed,
+                "dry_run": bool(dry_run)}
+
+
+__all__ = [name for name in globals() if not name.startswith("_") and name
+           not in {"errno", "hashlib", "json", "os", "stat", "threading",
+                   "dataclass", "Path", "Callable", "Iterable", "List",
+                   "Mapping", "Optional", "Sequence"}]

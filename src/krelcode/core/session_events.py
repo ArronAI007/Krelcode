@@ -16,7 +16,7 @@ from typing import Mapping, TypeAlias, cast
 from .events import ActionInterrupted, ActionStateChanged, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, AcceptanceEvaluated, BudgetThresholdReached, BudgetUpdated, DirectiveApplied, EnvironmentLifecycleChanged, SandboxDegraded, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, LoopPhaseChanged, MiddlewareEvaluated, ModelRouteSelected, ObservationRecorded, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, TaskStateChanged, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
 from krelcode.core.events import AgentEvent
 from krelcode.core.stream_events import EventStreamDegraded
-from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, ContextWarning, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
+from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, ContextWarning, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten, ResourcePressureDecided
 
 
 class SessionEventKind(str, Enum):
@@ -96,6 +96,7 @@ SessionEventPayload: TypeAlias = (
     | MemoryCandidateObserved
     | MemoryGovernanceChanged
     | MemoryWritten
+    | ResourcePressureDecided
     | CompactCheckpointCreated
     | CompactionRehydrated
     | CompactionValidated
@@ -172,6 +173,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     MemoryCandidateObserved: SessionEventKind.MEMORY,
     MemoryGovernanceChanged: SessionEventKind.MEMORY,
     MemoryWritten: SessionEventKind.MEMORY,
+    ResourcePressureDecided: SessionEventKind.LOOP,
     CompactCheckpointCreated: SessionEventKind.COMPACT,
     CompactionRehydrated: SessionEventKind.COMPACT,
     CompactionValidated: SessionEventKind.COMPACT,

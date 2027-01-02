@@ -22,10 +22,14 @@ caller) are never overwritten; only empty fields are filled.
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import inspect
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import Dict, Iterator
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple
 
 from .events import (
     AgentEvent,
@@ -137,6 +141,10 @@ __all__ = [
     "current_execution_trace_context",
     "execution_trace_context",
     "set_execution_trace_context",
+    "trace_block",
+    "trace_capture",
+    "trace_active",
+    "traced",
 ]
 
 
@@ -274,3 +282,209 @@ class TraceSpanBinder:
         if span in self._tools.values():
             return self._step or self._turn or self._root_span()
         return self._root_span()
+
+
+# -- Opt-in lightweight instrumentation for SDK/extensions ---------------------------
+# No global monkey-patching: callers provide a sink (or wrap with trace_capture).
+# Outside an active sink, trace_block/traced are a near no-op.
+
+TraceSink = Callable[[Mapping[str, object]], None]
+_TRACE_SINK: ContextVar[Optional[TraceSink]] = ContextVar(
+    "krelcode_trace_sink", default=None)
+_TRACE_BLOCK_STACK: ContextVar[Tuple[str, ...]] = ContextVar(
+    "krelcode_trace_block_stack", default=())
+_TRACE_LAST_ERROR: ContextVar[str] = ContextVar(
+    "krelcode_trace_last_error", default="")
+
+
+def trace_active() -> bool:
+    return _TRACE_SINK.get() is not None
+
+
+def trace_last_error() -> str:
+    return _TRACE_LAST_ERROR.get()
+
+
+@contextmanager
+def trace_capture(sink: Optional[TraceSink]) -> Iterator[None]:
+    """Bind an optional sink for the enclosed SDK/extension work."""
+    token = _TRACE_SINK.set(sink)
+    stack_token = _TRACE_BLOCK_STACK.set(())
+    try:
+        yield
+    finally:
+        _TRACE_SINK.reset(token)
+        _TRACE_BLOCK_STACK.reset(stack_token)
+
+
+def _safe_trace_value(
+    value: Any,
+    *,
+    depth: int = 0,
+    max_items: int = 50,
+    max_repr: int = 200,
+    redact: Optional[Callable[[str], str]] = None,
+) -> Any:
+    if depth > 4:
+        return "<depth>"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        text = redact(value) if redact is not None else value
+        return text[:max_repr] + ("…" if len(text) > max_repr else "")
+    if isinstance(value, Mapping):
+        out: dict[str, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= max_items:
+                out["…"] = f"{len(value) - max_items} more"
+                break
+            key_text = str(key)
+            lowered = key_text.lower()
+            if any(marker in lowered for marker in (
+                    "password", "secret", "token", "api_key", "apikey",
+                    "authorization", "credential")):
+                out[key_text] = "***REDACTED***"
+            else:
+                out[key_text] = _safe_trace_value(
+                    item, depth=depth + 1, max_items=max_items,
+                    max_repr=max_repr, redact=redact)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [
+            _safe_trace_value(
+                item, depth=depth + 1, max_items=max_items,
+                max_repr=max_repr, redact=redact)
+            for item in list(value)[:max_items]
+        ]
+    text = repr(value)
+    if redact is not None:
+        text = redact(text)
+    return text[:max_repr] + ("…" if len(text) > max_repr else "")
+
+
+def _emit_trace_record(record: Mapping[str, object]) -> None:
+    sink = _TRACE_SINK.get()
+    if sink is None:
+        return
+    try:
+        sink(dict(record))
+        _TRACE_LAST_ERROR.set("")
+    except Exception as exc:
+        _TRACE_LAST_ERROR.set(f"{type(exc).__name__}: {exc}")
+
+
+@contextmanager
+def trace_block(
+    name: str,
+    *,
+    payload: Optional[Mapping[str, object]] = None,
+    actor: str = "",
+    kind: str = "function",
+    redact: Optional[Callable[[str], str]] = None,
+    max_items: int = 50,
+    max_repr: int = 200,
+) -> Iterator[str]:
+    """Record one bounded span around a code block when a sink is active."""
+    sink = _TRACE_SINK.get()
+    if sink is None:
+        yield ""
+        return
+    span_id = new_span_id()
+    stack = _TRACE_BLOCK_STACK.get()
+    parent = stack[-1] if stack else current_execution_trace_context().span_id
+    token = _TRACE_BLOCK_STACK.set(stack + (span_id,))
+    started = time.perf_counter()
+    safe_payload = _safe_trace_value(
+        dict(payload or {}), max_items=max_items, max_repr=max_repr,
+        redact=redact)
+    _emit_trace_record({
+        "type": "span.start", "kind": kind, "name": str(name),
+        "actor": str(actor), "span_id": span_id, "parent_span_id": parent,
+        "timestamp": time.time(), "payload": safe_payload,
+    })
+    status = "ok"
+    error = ""
+    try:
+        yield span_id
+    except Exception as exc:
+        status = "error"
+        error = f"{type(exc).__name__}: {str(exc)[:300]}"
+        raise
+    finally:
+        _emit_trace_record({
+            "type": "span.end", "kind": kind, "name": str(name),
+            "actor": str(actor), "span_id": span_id,
+            "parent_span_id": parent, "timestamp": time.time(),
+            "status": status, "error": error,
+            "duration_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        })
+        _TRACE_BLOCK_STACK.reset(token)
+
+
+def traced(
+    name: Optional[str] = None,
+    *,
+    capture_args: bool = True,
+    capture_return: bool = False,
+    redact: Optional[Callable[[str], str]] = None,
+    max_items: int = 50,
+    max_repr: int = 200,
+    actor: str = "",
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Decorator with bounded argument/return capture and no-op when inactive."""
+    def decorate(func: Callable[..., Any]) -> Callable[..., Any]:
+        span_name = name or f"{func.__module__}.{func.__qualname__}"
+        signature = inspect.signature(func)
+
+        def build_payload(args: Sequence[Any], kwargs: Mapping[str, Any]) -> dict[str, object]:
+            if not capture_args:
+                return {}
+            try:
+                bound = signature.bind_partial(*args, **kwargs)
+                values: Mapping[str, Any] = dict(bound.arguments)
+            except TypeError:
+                values = {"args": tuple(args), "kwargs": dict(kwargs)}
+            return {
+                "args": _safe_trace_value(
+                    values, max_items=max_items, max_repr=max_repr, redact=redact)
+            }
+
+        if asyncio.iscoroutinefunction(func):
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                if not trace_active():
+                    return await func(*args, **kwargs)
+                payload = build_payload(args, kwargs)
+                with trace_block(span_name, payload=payload, actor=actor,
+                                 redact=redact, max_items=max_items,
+                                 max_repr=max_repr):
+                    result = await func(*args, **kwargs)
+                    if capture_return and trace_active():
+                        _emit_trace_record({
+                            "type": "span.value", "name": span_name,
+                            "value": _safe_trace_value(
+                                result, max_items=max_items,
+                                max_repr=max_repr, redact=redact),
+                        })
+                    return result
+            return async_wrapper
+
+        @functools.wraps(func)
+        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+            if not trace_active():
+                return func(*args, **kwargs)
+            payload = build_payload(args, kwargs)
+            with trace_block(span_name, payload=payload, actor=actor,
+                             redact=redact, max_items=max_items,
+                             max_repr=max_repr):
+                result = func(*args, **kwargs)
+                if capture_return and trace_active():
+                    _emit_trace_record({
+                        "type": "span.value", "name": span_name,
+                        "value": _safe_trace_value(
+                            result, max_items=max_items,
+                            max_repr=max_repr, redact=redact),
+                    })
+                return result
+        return sync_wrapper
+    return decorate

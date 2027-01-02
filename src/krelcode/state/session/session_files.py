@@ -14,6 +14,7 @@ from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.messages import HistoryRepairReport, Message, repair_history
 from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.core.events import EventBus, AgentEvent
+from krelcode.core.fsutils import ContentBlobStore
 from krelcode.state.storage.event_log import LocalEventLog
 
 
@@ -216,6 +217,7 @@ class TimeTravelRecorder:
         self._turn_id = ""
         self._step = 0
         self._history_digests: list[str] = []
+        self._content_blobs: Optional[ContentBlobStore] = None
         self.last_error = ""
 
     def attach(self, bus: EventBus) -> None:
@@ -400,19 +402,28 @@ class TimeTravelRecorder:
         if isinstance(event, ev.ToolCallCompleted):
             tool = event.tool_call
             content = str(event.content or "")
-            self._emit(
-                event, "tool_result", session_id,
-                tool_call_id=str(tool.id or ""),
-                tool_name=str(tool.name or ""),
-                is_error=bool(event.is_error),
-                content=content[:20_000],
-                content_chars=len(content),
-                content_digest=_tt_digest(content),
-                full_content_digest=_tt_digest(
-                    str(event.full_content or content)),
-                execution=dict(event.execution or {}),
-                diagnostics=dict(event.diagnostics or {}),
-            )
+            tool_fields: dict[str, object] = {
+                "tool_call_id": str(tool.id or ""),
+                "tool_name": str(tool.name or ""),
+                "is_error": bool(event.is_error),
+                "content_chars": len(content),
+                "content_digest": _tt_digest(content),
+                "full_content_digest": _tt_digest(str(event.full_content or content)),
+                "execution": dict(event.execution or {}),
+                "diagnostics": dict(event.diagnostics or {}),
+            }
+            if len(content) > 2_000:
+                if self._content_blobs is None:
+                    redact = getattr(self._redactor, "redact", None)
+                    self._content_blobs = ContentBlobStore(
+                        self.layout.time_travel / "blobs",
+                        redactor=redact if callable(redact) else None)
+                tool_fields["content"] = content[:500]
+                tool_fields["content_ref"] = self._content_blobs.put_text(content)
+                tool_fields["content_blob"] = True
+            else:
+                tool_fields["content"] = content[:20_000]
+            self._emit(event, "tool_result", session_id, **tool_fields)
             return
         if isinstance(event, (ev.ApprovalRequested, ev.UserInputRequested)):
             self._emit(
