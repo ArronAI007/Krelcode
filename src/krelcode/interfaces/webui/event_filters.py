@@ -21,6 +21,7 @@ from krelcode.state.session.lifecycle import WorkspaceSnapshotStore
 
 __all__ = [
     "business_flow_report",
+    "view_metadata",
     "time_travel_report",
     "time_travel_replay",
     "time_travel_fork",
@@ -30,6 +31,45 @@ __all__ = [
     "trace_diff_report",
     "trace_tree",
 ]
+
+
+def view_metadata(
+    *,
+    view_kind: str,
+    schema_version: str,
+    source: str,
+    event_cursor: int = 0,
+    event_count: int = 0,
+    truncated: bool = False,
+    derived: bool = True,
+    lossy: bool = False,
+    filters: Mapping[str, object] | None = None,
+    canonical_source: str = "observability_events",
+) -> dict[str, object]:
+    """Explicit provenance/lossiness contract for every read-only projection."""
+    return {
+        "view_kind": view_kind,
+        "schema_version": schema_version,
+        "source": source,
+        "canonical_source": canonical_source,
+        "event_cursor": max(0, _as_int(event_cursor)),
+        "event_count": max(0, _as_int(event_count)),
+        "truncated": bool(truncated),
+        "derived": bool(derived),
+        "lossy": bool(lossy),
+        "authoritative": not derived and not lossy,
+        "filters": dict(filters or {}),
+    }
+
+
+def _event_cursor(events: Sequence[Any]) -> int:
+    cursor = 0
+    for event in events:
+        if isinstance(event, Mapping):
+            cursor = max(cursor, _as_int(event.get("sequence")))
+        else:
+            cursor = max(cursor, _as_int(getattr(event, "sequence", 0)))
+    return cursor
 
 
 def _csv(query: Mapping[str, Sequence[str]], key: str) -> tuple[str, ...]:
@@ -285,11 +325,26 @@ def business_flow_report(
     flows.sort(key=lambda item: (item.started_at, item.flow_id))
     resolved_session = session_id or next(
         (item.session_id for item in flows if item.session_id), "")
-    return BusinessFlowReport(
+    payload = BusinessFlowReport(
         session_id=resolved_session,
         run_id=run_id,
         flows=tuple(flows),
     ).to_dict()
+    event_total = 0
+    cursor = 0
+    for summary in summaries:
+        rid = str(summary.get("run_id") or "")
+        if not rid:
+            continue
+        events = store.events_after(rid, 0, limit=50_000)
+        event_total += len(events)
+        cursor = max(cursor, _event_cursor(events))
+    payload["view"] = view_metadata(
+        view_kind="derived", schema_version="business-flow-v1",
+        source="agent_semantic_trace", event_cursor=cursor,
+        event_count=event_total, derived=True, lossy=False,
+        filters={"session_id": session_id, "run_id": run_id})
+    return payload
 
 
 def _manifest_mapping(store: Any, run_id: str) -> dict[str, object] | None:
@@ -348,7 +403,7 @@ def trace_diff_report(
         store.events_after(failed_run_id, 0, limit=50_000))
     success_trace = build_semantic_trace(success_events)
     failed_trace = build_semantic_trace(failed_events)
-    return build_trace_diff_report(
+    payload = build_trace_diff_report(
         success_trace,
         failed_trace,
         success_events=success_events,
@@ -366,6 +421,15 @@ def trace_diff_report(
             task_id=_event_task_id(failed_events),
         ),
     ).to_dict()
+    payload["view"] = view_metadata(
+        view_kind="derived", schema_version="trace-diff-v1",
+        source="agent_semantic_trace", event_cursor=max(
+            _event_cursor(success_events), _event_cursor(failed_events)),
+        event_count=len(success_events) + len(failed_events),
+        derived=True, lossy=False,
+        filters={"success_run_id": success_run_id,
+                 "failed_run_id": failed_run_id})
+    return payload
 def memory_operations_report(
     workspace_root: Path | str,
     *,
@@ -554,6 +618,18 @@ def memory_operations_report(
             "schema_version": 1,
             "content_free": True,
         },
+        "view": view_metadata(
+            view_kind="derived", schema_version="memory-operations-v1",
+            source="memory_operation_ledger", event_cursor=0,
+            event_count=len(filtered), truncated=len(selected) < len(filtered),
+            derived=True, lossy=len(selected) < len(filtered),
+            filters={
+                "run_id": run_id, "session_id": session_id,
+                "trace_id": trace_id, "turn_id": turn_id,
+                "operation": operation, "action": action,
+                "memory_id": memory_id, "status": status,
+                "include_user": bool(include_user),
+            }),
     }
 
 
@@ -563,8 +639,19 @@ def time_travel_report(
     run_id: str = "",
     sequence: int | None = None,
 ) -> dict[str, object]:
-    return build_time_travel_report(
+    payload = build_time_travel_report(
         workspace_root, run_id=run_id, sequence=sequence)
+    timeline = payload.get("timeline")
+    cursor = max(
+        (int(item.get("sequence") or 0) for item in timeline
+         if isinstance(item, Mapping)), default=0) if isinstance(timeline, list) else 0
+    payload["view"] = view_metadata(
+        view_kind="canonical", schema_version="time-travel-v1",
+        source=str(payload.get("source") or "recorded_timeline"),
+        event_cursor=cursor, event_count=len(timeline) if isinstance(timeline, list) else 0,
+        derived=False, lossy=False, canonical_source="recorded_timeline",
+        filters={"run_id": run_id, "sequence": sequence})
+    return payload
 
 
 def time_travel_replay(
@@ -573,8 +660,16 @@ def time_travel_replay(
     run_id: str = "",
     sequence: int | None = None,
 ) -> dict[str, object]:
-    return replay_time_travel(
+    payload = replay_time_travel(
         workspace_root, run_id=run_id, sequence=sequence)
+    replay_steps = payload.get("steps")
+    payload["view"] = view_metadata(
+        view_kind="derived", schema_version="time-travel-replay-v1",
+        source="recorded_timeline", event_cursor=_as_int(payload.get("sequence")),
+        event_count=len(replay_steps) if isinstance(replay_steps, list) else 0,
+        derived=True, lossy=False, canonical_source="recorded_timeline",
+        filters={"run_id": run_id, "sequence": sequence})
+    return payload
 
 
 def time_travel_fork(
@@ -585,9 +680,17 @@ def time_travel_fork(
     edit: str = "",
     instruction: str = "",
 ) -> dict[str, object]:
-    return create_time_travel_fork_plan(
+    payload = create_time_travel_fork_plan(
         workspace_root, run_id=run_id, sequence=sequence,
         edit=edit, instruction=instruction)
+    base_history = payload.get("base_history")
+    payload["view"] = view_metadata(
+        view_kind="derived", schema_version="time-travel-fork-v1",
+        source="recorded_timeline", event_cursor=int(sequence),
+        event_count=len(base_history) if isinstance(base_history, list) else 0,
+        derived=True, lossy=True, canonical_source="recorded_timeline",
+        filters={"run_id": run_id, "sequence": sequence})
+    return payload
 
 
 def time_travel_workspace_preview(
@@ -596,8 +699,15 @@ def time_travel_workspace_preview(
     snapshot_id: str,
     include_diff: bool = True,
 ) -> dict[str, object]:
-    return WorkspaceSnapshotStore(workspace_root).preview_restore(
+    payload = WorkspaceSnapshotStore(workspace_root).preview_restore(
         snapshot_id, include_diff=include_diff)
+    payload["view"] = view_metadata(
+        view_kind="derived", schema_version="workspace-restore-preview-v1",
+        source="workspace_checkpoint", event_count=len(payload.get("restore_files") or []),
+        truncated=len(payload.get("diffs") or {}) > 0,
+        derived=True, lossy=False, canonical_source="workspace_checkpoint",
+        filters={"snapshot_id": snapshot_id})
+    return payload
 
 
 def time_travel_workspace_restore(
@@ -608,5 +718,12 @@ def time_travel_workspace_restore(
     force: bool = False,
     delete_extra: bool = False,
 ) -> dict[str, object]:
-    return WorkspaceSnapshotStore(workspace_root).restore(
+    payload = WorkspaceSnapshotStore(workspace_root).restore(
         snapshot_id, mode=mode, force=force, delete_extra=delete_extra)
+    payload["view"] = view_metadata(
+        view_kind="derived", schema_version="workspace-restore-v1",
+        source="workspace_checkpoint",
+        event_count=len(payload.get("restored") or []) + len(payload.get("merged") or []),
+        derived=True, lossy=False, canonical_source="workspace_checkpoint",
+        filters={"snapshot_id": snapshot_id, "mode": mode})
+    return payload

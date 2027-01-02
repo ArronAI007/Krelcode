@@ -574,6 +574,7 @@ def build_span_health_report(trace: AgentSemanticTrace, events: Iterable[EventEn
         "metadata": {"read_only_projection": True, "source": "agent_semantic_trace",
                      "role_aware": True, "container_aggregation": "min_child+avg+failure+retry",
                      "content_free": True},
+        "view": {"view_kind": "derived", "schema_version": "span-health-v1", "source": "agent_semantic_trace", "canonical_source": "observability_events", "derived": True, "lossy": False, "authoritative": False, "truncated": False, "event_cursor": 0, "event_count": len(ordered), "filters": {}},
     }
 def _span_latency_baselines(spans: Sequence[AgentSemanticSpan]) -> dict[str, float]:
     grouped: dict[str, list[float]] = {}

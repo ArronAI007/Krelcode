@@ -303,6 +303,7 @@ class AgentSemanticTrace:
             "span_count": len(self.spans),
             "spans": [item.to_dict() for item in self.spans],
             "tree": tree,
+            "view": {"view_kind": "canonical", "schema_version": "agent-semantic-trace-v1", "source": "agent_semantic_trace", "canonical_source": "observability_events", "derived": False, "lossy": False, "authoritative": True, "truncated": False, "event_cursor": 0, "event_count": len(self.spans), "filters": {}},
         }
 
 

@@ -520,6 +520,12 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   补齐 step 级工作区内容寻址快照、diff 预览与冲突安全恢复（`workspace-restore`）；fork plan
   物化隔离工作区；`state/storage/state_store.py::ShadowGitStore` 提供独立 shadow bare repo
   与 `/timeline git sync|log` 的 git-as-memory 索引（只写 `refs/krelcode/*`）。
+- 视图契约与故障投影：`interfaces/webui/event_filters.py::view_metadata()` 为只读投影
+  提供 `view_kind/schema_version/source/event_cursor/truncated/derived/lossy/authoritative`
+  元数据；`interfaces/webui/failure_bundle.py` 新增 `build_failure_context_report()`、
+  `build_decision_chain_report()`、`build_tool_chain_report()`，对应
+  `GET /api/v1/runs/{id}/failure-context|decision-chain|tool-chain` 与 Web UI
+  **Failure Context** 页签；payload 复用白名单脱敏投影。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

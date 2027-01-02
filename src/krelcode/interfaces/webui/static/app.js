@@ -26,6 +26,9 @@ const state = {
   timeTravelSequence: null,
   workspaceSnapshotId: "",
   workspacePreview: null,
+  failureContext: null,
+  decisionChain: null,
+  toolChain: null,
   memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
@@ -1624,6 +1627,9 @@ async function selectRun(runId, target = {}) {
     if (document.getElementById("panel-time-travel")?.classList.contains("active")) {
       await loadTimeTravel();
     }
+    if (document.getElementById("panel-failure-context")?.classList.contains("active")) {
+      loadFailureContext();
+    }
     state.spanHealth = spanHealthPayload;
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
@@ -2612,6 +2618,9 @@ function switchTab(name) {
   if (name === "time-travel") {
     loadTimeTravel();
   }
+  if (name === "failure-context") {
+    loadFailureContext();
+  }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
   }
@@ -2646,6 +2655,7 @@ function bindUI() {
   $("tt-play")?.addEventListener("click", toggleTimeTravelPlayback);
   $("tt-replay")?.addEventListener("click", replayTimeTravel);
   $("tt-fork")?.addEventListener("click", forkTimeTravel);
+  $("fc-refresh")?.addEventListener("click", loadFailureContext);
   $("tt-ws-preview")?.addEventListener("click", previewWorkspaceRestore);
   $("tt-ws-restore")?.addEventListener("click", restoreWorkspaceSnapshot);
   $("tt-slider")?.addEventListener("input", (event) => {
@@ -3021,6 +3031,84 @@ function toggleTimeTravelPlayback() {
     updateTimeTravelPosition(index);
     loadTimeTravel(timeline[index].sequence, true);
   }, 900);
+}
+
+async function loadFailureContext() {
+  if (!state.currentRunId) return;
+  try {
+    const run = encodeURIComponent(state.currentRunId);
+    const [failure, decisions, tools] = await Promise.all([
+      fetchJSON(`/api/v1/runs/${run}/failure-context?before=40&after=20`),
+      fetchJSON(`/api/v1/runs/${run}/decision-chain`),
+      fetchJSON(`/api/v1/runs/${run}/tool-chain`),
+    ]);
+    state.failureContext = failure;
+    state.decisionChain = decisions;
+    state.toolChain = tools;
+    renderFailureContext(failure, decisions, tools);
+  } catch (error) {
+    showError(`Failure Context 加载失败：${error.message}`);
+  }
+}
+
+function renderFailureContext(failure, decisions, tools) {
+  const meta = $("fc-meta");
+  if (meta) {
+    meta.textContent = `failure ${failure.found ? "found" : "none"} · window ${failure.window?.event_count || 0}/${failure.window?.total_events || 0} · view ${failure.view?.view_kind || "lossy"}`;
+  }
+  const summary = $("fc-summary");
+  summary.className = "kv";
+  summary.replaceChildren();
+  const fail = failure.failure || {};
+  for (const [label, value] of [
+    ["Found", failure.found ? "yes" : "no"],
+    ["First failure", fail.name ? `${fail.name} · seq ${fail.sequence} · ${fail.kind}` : "—"],
+    ["Failure count", fail.failure_count ?? 0],
+    ["Causal spans", (failure.causal_chain || []).length],
+    ["Window", `${failure.window?.start_sequence ?? 0} → ${failure.window?.end_sequence ?? 0} (truncated ${failure.window?.truncated ? "yes" : "no"})`],
+    ["Decisions", decisions.count ?? 0],
+    ["Tools", tools.count ?? 0],
+    ["Schema", failure.view?.schema_version || "—"],
+  ]) {
+    summary.append(make("span", "key", label), make("span", "value", String(value ?? "—")));
+  }
+  const chain = $("fc-chain");
+  chain.className = "mini-events";
+  chain.replaceChildren();
+  for (const item of failure.causal_chain || []) {
+    chain.append(make("div", "mini-event",
+      `${shortId(item.span_id, 16)} · ${(item.names || []).join(" / ")} · seq ${item.first_sequence}-${item.last_sequence} · ${item.event_count} events`));
+  }
+  if (!(failure.causal_chain || []).length) chain.append(make("div", "mini-event", "无失败传播链"));
+
+  const events = $("fc-events");
+  events.className = "mini-events";
+  events.replaceChildren();
+  for (const event of (failure.events || []).slice(-60)) {
+    const payload = event.payload || {};
+    const detail = Object.entries(payload).slice(0, 4)
+      .map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : value}`).join(" · ");
+    events.append(make("div", `mini-event${event.is_failure ? " fc-failure" : ""}`,
+      `seq ${event.sequence} · ${event.kind}/${event.name}${detail ? ` · ${detail}` : ""}`));
+  }
+
+  const decRoot = $("fc-decisions");
+  decRoot.className = "mini-events";
+  decRoot.replaceChildren();
+  for (const item of decisions.decisions || []) {
+    decRoot.append(make("div", "mini-event",
+      `seq ${item.sequence} · ${item.kind}: ${item.chosen || "—"}${item.reason ? ` · ${item.reason}` : ""}${item.candidates?.length ? ` · candidates ${item.candidates.join(",")}` : ""}`));
+  }
+  if (!(decisions.decisions || []).length) decRoot.append(make("div", "mini-event", "暂无决策事件"));
+
+  const toolRoot = $("fc-tools");
+  toolRoot.className = "mini-events";
+  toolRoot.replaceChildren();
+  for (const tool of tools.tools || []) {
+    toolRoot.append(make("div", "mini-event",
+      `${tool.tool_name || tool.tool_call_id} · ${tool.status} · seq ${tool.started_sequence}${tool.completed_sequence ? `→${tool.completed_sequence}` : ""} · latency ${tool.latency_ms == null ? "?" : formatDuration(tool.latency_ms)}${tool.side_effect_observed ? " · side-effect" : ""}`));
+  }
+  if (!(tools.tools || []).length) toolRoot.append(make("div", "mini-event", "暂无工具调用"));
 }
 
 async function init() {

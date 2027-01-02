@@ -58,6 +58,7 @@
         <button class="tab" data-tab="trace-tree">Trace Tree</button>
         <button class="tab" data-tab="health">Execution Health</button>
         <button class="tab" data-tab="time-travel">Time Travel</button>
+        <button class="tab" data-tab="failure-context">Failure Context</button>
         <button class="tab active" data-tab="timeline">Live Timeline</button>
         <button class="tab" data-tab="channel">Channel</button>
         <button class="tab" data-tab="context">Context</button>
@@ -184,6 +185,37 @@
             </div>
             <div id="tt-replay-result" class="kv empty">尚未校验回放</div>
             <div id="tt-fork-plan" class="mini-events empty">尚未创建分叉计划</div>
+          </article>
+        </div>
+      </section>
+
+      <section id="panel-failure-context" class="panel">
+        <article class="card">
+          <div class="panel-toolbar">
+            <span class="card-title">Failure Context · Causal Window &amp; Decision Chain</span>
+            <span id="fc-meta" class="muted">选择 Run</span>
+            <button id="fc-refresh" class="ghost" type="button">刷新</button>
+          </div>
+          <div id="fc-summary" class="kv empty">等待加载</div>
+        </article>
+        <div class="two-column">
+          <article class="card">
+            <div class="card-title">Causal Chain</div>
+            <div id="fc-chain" class="mini-events empty">暂无失败</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Decision Chain</div>
+            <div id="fc-decisions" class="mini-events empty">暂无决策事件</div>
+          </article>
+        </div>
+        <div class="two-column">
+          <article class="card">
+            <div class="card-title">Tool Chain</div>
+            <div id="fc-tools" class="mini-events empty">暂无工具调用</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Window Events (lossy · payload projected)</div>
+            <div id="fc-events" class="mini-events empty">暂无事件</div>
           </article>
         </div>
       </section>

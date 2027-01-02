@@ -13,9 +13,12 @@ from __future__ import annotations
 import time
 from typing import Any, Iterable, Mapping, Sequence
 
-from .event_filters import trace_tree
+from .event_filters import trace_tree, view_metadata
 
 __all__ = [
+    "build_decision_chain_report",
+    "build_failure_context_report",
+    "build_tool_chain_report",
     "ALWAYS_DENIED_KEYS",
     "DEFAULT_ALLOWED_KEYS",
     "OPT_IN_CONTENT_KEYS",
@@ -233,4 +236,410 @@ def build_failure_bundle(
         },
         "traces": trees,
         "events": included,
+        "view": view_metadata(
+            view_kind="lossy", schema_version="failure-bundle-v1",
+            source="observability_events", event_count=len(events),
+            event_cursor=max((_seq(item) for item in events), default=0),
+            truncated=truncated, derived=True, lossy=True,
+            filters={"run_id": run_id, "extra_keys": list(extra_keys)}),
+    }
+
+
+def _seq(event: Mapping[str, object]) -> int:
+    value = event.get("sequence")
+    if isinstance(value, (int, float)):
+        return int(value)
+    try:
+        return int(str(value or 0))
+    except ValueError:
+        return 0
+
+
+def _timestamp(event: Mapping[str, object]) -> float:
+    value = event.get("timestamp")
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return float(str(value or 0.0))
+    except ValueError:
+        return 0.0
+
+
+def _project_event(
+    event: Mapping[str, object],
+    *,
+    extra_keys: Sequence[str] = (),
+) -> dict[str, object]:
+    payload = event.get("payload")
+    projected: dict[str, object] = {
+        "sequence": _seq(event),
+        "timestamp": _timestamp(event),
+        "kind": str(event.get("kind") or ""),
+        "name": str(event.get("name") or ""),
+        "trace_id": str(event.get("trace_id") or ""),
+        "span_id": str(event.get("span_id") or ""),
+        "parent_span_id": str(event.get("parent_span_id") or ""),
+        "turn_id": str(event.get("turn_id") or ""),
+        "step": event.get("step", 0),
+    }
+    if isinstance(payload, Mapping):
+        explicit = set(extra_keys)
+        allowed = set(DEFAULT_ALLOWED_KEYS) | explicit
+        filtered, dropped = _project_payload(
+            payload, allowed=allowed, explicit=explicit)
+        projected["payload"] = filtered
+        if dropped:
+            projected["payload_fields_dropped"] = len(dropped)
+    else:
+        projected["payload"] = {}
+    return projected
+
+
+def _failure_event(event: Mapping[str, object]) -> bool:
+    if str(event.get("kind") or "") == "error":
+        return True
+    if str(event.get("name") or "") in _FAILURE_EVENT_NAMES:
+        return True
+    payload = event.get("payload")
+    if not isinstance(payload, Mapping):
+        return False
+    if payload.get("error") or payload.get("error_kind"):
+        return True
+    if payload.get("is_error") is True:
+        return True
+    return False
+
+
+def build_failure_context_report(
+    events: Sequence[Mapping[str, object]],
+    *,
+    run_id: str = "",
+    before: int = 40,
+    after: int = 20,
+) -> dict[str, object]:
+    """Focused causal debugging window around the first failure event."""
+    ordered = sorted(
+        (dict(event) for event in events),
+        key=lambda item: (_seq(item), str(item.get("name") or "")))
+    failures = [
+        (index, event) for index, event in enumerate(ordered)
+        if _failure_event(event)
+    ]
+    if not failures:
+        return {
+            "schema_version": 1, "kind": "krelcode.failure_context",
+            "run_id": run_id, "found": False, "failure": None,
+            "causal_chain": [], "events": [], "window": {
+                "before": max(0, int(before)), "after": max(0, int(after))},
+            "view": view_metadata(
+                view_kind="lossy", schema_version="failure-context-v1",
+                source="observability_events", event_count=len(ordered),
+                event_cursor=_seq(ordered[-1]) if ordered else 0,
+                truncated=False, derived=True, lossy=True,
+                filters={"run_id": run_id, "before": before, "after": after}),
+        }
+    failure_index, failure_event = failures[0]
+    lo = max(0, failure_index - max(0, int(before)))
+    hi = min(len(ordered), failure_index + max(0, int(after)) + 1)
+    window_events = ordered[lo:hi]
+    # Span ancestry: preserve the causal chain leading to the first failure.
+    span_events: dict[str, list[dict[str, object]]] = {}
+    for event in ordered:
+        span_id = str(event.get("span_id") or "")
+        if span_id:
+            span_events.setdefault(span_id, []).append(event)
+    chain_ids: list[str] = []
+    current_span = str(failure_event.get("span_id") or "")
+    seen: set[str] = set()
+    while current_span and current_span not in seen:
+        seen.add(current_span)
+        chain_ids.append(current_span)
+        first = span_events.get(current_span)
+        if not first:
+            break
+        current_span = str(first[0].get("parent_span_id") or "")
+    causal_chain: list[dict[str, object]] = []
+    for span_id in reversed(chain_ids):
+        span_items = span_events.get(span_id) or []
+        if not span_items:
+            continue
+        causal_chain.append({
+            "span_id": span_id,
+            "parent_span_id": str(span_items[0].get("parent_span_id") or ""),
+            "names": list(dict.fromkeys(str(item.get("name") or "") for item in span_items)),
+            "first_sequence": _seq(span_items[0]),
+            "last_sequence": _seq(span_items[-1]),
+            "event_count": len(span_items),
+        })
+    window_payload = [
+        {**_project_event(event), "is_failure": _failure_event(event)}
+        for event in window_events
+    ]
+    failure_payload = _project_event(failure_event)
+    return {
+        "schema_version": 1,
+        "kind": "krelcode.failure_context",
+        "run_id": run_id,
+        "found": True,
+        "failure": {
+            **failure_payload,
+            "index": failure_index,
+            "failure_count": len(failures),
+        },
+        "causal_chain": causal_chain,
+        "events": window_payload,
+        "window": {
+            "before": max(0, int(before)), "after": max(0, int(after)),
+            "start_sequence": _seq(window_events[0]) if window_events else 0,
+            "end_sequence": _seq(window_events[-1]) if window_events else 0,
+            "event_count": len(window_payload),
+            "total_events": len(ordered),
+            "truncated": len(window_payload) < len(ordered),
+        },
+        "view": view_metadata(
+            view_kind="lossy", schema_version="failure-context-v1",
+            source="observability_events", event_count=len(ordered),
+            event_cursor=_seq(ordered[-1]) if ordered else 0,
+            truncated=len(window_payload) < len(ordered),
+            derived=True, lossy=True,
+            filters={"run_id": run_id, "before": before, "after": after}),
+    }
+
+
+def build_tool_chain_report(
+    events: Sequence[Mapping[str, object]],
+    *,
+    run_id: str = "",
+) -> dict[str, object]:
+    """Deterministic tool-call chain with approvals, decisions and side effects."""
+    ordered = sorted(
+        (dict(event) for event in events),
+        key=lambda item: (_seq(item), str(item.get("name") or "")))
+    calls: dict[str, dict[str, object]] = {}
+    order: list[str] = []
+    for event in ordered:
+        name = str(event.get("name") or "")
+        payload = event.get("payload")
+        payload_map = payload if isinstance(payload, Mapping) else {}
+        if name == "tool_call_started":
+            tool_call = payload_map.get("tool_call")
+            call_map = tool_call if isinstance(tool_call, Mapping) else {}
+            call_id = str(call_map.get("id") or event.get("event_id") or _seq(event))
+            if call_id not in calls:
+                order.append(call_id)
+            calls[call_id] = {
+                "tool_call_id": call_id,
+                "tool_name": str(call_map.get("name") or ""),
+                "started_sequence": _seq(event),
+                "started_at": _timestamp(event),
+                "arguments": _project_payload(
+                    dict(call_map.get("arguments") or {})
+                    if isinstance(call_map.get("arguments"), Mapping) else {},
+                    allowed=set(DEFAULT_ALLOWED_KEYS) | {"path", "paths", "file_path",
+                                                          "target", "command", "argv"},
+                    explicit={"path", "paths", "file_path", "target", "command", "argv"},
+                )[0],
+                "status": "running",
+                "is_error": False,
+                "completed_sequence": 0,
+                "latency_ms": None,
+                "side_effect_observed": False,
+                "side_effect_status": "",
+                "execution_status": "",
+                "approvals": [],
+                "decisions": [],
+                "spans": [str(event.get("span_id") or "")],
+            }
+            continue
+        tool_call_id = str(
+            payload_map.get("tool_call_id")
+            or (payload_map.get("tool_call") or {}).get("id")
+            if isinstance(payload_map.get("tool_call"), Mapping)
+            else payload_map.get("tool_call_id") or "")
+        if name == "tool_call_completed":
+            tool_call = payload_map.get("tool_call")
+            call_map = tool_call if isinstance(tool_call, Mapping) else {}
+            call_id = str(call_map.get("id") or tool_call_id or event.get("event_id") or _seq(event))
+            if call_id not in calls:
+                order.append(call_id)
+                calls[call_id] = {
+                    "tool_call_id": call_id,
+                    "tool_name": str(call_map.get("name") or ""),
+                    "started_sequence": 0, "started_at": 0.0,
+                    "arguments": {}, "status": "running", "is_error": False,
+                    "completed_sequence": 0, "latency_ms": None,
+                    "side_effect_observed": False, "side_effect_status": "",
+                    "execution_status": "", "approvals": [], "decisions": [],
+                    "spans": [],
+                }
+            entry = calls[call_id]
+            execution = payload_map.get("execution")
+            execution_map = execution if isinstance(execution, Mapping) else {}
+            entry["completed_sequence"] = _seq(event)
+            entry["completed_at"] = _timestamp(event)
+            entry["is_error"] = bool(payload_map.get("is_error"))
+            entry["status"] = "error" if entry["is_error"] else "ok"
+            entry["execution_status"] = str(execution_map.get("status") or "")
+            entry["side_effect_observed"] = bool(
+                execution_map.get("side_effect_observed"))
+            entry["side_effect_status"] = str(
+                execution_map.get("side_effect_status") or "")
+            started_at = float(str(execution_map.get("started_at") or entry.get("started_at") or 0.0))
+            ended_at = float(str(execution_map.get("ended_at") or _timestamp(event) or 0.0))
+            entry["latency_ms"] = (
+                max(0.0, (ended_at - started_at) * 1000.0)
+                if started_at and ended_at else None)
+            entry["content_chars"] = payload_map.get("content_chars", 0)
+            entry["diagnostics_error_kind"] = str(
+                (payload_map.get("diagnostics") or {}).get("error_kind")
+                if isinstance(payload_map.get("diagnostics"), Mapping) else "")
+            continue
+        if name in {"approval_requested", "approval_resolved",
+                    "security_decision_recorded", "permission_denied",
+                    "hook_triggered", "middleware_evaluated"}:
+            target_id = tool_call_id
+            if not target_id and name in {"approval_requested", "approval_resolved"}:
+                target_id = str(payload_map.get("request_id") or "")
+            linked: dict[str, object] | None = calls.get(target_id)
+            if linked is None:
+                running = [calls[cid] for cid in reversed(order)
+                           if calls[cid].get("status") == "running"]
+                linked = running[0] if running else None
+            if linked is None:
+                continue
+            item = _project_event(event)
+            bucket = linked["approvals"] if name.startswith("approval") else linked["decisions"]
+            if isinstance(bucket, list):
+                bucket.append(item)
+            spans = linked["spans"]
+            span_id = str(event.get("span_id") or "")
+            if isinstance(spans, list) and span_id and span_id not in spans:
+                spans.append(span_id)
+    tools = [calls[cid] for cid in order]
+    return {
+        "schema_version": 1,
+        "kind": "krelcode.tool_chain",
+        "run_id": run_id,
+        "tools": tools,
+        "count": len(tools),
+        "view": view_metadata(
+            view_kind="derived", schema_version="tool-chain-v1",
+            source="observability_events", event_count=len(ordered),
+            event_cursor=_seq(ordered[-1]) if ordered else 0,
+            derived=True, lossy=True,
+            filters={"run_id": run_id}),
+    }
+
+
+def build_decision_chain_report(
+    events: Sequence[Mapping[str, object]],
+    *,
+    run_id: str = "",
+) -> dict[str, object]:
+    """Read-only chain of explicit routing/security/approval/plan decisions."""
+    ordered = sorted(
+        (dict(event) for event in events),
+        key=lambda item: (_seq(item), str(item.get("name") or "")))
+    decision_names = {
+        "model_route_selected", "security_decision_recorded",
+        "permission_denied", "approval_requested", "approval_resolved",
+        "user_input_requested", "user_input_resolved",
+        "hook_triggered", "middleware_evaluated", "acceptance_evaluated",
+        "plan_updated", "recovery_decided", "context_compressed",
+        "context_microcompacted", "error_classified", "memory_governance_changed",
+    }
+    decisions: list[dict[str, object]] = []
+    for event in ordered:
+        name = str(event.get("name") or "")
+        if name not in decision_names:
+            continue
+        payload = event.get("payload")
+        payload_map = payload if isinstance(payload, Mapping) else {}
+        kind = name
+        candidates: list[str] = []
+        chosen = ""
+        reason = ""
+        decision = ""
+        if name == "model_route_selected":
+            kind = "model_route"
+            route = payload_map.get("model_route")
+            route_map = route if isinstance(route, Mapping) else payload_map
+            raw_candidates = route_map.get("candidates") or route_map.get("candidate_models")
+            if isinstance(raw_candidates, (list, tuple)):
+                candidates = [str(item) for item in raw_candidates[:20]]
+            chosen = str(route_map.get("chosen") or route_map.get("selected")
+                         or route_map.get("model") or route_map.get("selected_model") or "")
+            reason = str(route_map.get("why") or route_map.get("reason")
+                         or route_map.get("rule") or "")[:300]
+        elif name in {"security_decision_recorded", "permission_denied",
+                      "hook_triggered", "middleware_evaluated"}:
+            kind = "security_guardrail"
+            security = payload_map.get("security")
+            security_map = security if isinstance(security, Mapping) else payload_map
+            chosen = str(security_map.get("decision") or security_map.get("action")
+                         or ("deny" if name == "permission_denied" or security_map.get("blocked") else "allow"))
+            reason = str(security_map.get("reason") or payload_map.get("reason") or "")[:300]
+            decision = str(security_map.get("policy") or security_map.get("rule") or "")
+        elif name.startswith("approval") or name.startswith("user_input"):
+            kind = "hitl"
+            chosen = str(payload_map.get("decision") or payload_map.get("answered")
+                         or ("requested" if name.endswith("requested") else "resolved"))
+            reason = str(payload_map.get("reason") or payload_map.get("prompt") or "")[:300]
+            decision = str(payload_map.get("request_id") or "")
+        elif name == "acceptance_evaluated":
+            kind = "acceptance"
+            acceptance = payload_map.get("acceptance")
+            acceptance_map = acceptance if isinstance(acceptance, Mapping) else payload_map
+            chosen = "pass" if acceptance_map.get("passed") else str(
+                acceptance_map.get("status") or "fail")
+            reason = str(acceptance_map.get("reason") or "")[:300]
+        elif name == "plan_updated":
+            kind = "plan"
+            control = payload_map.get("plan_control")
+            control_map = control if isinstance(control, Mapping) else {}
+            chosen = str(control_map.get("mode") or "updated")
+            reason = str(payload_map.get("explanation") or "")[:300]
+            decision = str(control_map.get("approval") or "")
+        elif name == "recovery_decided":
+            kind = "recovery"
+            chosen = str(payload_map.get("strategy") or "")
+            reason = str(payload_map.get("reason") or "")[:300]
+            decision = str(payload_map.get("failure_class") or "")
+        elif name in {"context_compressed", "context_microcompacted"}:
+            kind = "compaction"
+            chosen = str(payload_map.get("strategy") or "microcompact")
+            reason = f"{payload_map.get('before_tokens', 0)}->{payload_map.get('after_tokens', 0)}"
+        elif name == "error_classified":
+            kind = "error_classification"
+            chosen = str(payload_map.get("classification") or payload_map.get("error_kind") or "")
+            reason = str(payload_map.get("reason") or "")[:300]
+        elif name == "memory_governance_changed":
+            kind = "memory_governance"
+            chosen = str(payload_map.get("action") or "")
+            reason = str(payload_map.get("reason") or "")[:300]
+        decisions.append({
+            "sequence": _seq(event),
+            "timestamp": _timestamp(event),
+            "kind": kind,
+            "decision_type": name,
+            "candidates": candidates,
+            "chosen": chosen,
+            "reason": reason,
+            "policy": decision,
+            "span_id": str(event.get("span_id") or ""),
+            "trace_id": str(event.get("trace_id") or ""),
+            "turn_id": str(event.get("turn_id") or ""),
+            "step": event.get("step", 0),
+        })
+    return {
+        "schema_version": 1,
+        "kind": "krelcode.decision_chain",
+        "run_id": run_id,
+        "decisions": decisions,
+        "count": len(decisions),
+        "view": view_metadata(
+            view_kind="derived", schema_version="decision-chain-v1",
+            source="observability_events", event_count=len(ordered),
+            event_cursor=_seq(ordered[-1]) if ordered else 0,
+            derived=True, lossy=False, filters={"run_id": run_id}),
     }

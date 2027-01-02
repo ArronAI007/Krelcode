@@ -17,7 +17,10 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, cast
 
 from .event_filters import filter_events as _filter_events
-from .failure_bundle import build_failure_bundle
+from .failure_bundle import (
+    build_decision_chain_report, build_failure_bundle,
+    build_failure_context_report, build_tool_chain_report,
+)
 from .event_filters import group_traces as _group_traces
 from .event_filters import trace_tree as _trace_tree
 from .event_filters import time_travel_fork, time_travel_replay, time_travel_report, time_travel_workspace_preview, time_travel_workspace_restore
@@ -191,18 +194,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(self._merged_run(parts[3]))
                 return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "events":
-                after = _query_int(query, "after", 0, 0, 2_000_000_000)
-                limit = _query_int(query, "limit", 10_000, 1, 50_000)
-                events = self.dashboard.store.read_events(
-                    parts[3], after=after, limit=limit)
-                events = _filter_events(events, query)
+                events = _filter_events(self.dashboard.store.read_events(
+                    parts[3], after=_query_int(query, "after", 0, 0, 2_000_000_000),
+                    limit=_query_int(query, "limit", 10_000, 1, 50_000)), query)
                 if _query_string(query, "format") == "jsonl":
-                    body = "".join(
-                        json.dumps(item, ensure_ascii=False, default=str) + "\n"
-                        for item in events).encode("utf-8")
-                    self._send_download(
-                        body, _export_name(parts[3], "", "events"),
-                        content_type="application/x-ndjson")
+                    body = "".join(json.dumps(item, ensure_ascii=False, default=str) + "\n" for item in events).encode("utf-8")
+                    self._send_download(body, _export_name(parts[3], "", "events"), content_type="application/x-ndjson")
                     return
                 self._send_json({"events": events})
                 return
@@ -229,25 +226,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"traces": traces})
                 return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "failure-bundle":
-                # 最小复现包：只含出错链路的事件 payload + 链路树
-                all_events = self.dashboard.store.read_events(
-                    parts[3], after=0, limit=50_000)
-                run_payload = self.dashboard.store.get_run(parts[3])
-                manifest = run_payload.get("manifest")
+                all_events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
+                manifest = self.dashboard.store.get_run(parts[3]).get("manifest")
                 bundle = build_failure_bundle(
-                    run_id=parts[3],
-                    events=all_events,
-                    manifest=(
-                        {str(key): value for key, value in manifest.items()}
-                        if isinstance(manifest, Mapping) else None),
-                    metrics=self.dashboard.store.metrics(parts[3]),
-                    extra_keys=self.dashboard.failure_bundle_keys,
-                )
-                body = json.dumps(
-                    bundle, ensure_ascii=False, indent=2, default=str
-                ).encode("utf-8")
-                self._send_download(
-                    body, _export_name(parts[3], "", "failure-bundle"))
+                    run_id=parts[3], events=all_events,
+                    manifest=({str(k): v for k, v in manifest.items()} if isinstance(manifest, Mapping) else None),
+                    metrics=self.dashboard.store.metrics(parts[3]), extra_keys=self.dashboard.failure_bundle_keys)
+                body = json.dumps(bundle, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+                self._send_download(body, _export_name(parts[3], "", "failure-bundle"))
+                return
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain"}:
+                events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
+                if parts[4] == "failure-context":
+                    payload = build_failure_context_report(events, run_id=parts[3], before=_query_int(query, "before", 40, 0, 500), after=_query_int(query, "after", 20, 0, 500))
+                elif parts[4] == "tool-chain":
+                    payload = build_tool_chain_report(events, run_id=parts[3])
+                else:
+                    payload = build_decision_chain_report(events, run_id=parts[3])
+                self._send_json(payload)
                 return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "traces":
                 # 按 trace 分组的链路摘要：前端用来做"只看这条 trace"

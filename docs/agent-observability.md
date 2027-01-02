@@ -381,6 +381,27 @@ Web UI **Time Travel** 页签和 CLI `/timeline` 提供基于录制事实的可�
   `POST .../time-travel/workspace-restore`；只读报告不修改历史或运行中任务，文件恢复必须
   显式 mode/force 且先生成 safety snapshot。
 
+### 只读视图契约与故障/决策/工具链投影
+
+WebUI 的所有只读投影都携带显式 `view` 元数据，避免把有损视图误当事实源：
+- `view_kind`: `canonical` / `derived` / `lossy`
+- `schema_version`、`source`、`canonical_source`、`authoritative`
+- `event_cursor`、`event_count`、`truncated`、`derived`、`lossy`、`filters`
+
+已覆盖 Semantic Trace、Execution Health、Span Health、Business Flow、Trace Diff、
+Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
+
+新增三个确定性只读投影：
+- **Failure Context**（`GET /api/v1/runs/{id}/failure-context?before=40&after=20`）：
+  定位首个失败事件，按 `span_id/parent_span_id` 重建因果祖先链，截取失败前后窗口，
+  对 payload 应用字段白名单/脱敏，返回 window/truncated 事实；Web UI **Failure Context**
+  页签展示摘要、因果链、窗口事件；
+- **Decision Chain**（`GET /api/v1/runs/{id}/decision-chain`）：把模型路由、
+  安全/审批/HITL、验收、Plan、恢复、压缩、错误分类等决策事件归一为
+  `kind/candidates/chosen/reason/policy/sequence/span_id`；
+- **Tool Chain**（`GET /api/v1/runs/{id}/tool-chain`）：按工具调用聚合参数摘要、
+  审批/安全决策、状态、错误、延迟、side-effect 事实，用于与 Failure Context 交叉定位。
+
 ### Memory 操作可观测性（第一类公民）
 
 Memory 的读、写、删除不依赖普通日志，而是进入独立的

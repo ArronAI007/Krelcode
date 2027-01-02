@@ -396,6 +396,7 @@ class ExecutionHealthReport:
             ),
             "efficiency": self.efficiency.to_dict(),
             "metadata": dict(self.metadata),
+            "view": {"view_kind": "derived", "schema_version": "execution-health-v1", "source": "agent_semantic_trace", "canonical_source": "observability_events", "derived": True, "lossy": False, "authoritative": False, "truncated": False, "event_cursor": 0, "event_count": self.span_count, "filters": {}},
         }
 
 
