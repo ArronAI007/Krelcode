@@ -53,6 +53,7 @@ from .confidence_gate import enforce_confidence_gates
 from .loop_state import AgentLoopStateMachine
 from .loop_control import filter_final_output
 from ..model.model_turn import finish_reason_failure
+from .verification_chain import maybe_run_l2_verification, run_step_fact_grounding
 from .progress import (
     ProgressMonitor,
     StepBoundaryAction,
@@ -204,8 +205,10 @@ class TurnLoopRunner:
         if not await enforce_confidence_gates(self, ("task_classification",), step=step): return None
         llm_turn = await self._step_model(step, budget_host)
         assistant = llm_turn.message
-        output_recovery = (self.progress.observe_assistant_output(step=step, text=assistant.content or "")
-                           if assistant.content else None)
+        fact_report = await run_step_fact_grounding(self.host, step=step, turn_id=self.turn_id, assistant_text=assistant.content or "")
+        if fact_report.blocking: await self._fail(LoopTerminationReason.REVIEW_REQUIRED, fact_report.block_reason, source="fact_grounding"); return None
+        await maybe_run_l2_verification(self.host, self, step=step, turn_id=self.turn_id, assistant=assistant, fact_report=fact_report)
+        output_recovery = self.progress.observe_assistant_output(step=step, text=assistant.content or "") if assistant.content else None
         if output_recovery is not None: await self._handle_recovery(output_recovery)
         if not assistant.tool_calls:
             if not await enforce_confidence_gates(self, ("model_response", "plan"), step=step, llm_turn=llm_turn): return None

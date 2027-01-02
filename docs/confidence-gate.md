@@ -43,6 +43,8 @@ memory_candidate = 0.70
 assessment（`calibrated=false`，high=0.90/medium=0.65/low=0.30）。
 
 生产组合根还会注入 `core/confidence.py::assess_semantic_node`：覆盖 `model_response`
+（并消费 `fact.grounding` 的 missing/opposed/high-risk 计数：证据缺失/反对将分数封顶在
+0.68 触发 review/fallback；不可逆操作声明缺证据由 fact grounding 直接 fail-closed）、
 （空响应/不确定措辞降分）、`plan`（blocked 节点降分，不存在计划时返回 None 跳过）、
 `tool_selection`（未知/未加载工具降分）与 `tool_arguments`（JSON/Schema 校验错误降分），
 输出 `method=deterministic-calibrated-v1`、`calibrated=true`；不适用的节点返回 None，
@@ -81,6 +83,22 @@ assessment（`calibrated=false`，high=0.90/medium=0.65/low=0.30）。
 4. **可注入评估器**：`AgentLoop.confidence_assessor(node, context)` 可返回单个
    mapping 或列表；`AgentLoop.confidence_gate_config` 由组合根从
    `[confidence_gate]` 注入。
+
+### L1 事实接地与 L2 按需验证
+
+每个 step 在模型输出后会运行确定性 `fact.grounding`（`replay/verification.py`）：
+从回答中提取 `file_path / symbol / command / test / exit_code / memory_freshness` 等
+`FactClaim`，对照工作区文件/符号、历史工具结果（命令、exit code、测试证据）与 Memory
+freshness/TTL 生成 `ClaimEvidence`（support/oppose/missing + 证据 ID），并以内容无关
+`Observation(kind="fact.grounding")` 记录。非不可逆声明证据不足只降低 `model_response`
+置信度并触发 review/fallback；显式 `metadata.irreversible=true` 的高风险声明缺证据时
+直接以 `REVIEW_REQUIRED` 阻断。
+
+L2 独立校验通过 `replay/verification_chain.py::maybe_run_l2_verification` 按需触发：
+仅在高风险/不可逆、声明冲突（opposed）、低置信度或长链检查点（每 8 步）运行，单 turn
+硬预算最多 2 次；结果写 `Observation(kind="verification.l2")` 且始终
+`advisory_only=true / authoritative=false / blocking=false`，不能覆盖确定性控制或 L3
+完成阶段 acceptance/verifier 的最终裁决。
 
 ### 阻断后的处理
 

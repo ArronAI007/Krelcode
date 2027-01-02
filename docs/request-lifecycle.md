@@ -79,7 +79,7 @@ Runtime          LocalTaskRuntime（排队/租约/fencing/检查点/恢复）· 
 | model | `model_turn.py`、`gateway_route_turn.py`、`routing/` | 一次模型调用 + 流式事件 + 路由证据 |
 | act | `tool_turn.py`、`approval_runtime.py`、`side_effect_runtime.py` | 校验 → 审批 → 执行；只读并发、写串行 |
 | observe | `tool_result_application.py`、`tool_result_redaction.py`、`tool_result_metadata.py` | 脱敏、大输出落盘、回填历史、microcompact |
-| verify | `acceptance*.py`、`verification*.py` | 无 tool_calls 时进入验收；未通过则继续下一步 |
+| verify | `acceptance*.py`、`verification*.py`、`verification_chain.py` | 每个 step 先做确定性 L1 `fact.grounding`；高风险声明/冲突/低置信度/长链检查点按需 L2 非权威校验；完成阶段 L3 acceptance/verifier 做最终权威裁决 |
 
 每个阶段前后都有 `ExtensionLifecyclePoint`（`MODEL_BEFORE/AFTER`、`ACTION_BEFORE`、`STATE_COMMIT`、`VERIFY_BEFORE` …），扩展可以短路并给出终止原因。`ProgressMonitor` 在停滞/重复失败时给出恢复决策。
 

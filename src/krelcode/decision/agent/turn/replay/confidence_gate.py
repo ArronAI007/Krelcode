@@ -183,6 +183,17 @@ async def _assess_node(
                 "name": tool_name,
                 "arguments": arguments,
             }
+        fact_report = getattr(host, "_last_fact_grounding", None)
+        verifications = tuple(
+            getattr(fact_report, "verifications", ()) or ())
+        context["fact_claims_total"] = len(verifications)
+        context["fact_claims_missing"] = sum(
+            1 for item in verifications if bool(getattr(item, "missing", False)))
+        context["fact_claims_opposed"] = sum(
+            1 for item in verifications if bool(getattr(item, "opposed", False)))
+        context["fact_claims_high_risk_missing"] = sum(
+            1 for item in verifications
+            if bool(getattr(item, "blocking", False)))
         try:
             raw = assessor(node, context)
             if inspect.isawaitable(raw):

@@ -430,6 +430,7 @@ def _repeated_error_signature(
         _error_signature(item)
         for item in observations
         if ObservationStatus(item.status) is ObservationStatus.ERROR
+        and item.kind not in {"verification.l2", "fact.grounding"}
     ]
     if not signatures:
         return ""

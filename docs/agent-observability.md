@@ -755,6 +755,8 @@ Memory 的读、写、删除不依赖普通日志，而是进入独立的
   `krelcode.memory.health.retrieval_relevance`（outcome）、
   `krelcode.memory.health.consistency_conflicts`（scope）与
   `krelcode.memory.health.audit_snapshots`（outcome）；由
+  同时记录内容无关的 `fact.grounding` / `verification.l2` Observation：前者带
+  claim/evidence/stance ID 与计数，后者只记录触发原因、预算和非权威状态；
   `ObservabilitySink.record_memory_operation` 经 ledger recorder callback 发射）；
 - OTel 导出在 `MEMORY` span 上附加 `krelcode.memory.source/confidence/ttl_seconds/
   valid_to/expires_at/read_kind/result_count/deletion.*` 等内容无关属性；

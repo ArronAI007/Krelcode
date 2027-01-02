@@ -170,6 +170,183 @@ class VerificationResult:
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
 
+class FactClaimType(str, Enum):
+    FILE_PATH = "file_path"
+    SYMBOL = "symbol"
+    COMMAND = "command"
+    COMMAND_RESULT = "command_result"
+    TEST = "test"
+    EXIT_CODE = "exit_code"
+    MEMORY_FRESHNESS = "memory_freshness"
+    TOOL_RESULT = "tool_result"
+    STATEMENT = "statement"
+
+
+class ClaimEvidenceStance(str, Enum):
+    SUPPORT = "support"
+    OPPOSE = "oppose"
+    MISSING = "missing"
+
+
+@dataclass(frozen=True)
+class FactClaim:
+    """One deterministic, content-light factual claim to be cross-checked."""
+
+    claim_id: str
+    claim_type: FactClaimType | str
+    entities: Tuple[str, ...] = ()
+    evidence_ids: Tuple[str, ...] = ()
+    statement_digest: str = ""
+    high_risk: bool = False
+    source: str = "assistant"
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "claim_id", str(self.claim_id or "").strip())
+        if not self.claim_id:
+            raise ValueError("FactClaim.claim_id 不能为空")
+        object.__setattr__(
+            self, "claim_type", FactClaimType(self.claim_type))
+        object.__setattr__(
+            self, "entities",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.entities
+                if str(item).strip())),
+        )
+        object.__setattr__(
+            self, "evidence_ids",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.evidence_ids
+                if str(item).strip())),
+        )
+        object.__setattr__(
+            self, "statement_digest", str(self.statement_digest or "").strip())
+        object.__setattr__(self, "high_risk", bool(self.high_risk))
+        object.__setattr__(
+            self, "source", str(self.source or "assistant").strip())
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "claim_id": self.claim_id,
+            "claim_type": FactClaimType(self.claim_type).value,
+            "entities": list(self.entities),
+            "evidence_ids": list(self.evidence_ids),
+            "statement_digest": self.statement_digest,
+            "high_risk": self.high_risk,
+            "source": self.source,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class ClaimEvidence:
+    """Evidence verdict for one FactClaim: support / oppose / missing IDs."""
+
+    claim_id: str
+    stance: ClaimEvidenceStance | str
+    evidence_ids: Tuple[str, ...] = ()
+    support_ids: Tuple[str, ...] = ()
+    oppose_ids: Tuple[str, ...] = ()
+    missing_ids: Tuple[str, ...] = ()
+    reason: str = ""
+    check_kind: str = "deterministic"
+    high_risk: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "claim_id", str(self.claim_id or "").strip())
+        if not self.claim_id:
+            raise ValueError("ClaimEvidence.claim_id 不能为空")
+        object.__setattr__(self, "stance", ClaimEvidenceStance(self.stance))
+        for name in ("evidence_ids", "support_ids", "oppose_ids", "missing_ids"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip() for item in getattr(self, name)
+                    if str(item).strip())),
+            )
+        cited = tuple(dict.fromkeys((
+            *self.evidence_ids, *self.support_ids,
+            *self.oppose_ids, *self.missing_ids,
+        )))
+        object.__setattr__(self, "evidence_ids", cited)
+        object.__setattr__(self, "reason", str(self.reason or "").strip())
+        object.__setattr__(
+            self, "check_kind", str(self.check_kind or "deterministic").strip())
+        object.__setattr__(self, "high_risk", bool(self.high_risk))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "claim_id": self.claim_id,
+            "stance": ClaimEvidenceStance(self.stance).value,
+            "evidence_ids": list(self.evidence_ids),
+            "support_ids": list(self.support_ids),
+            "oppose_ids": list(self.oppose_ids),
+            "missing_ids": list(self.missing_ids),
+            "reason": self.reason,
+            "check_kind": self.check_kind,
+            "high_risk": self.high_risk,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class FactClaimVerification:
+    """Combined claim + deterministic evidence verdict."""
+
+    claim: FactClaim
+    evidence: ClaimEvidence
+
+    @property
+    def stance(self) -> ClaimEvidenceStance:
+        return ClaimEvidenceStance(self.evidence.stance)
+
+    @property
+    def supported(self) -> bool:
+        return self.stance is ClaimEvidenceStance.SUPPORT
+
+    @property
+    def opposed(self) -> bool:
+        return self.stance is ClaimEvidenceStance.OPPOSE
+
+    @property
+    def missing(self) -> bool:
+        return self.stance is ClaimEvidenceStance.MISSING
+
+    @property
+    def high_risk(self) -> bool:
+        return bool(self.claim.high_risk or self.evidence.high_risk)
+
+    @property
+    def irreversible(self) -> bool:
+        return bool(self.claim.metadata.get("irreversible"))
+
+    @property
+    def blocking(self) -> bool:
+        return self.irreversible and not self.supported
+
+    @property
+    def needs_review(self) -> bool:
+        return not self.supported
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "claim": self.claim.to_dict(),
+            "evidence": self.evidence.to_dict(),
+            "supported": self.supported,
+            "opposed": self.opposed,
+            "missing": self.missing,
+            "high_risk": self.high_risk,
+            "blocking": self.blocking,
+            "needs_review": self.needs_review,
+        }
+
+
 class VerifierPort(Protocol):
     async def verify(
         self,
@@ -178,6 +355,11 @@ class VerifierPort(Protocol):
 
 
 __all__ = [
+    "ClaimEvidence",
+    "ClaimEvidenceStance",
+    "FactClaim",
+    "FactClaimType",
+    "FactClaimVerification",
     "VerificationLevel",
     "VerificationPolicy",
     "VerificationRequest",

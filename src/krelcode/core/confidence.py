@@ -177,6 +177,16 @@ def assess_semantic_node(
                 score += 0.03
             if len(content) < 8:
                 score = min(score, 0.82)
+            fact_high_risk = _context_int(
+                context, "fact_claims_high_risk_missing")
+            fact_missing = _context_int(context, "fact_claims_missing")
+            fact_opposed = _context_int(context, "fact_claims_opposed")
+            if fact_high_risk:
+                score = min(score, 0.35)
+                reason = "high-risk claim lacks supporting evidence"
+            elif fact_missing or fact_opposed:
+                score = min(score, 0.68)
+                reason = "fact claims missing or opposed by evidence"
         return ConfidenceAssessment(
             node=name,
             score=max(0.0, min(1.0, score)),
@@ -263,7 +273,7 @@ def assess_semantic_node(
         elif _context_int(context, "validation_error_count") > 0:
             score, reason = 0.35, "arguments fail JSON schema validation"
         else:
-            score, reason = 0.92, "arguments satisfy tool schema"
+            score, reason = 0.97, "arguments satisfy tool schema"
             if _context_int(context, "argument_count") > 32:
                 score -= 0.05
                 reason = "large argument payload"
