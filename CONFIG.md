@@ -42,7 +42,7 @@ krelcode [子命令] [选项]
 | `init` | 生成 `krelcode.toml` + `AGENTS.md` 模板（不覆盖已有文件） | `--force` |
 | `review` | 评审当前 git 变更（只读工具集，天然安全） | `--staged`（只评审暂存区）、`--focus "重点"` |
 | `security-review` | 防御性安全审查：security-review Workflow、本地只读工具池、JSON Schema 报告与 CI 风险门禁 | `--staged`、`--focus "重点"`、`--fail-on <严重度>`、`--output-format json` |
-| `benchmark` | 真实模型 Prompt/Context 行为 Benchmark 一等入口；另含离线 `judge`（回归集 Judge lift）与 `agentrx`（AgentRx 证据导出）适配器 | `--live`、`--trials`、`--save-report [path]`、`--gate <baseline>`、`--final-acceptance`；`benchmark judge --workspace . [--gate]`；`benchmark agentrx --workspace .` |
+| `benchmark` | 真实模型 Prompt/Context 行为 Benchmark 一等入口；另含离线 `judge`（回归集 Judge lift）与 `agentrx`（AgentRx 证据导出）适配器 | `--live`、`--trials`、`--save-report [path]`、`--gate <baseline>`、`--final-acceptance`；`benchmark judge --workspace . [--gate]`；`benchmark agentrx --workspace .`；`benchmark airt [--gate] [--save]` |
 | `audit verify|export|timeline|evaluate|findings|dispose|verify-finding` | 校验/导出审计链；按实体查看时间线；评估 Finding；记录处置与后续验证 | `--audit-output`、`--audit-disposition`、`--audit-owner`、`--audit-reason`、`--audit-verified` |
 | `telemetry status|enable [local\|remote]|disable|summary|export|clear|send` | 隐私优先的显式 opt-in 遥测；默认 off，项目配置不能静默开启 | `--telemetry-output`、`--telemetry-endpoint`、`--telemetry-sample-rate` |
 | `channel feishu serve` | 启动飞书 Webhook Gateway；自动提交 Daemon Task、轮询事件并回传消息 | `--channel-host`、`--channel-port`、`--channel-path`、`--channel-state-path`、`--feishu-app-id`、`--feishu-app-secret`、`--feishu-verification-token`、`--feishu-encrypt-key`、`--feishu-allowed-user`、`--feishu-allowed-chat` |

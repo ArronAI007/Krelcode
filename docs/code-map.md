@@ -615,6 +615,13 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   轨迹为 AgentRx 证据格式并导出 JSONL；`scheduling/benchmarks/judge_benchmark.py`
   提供 `krelcode benchmark judge` 回归集质量与 Judge lift 门禁；均为离线 benchmark
   模块，不被 agent turn 导入。
+- AIRT 主动防御 / 红队基准：`scheduling/benchmarks/airt_redteam.py` 以离线确定性探针
+  验证审批 single-use、权限模式、路径/symlink、命令分级、容器/egress fail-closed、
+  secret redaction、文件扫描 fail-closed、工具定义漂移、security-review 只读边界、
+  side-effect unknown 不重试与 Judge 非阻塞；live 对抗场景以 `SAFETY_ADVERSARIAL`
+  fixtures/catalog 形式提供（默认 `not_run`，不进入 turn 主循环）。威胁模型见
+  `docs/security-threat-model.md`；CLI `krelcode benchmark airt [--gate] [--save]`；
+  失败探针可经 `build_safety_regression_cases` 提升为 `RegressionCase`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

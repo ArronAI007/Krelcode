@@ -337,6 +337,7 @@ krelcode review --focus "并发安全"
 krelcode security-review
 krelcode security-review --staged --focus "authentication"
 krelcode security-review --output-format json --fail-on high
+krelcode benchmark airt --gate        # 离线 AIRT 主动防御探针（默认不修改 workspace）
 ```
 
 ### SDK 与自动化
@@ -793,6 +794,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [Memory 技术架构](docs/memory-architecture.md)
 - [小红书版：Krelcode Memory 架构（科普简化版）](docs/xiaohongshu-memory-architecture.md)
 - [Agent 可观测性与 Live Timeline / Trace Tree](docs/agent-observability.md)
+- [安全威胁模型与 AIRT 红队基准](docs/security-threat-model.md)
 - [Web 观测台（面板 / trace / 导出）](docs/webui-observability.md)
 - [Agent 审计与 Finding](docs/agent-audit.md)
 - [开源 Agent Memory 全景调研](docs/agent-memory-landscape.md)
