@@ -692,3 +692,106 @@ def build_session_evolution_checks(session_id: str, runs: Sequence[Mapping[str, 
               "goal_drift": drift_check, "cumulative_errors": error_check}
     verdict, coverage = _sess_overall(checks)
     return {"session_id": session_id, "checks": checks, "verdict": verdict, "coverage": coverage}
+
+
+def aggregate_judge_reports(
+    run_id: str,
+    reports: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    """Aggregate multi-provider Judge reports into consensus/disputed findings."""
+    valid = [report for report in reports if isinstance(report, Mapping)]
+    provider_count = len(valid)
+    threshold = max(1, (provider_count // 2) + 1)
+    finding_groups: dict[tuple[str, int, str], dict[str, Any]] = {}
+    root_groups: dict[tuple[str, int], dict[str, Any]] = {}
+    providers: list[str] = []
+    for report in valid:
+        provider = str(report.get("provider") or "provider")
+        providers.append(provider)
+        raw_findings = report.get("findings")
+        findings_items = raw_findings if isinstance(raw_findings, list) else []
+        for finding in findings_items:
+            if not isinstance(finding, Mapping):
+                continue
+            mode = str(finding.get("mode") or "")
+            if not mode:
+                continue
+            seq = int(str(finding.get("sequence") or 0) or 0)
+            key = (mode, seq, str(finding.get("span_id") or ""))
+            group = finding_groups.setdefault(key, {
+                "mode": mode, "sequence": seq, "span_id": str(finding.get("span_id") or ""),
+                "providers": set(), "confidences": [], "evidence_refs": set(), "rationales": []})
+            group["providers"].add(provider) 
+            try:
+                conf = max(0.0, min(1.0, float(str(finding.get("confidence", 0.5)))))
+            except ValueError:
+                conf = 0.5
+            group["confidences"].append(conf) 
+            refs = finding.get("evidence_refs")
+            if isinstance(refs, list):
+                group["evidence_refs"].update(str(ref) for ref in refs) 
+            rationale = str(finding.get("rationale") or "")
+            if rationale:
+                group["rationales"].append(rationale[:300]) 
+        raw_ranked = report.get("ranked_root_causes")
+        ranked_items = raw_ranked if isinstance(raw_ranked, list) else []
+        for item in ranked_items:
+            if not isinstance(item, Mapping):
+                continue
+            mode = str(item.get("mode") or "")
+            if not mode:
+                continue
+            seq = int(str(item.get("sequence") or 0) or 0)
+            group = root_groups.setdefault((mode, seq), {
+                "mode": mode, "sequence": seq, "providers": set(),
+                "confidence": [], "evidence_refs": set(), "reasons": []})
+            group["providers"].add(provider) 
+            try:
+                conf = max(0.0, min(1.0, float(str(item.get("confidence", 0.5)))))
+            except ValueError:
+                conf = 0.5
+            group["confidence"].append(conf) 
+            refs = item.get("evidence_refs")
+            if isinstance(refs, list):
+                group["evidence_refs"].update(str(ref) for ref in refs) 
+            reason = str(item.get("reason") or "")
+            if reason:
+                group["reasons"].append(reason[:300]) 
+    consensus: list[dict[str, object]] = []
+    disputed: list[dict[str, object]] = []
+    for group in finding_groups.values():
+        prov = group["providers"]; confs = group["confidences"]
+        entry = {
+            "mode": group["mode"], "sequence": group["sequence"], "span_id": group["span_id"],
+            "providers": sorted(prov), "agreement": round(len(prov) / provider_count, 3) if provider_count else 0.0,
+            "avg_confidence": round(sum(confs) / len(confs), 3) if confs else 0.0,
+            "evidence_refs": sorted(group["evidence_refs"]),
+            "rationales": list(group["rationales"])[:3],
+            "authoritative": False, "derived": True,
+        }
+        (consensus if len(prov) >= threshold else disputed).append(entry)
+    ranked: list[dict[str, object]] = []
+    for group in root_groups.values():
+        prov = group["providers"]; confs = group["confidence"]
+        ranked.append({
+            "mode": group["mode"], "sequence": group["sequence"],
+            "providers": sorted(prov), "agreement": round(len(prov) / provider_count, 3) if provider_count else 0.0,
+            "avg_confidence": round(sum(confs) / len(confs), 3) if confs else 0.0,
+            "evidence_refs": sorted(group["evidence_refs"]), "reasons": list(group["reasons"])[:3],
+        })
+    ranked.sort(key=lambda item: (-float(str(item.get("agreement") or 0)), -float(str(item.get("avg_confidence") or 0))))
+    return {
+        "schema": "multi-judge-consensus-v1", "run_id": run_id,
+        "provider_count": provider_count, "providers": sorted(set(providers)),
+        "consensus_threshold": threshold,
+        "consensus_findings": sorted(consensus, key=lambda x: (-float(str(x.get("agreement") or 0)), int(str(x.get("sequence") or 0)))),
+        "disputed_findings": disputed,
+        "ranked_root_causes": ranked[:20],
+        "unanimous": bool(provider_count > 0 and not disputed),
+        "provenance": {"authoritative": False, "derived": True, "lossy": True, "synthesized": True},
+        "view": {"view_kind": "derived", "schema_version": "multi-judge-consensus-v1",
+                 "source": "multi_judge_aggregation", "canonical_source": "observability_events",
+                 "derived": True, "lossy": True, "authoritative": False,
+                 "truncated": False, "event_cursor": 0, "event_count": provider_count,
+                 "filters": {"run_id": run_id}},
+    }

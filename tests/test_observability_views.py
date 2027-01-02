@@ -1220,6 +1220,10 @@ def test_diagnosis_judge_evidence_grounding_cache_budget(tmp_path: Path) -> None
     default_result = rubric.judge_run("run-views", events, diagnosis=diagnosis)
     assert default_result["provider"] == "rubric-v1"
     assert all(item["evidence_refs"] for item in default_result["findings"])
+    assert "proposed_constraints" in default_result
+    assert "rejected_constraints" in default_result
+    proposed = {item["constraint_id"]: item for item in default_result["proposed_constraints"]}
+    assert proposed["judge.no-terminal-failure"]["verdict"] == "violated"
 
 
 def test_failure_diagnosis_judge_http_action(tmp_path: Path) -> None:
@@ -1367,3 +1371,50 @@ def test_judge_calibration_http_action(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def test_multi_judge_consensus_aggregation() -> None:
+    from krelcode.state.session.checkpoint import aggregate_judge_reports
+
+    reports = [
+        {"provider": "judge-a", "findings": [
+            {"mode": "reasoning_action_mismatch", "sequence": 7, "span_id": "s7",
+             "confidence": 0.9, "evidence_refs": ["seq:7"], "rationale": "a"},
+            {"mode": "goal_drift", "sequence": 9, "span_id": "s9",
+             "confidence": 0.6, "evidence_refs": ["seq:9"], "rationale": "a"},
+        ], "ranked_root_causes": [
+            {"mode": "reasoning_action_mismatch", "sequence": 7,
+             "confidence": 0.85, "evidence_refs": ["seq:7"], "reason": "root a"},
+        ]},
+        {"provider": "judge-b", "findings": [
+            {"mode": "reasoning_action_mismatch", "sequence": 7, "span_id": "s7",
+             "confidence": 0.7, "evidence_refs": ["seq:7", "span:s7"], "rationale": "b"},
+        ], "ranked_root_causes": [
+            {"mode": "reasoning_action_mismatch", "sequence": 7,
+             "confidence": 0.75, "evidence_refs": ["seq:7"], "reason": "root b"},
+        ]},
+        {"provider": "judge-c", "findings": [
+            {"mode": "prompt_context", "sequence": 3, "span_id": "s3",
+             "confidence": 0.5, "evidence_refs": ["seq:3"], "rationale": "c"},
+        ], "ranked_root_causes": []},
+    ]
+    report = aggregate_judge_reports("run-views", reports)
+    assert report["schema"] == "multi-judge-consensus-v1"
+    assert report["provider_count"] == 3
+    assert report["providers"] == ["judge-a", "judge-b", "judge-c"]
+    assert report["consensus_threshold"] == 2
+    assert report["unanimous"] is False
+    assert report["provenance"]["authoritative"] is False
+    assert report["view"]["view_kind"] == "derived"
+    consensus = report["consensus_findings"]
+    assert len(consensus) == 1
+    assert consensus[0]["mode"] == "reasoning_action_mismatch"
+    assert consensus[0]["providers"] == ["judge-a", "judge-b"]
+    assert consensus[0]["agreement"] == round(2 / 3, 3)
+    assert consensus[0]["avg_confidence"] == 0.8
+    assert consensus[0]["evidence_refs"] == ["seq:7", "span:s7"]
+    disputed = report["disputed_findings"]
+    assert {item["mode"] for item in disputed} == {"goal_drift", "prompt_context"}
+    ranked = report["ranked_root_causes"]
+    assert ranked[0]["mode"] == "reasoning_action_mismatch"
+    assert ranked[0]["agreement"] == round(2 / 3, 3)

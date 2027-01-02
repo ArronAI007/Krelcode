@@ -525,20 +525,14 @@ class WorkspaceCheckpointRecorder:
 
 
 # -- Optional evidence-grounded LLM-as-a-Judge diagnosis enhancement -------------------
-
 class JudgeError(RuntimeError):
     """LLM Judge request/validation error (visible, non-authoritative)."""
-
     def __init__(self, message: str, *, code: str = "judge_error") -> None:
         super().__init__(message)
         self.code = code
-
-
 class RubricJudgeProvider:
     """Deterministic offline fallback; never calls a model or network."""
-
     name = "rubric-v1"
-
     def judge(self, packet: Mapping[str, object]) -> Mapping[str, object]:
         diagnosis = packet.get("diagnosis")
         report = diagnosis if isinstance(diagnosis, Mapping) else {}
@@ -582,16 +576,18 @@ class RubricJudgeProvider:
                 "evidence_refs": list(item.get("evidence") or []),
                 "reason": str(item.get("detail") or item.get("suggestion") or ""),
             })
-        return {"findings": findings[:20], "ranked_root_causes": ranked[:12]}
-
-
+        proposed: list[dict[str, object]] = []
+        critical = report.get("critical") if isinstance(report, Mapping) else None
+        if isinstance(critical, Mapping) and critical.get("mode"):
+            proposed.append({"constraint_id": "judge.no-terminal-failure",
+                             "kind": "event_absent", "event_name": "run_failed"})
+        return {"findings": findings[:20], "ranked_root_causes": ranked[:12],
+                "proposed_constraints": proposed}
 class DiagnosisJudgeService:
     """Evidence-grounded, cached, budgeted advisory judge over diagnosis data.
-
     The judge never mutates events, never changes authoritative verdicts and
     rejects findings without valid evidence references.
     """
-
     PROMPT_VERSION = "judge-v1"
     ALLOWED_MODES = frozenset({
         "reasoning_action_mismatch", "premature_termination", "repeated_tool_loop",
@@ -602,7 +598,6 @@ class DiagnosisJudgeService:
         "side_effect.safety", "acceptance.contract", "plan.progress",
         "run.terminal", "root_cause", "constraint",
     })
-
     def __init__(
         self,
         workspace_root: Path,
@@ -623,18 +618,15 @@ class DiagnosisJudgeService:
         self.redactor = redactor
         self.cache_root = self.layout.observability / "judgements"
         self.budget_root = self.cache_root / "budget"
-
     @staticmethod
     def _safe(value: str) -> str:
         safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
         return safe.strip(".") or "run"
-
     @staticmethod
     def _digest(value: object) -> str:
         return hashlib.sha256(json.dumps(
             value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
             default=str).encode("utf-8")).hexdigest()
-
     def _evidence(self, run_id: str, events: Sequence[Mapping[str, object]],
                   diagnosis: Mapping[str, object]) -> tuple[dict[str, object], set[str], dict[int, str]]:
         ordered = sorted((dict(e) for e in events if isinstance(e, Mapping)),
@@ -677,7 +669,6 @@ class DiagnosisJudgeService:
             "diagnosis": summary,
             "event_samples": samples[-50:],
         }, valid_refs, seq_to_span
-
     def _validate_findings(
         self,
         raw: object,
@@ -731,7 +722,6 @@ class DiagnosisJudgeService:
                 "reason": str(item.get("reason") or "")[:300],
             })
         return findings, ranked, rejected
-
     def judge_run(
         self,
         run_id: str,
@@ -774,10 +764,17 @@ class DiagnosisJudgeService:
         except Exception as exc:
             raise JudgeError(f"judge provider 失败: {type(exc).__name__}: {exc}", code="judge_provider_error") from exc
         findings, ranked, rejected = self._validate_findings(raw, valid_refs, seq_to_span)
+        raw_map = raw if isinstance(raw, Mapping) else {}
+        raw_constraints = raw_map.get("proposed_constraints")
+        proposal_list = [item for item in raw_constraints if isinstance(item, Mapping)] if isinstance(raw_constraints, list) else []
+        from .task_recovery import validate_judge_constraints
+        constraint_validation = validate_judge_constraints(proposal_list, events)
         result = {
             "schema": "diagnosis-judge-v1", "run_id": run_id, "provider": self.provider_name,
             "prompt_version": self.PROMPT_VERSION, "source_digest": source_digest,
             "findings": findings, "ranked_root_causes": ranked, "rejected_findings": rejected,
+            "proposed_constraints": constraint_validation["results"],
+            "rejected_constraints": constraint_validation["rejected_constraints"],
             "cached": False, "generated_at": now,
             "provenance": {"authoritative": False, "derived": True, "lossy": True,
                            "synthesized": True, "provider": self.provider_name,

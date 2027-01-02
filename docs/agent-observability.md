@@ -617,6 +617,19 @@ Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标�
 - Web UI Failure Context Diagnosis 区块提供“生成修复计划”、候选 Run 选择和
   “验证候选 Run”，展示 validation_status / fix_validated / before-after deltas。
 
+### Judge 多模型一致性与自动约束验证
+
+- `DiagnosisJudgeService` 现在会解析 provider 返回的 `proposed_constraints`，并自动调用
+  `validate_judge_constraints` 对当前事件做确定性校验，结果写入 judge 报告的
+  `proposed_constraints` / `rejected_constraints`；默认 Rubric provider 在发现 critical
+  时提议 `event_absent:run_failed` 作为示例约束，verdict 仍由确定性 validator 决定；
+- 多 Judge 一致性：`state/session/checkpoint.py::aggregate_judge_reports(run_id, reports)`
+  聚合多 provider 结果，按 `(mode, sequence, span_id)` 投票，输出
+  `multi-judge-consensus-v1`：`provider_count/providers`、majority threshold、
+  `consensus_findings`（agreement/avg_confidence/evidence 合并）、
+  `disputed_findings`、`ranked_root_causes`、`unanimous`；所有结果仍为
+  derived/non-authoritative，不修改确定性诊断与安全判定。
+
 ### Judge 校准评测与提议约束的确定性验证
 
 - **Judge 校准**：`state/session/task_recovery.py::evaluate_judge_predictions(cases, predictions)`

@@ -602,6 +602,9 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   计算校准指标；`validate_judge_constraints` 对 Judge 提议约束做确定性事件校验；
   HTTP failure-diagnosis action=judge_calibration / validate_judge_constraints；
   Web UI Judge 结果与 Diagnosis rows 的 `judge-finding` 高亮。
+- Judge 约束自动校验与多模型聚合：`controller.py::DiagnosisJudgeService.judge_run`
+  自动验证 `proposed_constraints`；`checkpoint.py::aggregate_judge_reports` 聚合
+  多 provider findings 为 consensus/disputed/ranked 结果（multi-judge-consensus-v1）。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)
