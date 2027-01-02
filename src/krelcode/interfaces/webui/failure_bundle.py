@@ -548,6 +548,7 @@ def build_decision_chain_report(
         "hook_triggered", "middleware_evaluated", "acceptance_evaluated",
         "plan_updated", "recovery_decided", "context_compressed",
         "context_microcompacted", "error_classified", "memory_governance_changed",
+        "decision_recorded",
     }
     decisions: list[dict[str, object]] = []
     for event in ordered:
@@ -561,7 +562,15 @@ def build_decision_chain_report(
         chosen = ""
         reason = ""
         decision = ""
-        if name == "model_route_selected":
+        if name == "decision_recorded":
+            kind = str(payload_map.get("decision_kind") or payload_map.get("kind") or "decision")
+            raw_candidates = payload_map.get("candidates")
+            if isinstance(raw_candidates, (list, tuple)):
+                candidates = [str(item) for item in raw_candidates[:20]]
+            chosen = str(payload_map.get("chosen") or "")
+            reason = str(payload_map.get("reason") or "")[:300]
+            decision = str(payload_map.get("policy") or payload_map.get("decision_id") or "")
+        elif name == "model_route_selected":
             kind = "model_route"
             route = payload_map.get("model_route")
             route_map = route if isinstance(route, Mapping) else payload_map

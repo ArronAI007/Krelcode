@@ -2,6 +2,7 @@
 
 
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Mapping, Optional, Tuple
 from .context_usage import ContextUsageSnapshot
 
@@ -294,6 +295,35 @@ class ResourcePressureDecided(AgentEvent):
     requires_user: bool = False
     stop: bool = False
     metadata: Mapping[str, object] = field(default_factory=dict)
+
+@dataclass(frozen=True)
+class DecisionRecorded(AgentEvent):
+    """Explicit, content-light decision fact for routing/governance/acceptance."""
+
+    decision_id: str = ""
+    kind: str = ""
+    candidates: Tuple[str, ...] = ()
+    chosen: str = ""
+    reason: str = ""
+    policy: str = ""
+    evidence_digest: str = ""
+    actor: str = ""
+    turn_id: str = ""
+    step: int = 0
+    session_id: str = ""
+    task_id: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "decision_id", str(self.decision_id or "").strip())
+        object.__setattr__(self, "kind", str(self.kind or "").strip())
+        object.__setattr__(self, "chosen", str(self.chosen or "").strip())
+        object.__setattr__(self, "reason", str(self.reason or "")[:500])
+        object.__setattr__(self, "policy", str(self.policy or "").strip())
+        object.__setattr__(self, "evidence_digest", str(self.evidence_digest or "").strip())
+        object.__setattr__(self, "actor", str(self.actor or "").strip())
+        object.__setattr__(self, "candidates", tuple(dict.fromkeys(str(item) for item in self.candidates if str(item).strip())))
+        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+
 
 # Compatibility name used by early Step 89 integrations.
 ToolsMicrocompacted = ContextMicrocompacted

@@ -361,3 +361,56 @@ def test_trace_block_and_traced_helpers_are_opt_in_bounded() -> None:
         with trace_block("safe"):
             pass
     assert "sink down" in trace_last_error()
+
+
+def test_explicit_decision_event_is_contractual_and_projectable(tmp_path: Path) -> None:
+    from krelcode.core.context_events import DecisionRecorded
+    from krelcode.core.session_events import SessionEventKind, session_event_kind
+    from krelcode.core.redact import SecretRedactor
+    from krelcode.observability.projection import EventProjector
+    from krelcode.state.session.session_files import (
+        TimeTravelRecorder,
+        load_time_travel_records,
+    )
+    from krelcode.core.events import EventBus
+
+    event = DecisionRecorded(
+        decision_id="d-1", kind="model_route", candidates=("fast", "deep"),
+        chosen="deep", reason="multi-step", policy="route-policy",
+        evidence_digest="e" * 32, actor="router", session_id="session-decision",
+    )
+    assert session_event_kind(event) is SessionEventKind.DECISION
+    projector = EventProjector("run-views", SecretRedactor())
+    projector.session_id = "session-decision"
+    projector.turn_id = "turn-1"
+    envelope = projector.project(event, sequence=1)
+    assert envelope.kind == "decision"
+    assert envelope.name == "decision_recorded"
+    assert envelope.payload["kind"] == "model_route"
+    assert envelope.payload["chosen"] == "deep"
+    assert envelope.payload["candidates"] == ["fast", "deep"]
+
+    history: list[Message] = []
+    bus = EventBus()
+    recorder = TimeTravelRecorder(tmp_path, lambda: history, session_id="session-decision")
+    recorder.attach(bus)
+    import asyncio
+
+    asyncio.run(bus.emit(event))
+    recorder.detach()
+    records, meta = load_time_travel_records(tmp_path, session_id="session-decision")
+    assert meta["source"] == "time_travel_recorder"
+    decision_records = [item for item in records if item.get("type") == "decision"]
+    assert len(decision_records) == 1
+    assert decision_records[0]["decision_kind"] == "model_route"
+    assert decision_records[0]["chosen"] == "deep"
+
+    decision_view = build_decision_chain_report([
+        _ev(1, "decision_recorded", "decision", payload={
+            "decision_id": "d-1", "decision_kind": "model_route",
+            "candidates": ["fast", "deep"], "chosen": "deep",
+            "reason": "multi-step", "policy": "route-policy",
+        })
+    ], run_id="run-views")
+    assert decision_view["count"] == 1
+    assert decision_view["decisions"][0]["chosen"] == "deep"

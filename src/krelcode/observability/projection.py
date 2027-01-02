@@ -14,7 +14,7 @@ from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.trace_ids import is_trace_id
 from krelcode.core.events import ActionInterrupted, ActionStateChanged, AcceptanceEvaluated, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, DirectiveApplied, EnvironmentLifecycleChanged, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, MiddlewareEvaluated, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFinished, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, TaskStateChanged, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
 from krelcode.core.events import AgentEvent
-from krelcode.core.context_events import ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, CompactionRehydrated, CompactionValidated, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
+from krelcode.core.context_events import ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, CompactionRehydrated, CompactionValidated, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten, DecisionRecorded
 from krelcode.core.messages import (
     ImageBlock,
     Message,
@@ -92,6 +92,7 @@ _KIND_BY_EVENT: tuple[tuple[type[AgentEvent], str], ...] = (
     (ErrorOccurred, "error"),
     (ErrorClassified, "error"),
     (UsageUpdated, "usage"),
+    (DecisionRecorded, "decision"),
 )
 
 

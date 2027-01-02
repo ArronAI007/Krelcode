@@ -27,6 +27,7 @@ from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.tool import ToolContext
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.decision.agent.context.context_checkpoint_workspace import workspace_fingerprint
+from krelcode.core.context_events import DecisionRecorded
 from krelcode.core.events import AcceptanceEvaluated, SecurityDecisionRecorded
 from krelcode.core.events import AgentEvent
 from krelcode.core.messages import ImageRef, Message
@@ -94,6 +95,19 @@ async def preflight_agent_contract(
     await emit(SecurityDecisionRecorded(
         contract.contract_id,
         decision.security_decision.to_dict(),
+    ))
+    await emit(DecisionRecorded(
+        decision_id=f"contract-preflight:{contract.contract_id}",
+        kind="contract_security",
+        candidates=("allow", "deny"),
+        chosen=str(decision.security_decision.decision),
+        reason=str(decision.security_decision.reason or decision.reason or ""),
+        policy=str(decision.security_decision.policy_id or ""),
+        evidence_digest=str(contract.contract_hash[:32]),
+        actor="governance.contract",
+        turn_id=str(tool_context.runtime.turn_id or ""),
+        session_id=str(tool_context.runtime.session_id or ""),
+        metadata={"allowed": bool(decision.allowed)},
     ))
     if not decision.allowed:
         raise AgentContractDenied(
@@ -174,6 +188,18 @@ async def evaluate_contract_acceptance(
         ports=verification_ports,
     )
     await emit(AcceptanceEvaluated(result.as_dict()))
+    await emit(DecisionRecorded(
+        decision_id=f"acceptance:{turn_id or (contract.contract_id if contract is not None else 'turn')}",
+        kind="acceptance",
+        candidates=("passed", "needs_review", "failed"),
+        chosen=result.status.value,
+        reason=str(result.reason or "")[:300],
+        policy="contract_acceptance",
+        evidence_digest=str(getattr(result, "final_response_hash", "") or ""),
+        actor="acceptance.evaluator",
+        turn_id=turn_id,
+        metadata={"checked": len(result.checks), "policy": "verification"},
+    ))
     return result
 
 

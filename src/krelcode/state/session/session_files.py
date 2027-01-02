@@ -535,6 +535,20 @@ class TimeTravelRecorder:
             }
             self._emit(event, "memory", session_id, **fields)
             return
+        if isinstance(event, _context_events.DecisionRecorded):
+            self._emit(
+                event, "decision", session_id,
+                decision_id=str(event.decision_id or ""),
+                decision_kind=str(event.kind or ""),
+                candidates=list(event.candidates),
+                chosen=str(event.chosen or ""),
+                reason=str(event.reason or "")[:300],
+                policy=str(event.policy or ""),
+                evidence_digest=str(event.evidence_digest or ""),
+                actor=str(event.actor or ""),
+                metadata=dict(event.metadata or {}),
+            )
+            return
         if isinstance(event, ev.TaskStateChanged):
             self._emit(
                 event, "task_state", session_id,

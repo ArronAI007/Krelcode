@@ -402,6 +402,16 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
 - **Tool Chain**（`GET /api/v1/runs/{id}/tool-chain`）：按工具调用聚合参数摘要、
   审批/安全决策、状态、错误、延迟、side-effect 事实，用于与 Failure Context 交叉定位。
 
+### 显式 DecisionRecorded 事件
+
+`core/context_events.py::DecisionRecorded` 是显式、内容无关的决策事实事件
+（`decision_id/kind/candidates/chosen/reason/policy/evidence_digest/actor`），
+映射 Session 事件族 `decision`，由 `observability/projection.py` 投影为
+`kind="decision", name="decision_recorded"`，并进入 TimeTravelRecorder（`type="decision"`）
+与 Decision Chain 投影。当前在合约治理预检（`contract_security`）和验收
+（`acceptance`）路径发射；模型路由/安全/审批既有事件继续由 Decision Chain 归一化，
+后续核心决策点可按同一契约增量接入，不需要改变存储或前端协议。
+
 ### Blob 引用、叙事增量投影与 SDK 轻量埋点
 
 - **统一内容寻址 Blob（`core/fsutils.py::ContentBlobStore`）**：支持
