@@ -402,6 +402,24 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
 - **Tool Chain**（`GET /api/v1/runs/{id}/tool-chain`）：按工具调用聚合参数摘要、
   审批/安全决策、状态、错误、延迟、side-effect 事实，用于与 Failure Context 交叉定位。
 
+### 可选派生摘要（Derived Summary）
+
+`interfaces/webui/service.py::DerivedSummaryService` 提供 opt-in 的非权威摘要派生视图：
+- 默认关闭（`[webui].summary.enabled = false`），启用时需配置 `max_chars`（默认 1200）、
+  `max_calls_per_run`（默认 5）、`cache_ttl_seconds`（默认 3600）；
+- 从 Failure Context / Decision Chain / Tool Chain / Narrative 构造内容受限的输入上下文，
+  以 context digest + provider + prompt version + max_chars 为缓存 key，写入
+  `.krelcode/observability/summaries/<run_id>/<digest>.json`（0600）；命中缓存不消耗调用预算；
+- 每 run 有调用预算记录（`.krelcode/observability/summaries/budget/<run_id>.json`），
+  超限显式返回 `summary_budget_exhausted`，provider 异常显式返回 `summary_provider_error`；
+- 默认 provider 为确定性离线 `ExtractiveSummaryProvider`，可通过 `SummaryProvider` 协议注入模型
+  provider；输出经过 redactor 与长度截断；
+- 响应显式带 `provenance: {authoritative: false, derived: true, synthesized: true, ...}`
+  与 `view: {view_kind: "derived", lossy: true}`，不覆盖事实事件；
+- API：`POST /api/v1/runs/{id}/summary`（body 可选 `{"force": true}`）；Web UI
+  Failure Context 页签提供“生成摘要”按钮并展示 provider/缓存/预算/非权威标记。
+  未启用时端点返回 403 `summary_disabled`，不静默生成。
+
 ### 显式 DecisionRecorded 事件
 
 `core/context_events.py::DecisionRecorded` 是显式、内容无关的决策事实事件

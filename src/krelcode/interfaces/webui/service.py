@@ -3,19 +3,32 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
+import json
 import secrets
 import sys
 import threading
+import time
+import uuid
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping, Optional, TypedDict
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, TypedDict
 
 from .server import DashboardHTTPServer
 from .store import DashboardStore
+from krelcode.core.layout import WorkspaceLayout
+from krelcode.core.redact import SecretRedactor
 from krelcode.observability.metrics import SLOThresholds, thresholds_from_mapping
 from krelcode.observability.settings import SLOConfig, TokenBudgetConfig
+from .event_filters import view_metadata
+from .failure_bundle import (
+    build_decision_chain_report,
+    build_failure_context_report,
+    build_narrative_report,
+    build_tool_chain_report,
+)
 
 
 def _str_tuple(value: object) -> tuple[str, ...]:
@@ -49,6 +62,10 @@ class WebUIOptions:
     open_browser: bool = False
     port_scan: int = 10
     failure_bundle_keys: tuple[str, ...] = ()
+    summary_enabled: bool = False
+    summary_max_chars: int = 1200
+    summary_max_calls_per_run: int = 5
+    summary_cache_ttl_seconds: int = 3600
     slo_thresholds: SLOThresholds = field(default_factory=SLOThresholds)
     slo_config: SLOConfig = field(default_factory=SLOConfig)
     token_budget_config: TokenBudgetConfig = field(
@@ -85,6 +102,8 @@ class WebUIOptions:
         token_budget = observability_raw.get("token_budget")
         token_budget_config = TokenBudgetConfig.from_mapping(
             token_budget if isinstance(token_budget, Mapping) else {})
+        summary = raw.get("summary")
+        summary_raw = summary if isinstance(summary, Mapping) else {}
         return cls(
             enabled=enabled,
             host=str(raw.get("host") or "127.0.0.1"),
@@ -92,6 +111,13 @@ class WebUIOptions:
             open_browser=bool(raw.get("open_browser", False)),
             port_scan=_bounded_int(raw.get("port_scan"), 10, 1, 100),
             failure_bundle_keys=_str_tuple(raw.get("failure_bundle_keys")),
+            summary_enabled=bool(summary_raw.get("enabled", False)),
+            summary_max_chars=_bounded_int(
+                summary_raw.get("max_chars"), 1200, 200, 8_000),
+            summary_max_calls_per_run=_bounded_int(
+                summary_raw.get("max_calls_per_run"), 5, 1, 100),
+            summary_cache_ttl_seconds=_bounded_int(
+                summary_raw.get("cache_ttl_seconds"), 3600, 0, 7 * 86400),
             slo_thresholds=slo_config.thresholds,
             slo_config=slo_config,
             token_budget_config=token_budget_config,
@@ -104,6 +130,264 @@ class _ServerKwargs(TypedDict, total=False):
     control: object
     live_status: object
     failure_bundle_keys: tuple[str, ...]
+    summary_service: object
+
+
+class SummaryError(RuntimeError):
+    """Derived summary generation error (visible, non-authoritative)."""
+
+    def __init__(self, message: str, *, code: str = "summary_error") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class SummaryProvider(Protocol):
+    name: str
+
+    def summarize(self, context: Mapping[str, object]) -> str: ...
+
+
+class ExtractiveSummaryProvider:
+    """Deterministic offline fallback; never calls a model or network."""
+
+    name = "extractive-v1"
+
+    def summarize(self, context: Mapping[str, object]) -> str:
+        failure = context.get("failure")
+        failure_map = failure if isinstance(failure, Mapping) else {}
+        decisions = context.get("decisions")
+        tools = context.get("tools")
+        narrative = context.get("narrative")
+        decision_rows = decisions if isinstance(decisions, list) else []
+        tool_rows = tools if isinstance(tools, list) else []
+        narrative_rows = narrative if isinstance(narrative, list) else []
+        lines = [
+            f"Run {context.get('run_id') or '-'} derived summary (non-authoritative)",
+            f"Failure: {(failure_map.get('label') or 'none')}",
+            f"Decisions: {len(decision_rows)} · Tools: {len(tool_rows)} · Narrative nodes: {len(narrative_rows)}",
+        ]
+        for row in decision_rows[:6]:
+            if isinstance(row, Mapping):
+                lines.append(
+                    f"- decision {row.get('kind')}: {row.get('chosen')} "
+                    f"({str(row.get('reason') or '')[:80]})")
+        for row in tool_rows[:6]:
+            if isinstance(row, Mapping):
+                lines.append(
+                    f"- tool {row.get('tool_name')}: {row.get('status')}"
+                    f"{' (side-effect)' if row.get('side_effect_observed') else ''}")
+        for row in narrative_rows[:6]:
+            if isinstance(row, Mapping):
+                lines.append(f"- {row.get('kind')}: {row.get('title')}")
+        return "\n".join(lines)
+
+
+class DerivedSummaryService:
+    """Opt-in, cached, budgeted, explicitly non-authoritative summary view."""
+
+    PROMPT_VERSION = "summary-v1"
+
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        enabled: bool = True,
+        provider: Optional[SummaryProvider] = None,
+        max_chars: int = 1200,
+        max_calls_per_run: int = 5,
+        cache_ttl_seconds: int = 3600,
+        redactor: Optional[SecretRedactor] = None,
+    ) -> None:
+        self.workspace_root = Path(workspace_root).expanduser().resolve()
+        self.layout = WorkspaceLayout.for_workspace(self.workspace_root)
+        self.enabled = bool(enabled)
+        self.provider: SummaryProvider = provider or ExtractiveSummaryProvider()
+        self.max_chars = max(200, min(int(max_chars), 8_000))
+        self.max_calls_per_run = max(1, min(int(max_calls_per_run), 100))
+        self.cache_ttl_seconds = max(0, int(cache_ttl_seconds))
+        self.redactor = redactor or SecretRedactor()
+        self.cache_root = self.layout.observability / "summaries"
+        self.budget_root = self.cache_root / "budget"
+
+    def _safe_key(self, value: str) -> str:
+        safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
+        return safe.strip(".") or "run"
+
+    def _digest(self, value: object) -> str:
+        payload = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), default=str)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _build_context(
+        self, run_id: str, events: Sequence[Mapping[str, object]],
+    ) -> dict[str, object]:
+        failure = build_failure_context_report(events, run_id=run_id, before=20, after=10)
+        decisions = build_decision_chain_report(events, run_id=run_id)
+        tools = build_tool_chain_report(events, run_id=run_id)
+        narrative = build_narrative_report(events, run_id=run_id, after_sequence=0, limit=80)
+        failure_map = failure.get("failure")
+        failure_summary: dict[str, object] = {}
+        if isinstance(failure_map, Mapping):
+            failure_summary = {
+                "label": f"{failure_map.get('kind')}/{failure_map.get('name')}" if failure_map.get("name") else "",
+                "sequence": failure_map.get("sequence"),
+                "failure_count": failure_map.get("failure_count", 0),
+            }
+        raw_decisions = decisions.get("decisions")
+        raw_tools = tools.get("tools")
+        raw_narrative = narrative.get("nodes")
+        decision_rows = [
+            {key: item.get(key) for key in ("kind", "chosen", "reason", "sequence")}
+            for item in (raw_decisions if isinstance(raw_decisions, list) else [])
+            if isinstance(item, Mapping)
+        ][:20]
+        tool_rows = [
+            {
+                "tool_name": item.get("tool_name"),
+                "status": item.get("status"),
+                "side_effect_observed": bool(item.get("side_effect_observed")),
+                "started_sequence": item.get("started_sequence"),
+            }
+            for item in (raw_tools if isinstance(raw_tools, list) else [])
+            if isinstance(item, Mapping)
+        ][:20]
+        narrative_rows = [
+            {key: item.get(key) for key in ("kind", "title", "status", "sequence")}
+            for item in (raw_narrative if isinstance(raw_narrative, list) else [])
+            if isinstance(item, Mapping)
+        ][:30]
+        return {
+            "run_id": run_id,
+            "failure": failure_summary,
+            "decisions": decision_rows,
+            "tools": tool_rows,
+            "narrative": narrative_rows,
+        }
+
+    def _cache_path(self, run_key: str, digest: str) -> Path:
+        return self.cache_root / run_key / f"{digest}.json"
+
+    def _budget_path(self, run_key: str) -> Path:
+        return self.budget_root / f"{run_key}.json"
+
+    def _read_budget(self, run_key: str) -> list[float]:
+        path = self._budget_path(run_key)
+        if not path.is_file():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        calls = raw.get("calls") if isinstance(raw, Mapping) else None
+        return [float(item) for item in calls if isinstance(item, (int, float))] if isinstance(calls, list) else []
+
+    def _write_budget(self, run_key: str, calls: list[float]) -> None:
+        self.budget_root.mkdir(parents=True, exist_ok=True)
+        path = self._budget_path(run_key)
+        tmp = path.with_name(path.name + f".tmp-{uuid.uuid4().hex[:6]}")
+        tmp.write_text(json.dumps({"calls": calls[-100:]}, ensure_ascii=False), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+
+    def summarize_run(
+        self,
+        run_id: str,
+        events: Sequence[Mapping[str, object]],
+        *,
+        force: bool = False,
+    ) -> dict[str, object]:
+        if not self.enabled:
+            raise SummaryError("summary 未启用（[webui].summary.enabled=false）",
+                               code="summary_disabled")
+        run_key = self._safe_key(run_id)
+        context = self._build_context(run_id, events)
+        context_digest = self._digest(context)
+        cache_key = self._digest({
+            "context": context_digest, "provider": self.provider.name,
+            "prompt": self.PROMPT_VERSION, "max_chars": self.max_chars,
+        })
+        cache_path = self._cache_path(run_key, cache_key)
+        now = time.time()
+        if not force and cache_path.is_file():
+            try:
+                raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                raw = None
+            if isinstance(raw, Mapping):
+                generated_at = float(str(raw.get("generated_at") or 0.0))
+                fresh = (
+                    self.cache_ttl_seconds <= 0
+                    or not generated_at
+                    or now - generated_at <= self.cache_ttl_seconds)
+                if fresh and str(raw.get("summary") or "").strip():
+                    cached_payload = dict(raw)
+                    cached_payload["cached"] = True
+                    cached_payload["view"] = view_metadata(
+                        view_kind="derived", schema_version="derived-summary-v1",
+                        source="derived_summary_cache",
+                        event_count=len(events), truncated=True, derived=True,
+                        lossy=True, canonical_source="observability_events",
+                        filters={"run_id": run_id, "force": False})
+                    return cached_payload
+        calls = self._read_budget(run_key)
+        if len(calls) >= self.max_calls_per_run:
+            raise SummaryError(
+                f"summary 预算耗尽: {len(calls)}/{self.max_calls_per_run}",
+                code="summary_budget_exhausted")
+        calls.append(now)
+        self._write_budget(run_key, calls)
+        try:
+            summary = str(self.provider.summarize(context) or "").strip()
+        except Exception as exc:
+            raise SummaryError(f"summary provider 失败: {type(exc).__name__}: {exc}",
+                               code="summary_provider_error") from exc
+        summary = self.redactor.redact(summary)
+        if len(summary) > self.max_chars:
+            summary = summary[: self.max_chars - 1] + "…"
+        if not summary:
+            raise SummaryError("summary provider 返回空内容", code="summary_empty")
+        summary_payload: dict[str, object] = {
+            "schema": "derived-summary-v1",
+            "run_id": run_id,
+            "summary": summary,
+            "cached": False,
+            "provider": self.provider.name,
+            "prompt_version": self.PROMPT_VERSION,
+            "source_digest": context_digest,
+            "generated_at": now,
+            "provenance": {
+                "authoritative": False, "derived": True, "lossy": True,
+                "synthesized": True, "provider": self.provider.name,
+                "prompt_version": self.PROMPT_VERSION,
+                "source": "observability_events",
+                "source_digest": context_digest,
+            },
+            "budget": {
+                "used": len(calls), "max": self.max_calls_per_run,
+                "remaining": max(0, self.max_calls_per_run - len(calls)),
+            },
+            "input_chars": len(json.dumps(context, ensure_ascii=False, default=str)),
+            "truncated": len(summary) >= self.max_chars,
+        }
+        summary_payload["view"] = view_metadata(
+            view_kind="derived", schema_version="derived-summary-v1",
+            source="derived_summary", event_count=len(events),
+            truncated=bool(summary_payload["truncated"]), derived=True, lossy=True,
+            canonical_source="observability_events",
+            filters={"run_id": run_id, "force": bool(force)})
+        self.cache_root.mkdir(parents=True, exist_ok=True)
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_name(cache_path.name + f".tmp-{uuid.uuid4().hex[:6]}")
+        tmp.write_text(json.dumps(summary_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        tmp.replace(cache_path)
+        return summary_payload
 
 
 class WebUIService:
@@ -141,6 +425,14 @@ class WebUIService:
         )
         self.tool_control = tool_control
         self.live_status = live_status
+        self.summary_service = (
+            DerivedSummaryService(
+                self.workspace_root,
+                enabled=self.options.summary_enabled,
+                max_chars=self.options.summary_max_chars,
+                max_calls_per_run=self.options.summary_max_calls_per_run,
+                cache_ttl_seconds=self.options.summary_cache_ttl_seconds,
+            ) if self.options.summary_enabled else None)
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._url = ""
@@ -170,6 +462,8 @@ class WebUIService:
             kwargs["live_status"] = self.live_status
         if self.options.failure_bundle_keys:
             kwargs["failure_bundle_keys"] = self.options.failure_bundle_keys
+        if self.summary_service is not None:
+            kwargs["summary_service"] = self.summary_service
         last_error = ""
         for port in ports:
             try:

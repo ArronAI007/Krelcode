@@ -532,6 +532,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   带 `after_sequence` 游标的增量叙事投影与 `/narrative` API；
   `core/trace_spans.py::trace_capture/trace_block/traced` 提供 opt-in SDK/扩展埋点
   （有界捕获、redaction、no-op inactive、异常继续抛出）。
+- 派生摘要与叙事 UI：`interfaces/webui/service.py::DerivedSummaryService`（可注入
+  `SummaryProvider`，默认 `ExtractiveSummaryProvider`）提供缓存/预算/脱敏/非权威 provenance
+  的 `POST /api/v1/runs/{id}/summary`；配置来自 `[webui].summary`；Web UI Failure Context
+  页签新增 Derived Summary 与 Narrative（增量游标）展示。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

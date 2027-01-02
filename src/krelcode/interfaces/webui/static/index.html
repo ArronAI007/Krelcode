@@ -200,6 +200,20 @@
         </article>
         <div class="two-column">
           <article class="card">
+            <div class="panel-toolbar">
+              <span class="card-title">Derived Summary · opt-in · non-authoritative</span>
+              <button id="fc-summary-generate" class="ghost" type="button">生成摘要</button>
+              <span id="fc-summary-meta" class="muted"></span>
+            </div>
+            <pre id="fc-summary-output" class="tt-diff hidden"></pre>
+          </article>
+          <article class="card">
+            <div class="card-title">Narrative · incremental cursor</div>
+            <div id="fc-narrative" class="mini-events empty">暂无叙事节点</div>
+          </article>
+        </div>
+        <div class="two-column">
+          <article class="card">
             <div class="card-title">Causal Chain</div>
             <div id="fc-chain" class="mini-events empty">暂无失败</div>
           </article>

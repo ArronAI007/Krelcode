@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -414,3 +415,105 @@ def test_explicit_decision_event_is_contractual_and_projectable(tmp_path: Path) 
     ], run_id="run-views")
     assert decision_view["count"] == 1
     assert decision_view["decisions"][0]["chosen"] == "deep"
+
+
+def test_derived_summary_service_cache_budget_and_http(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui.service import (
+        DerivedSummaryService,
+        SummaryError,
+    )
+
+    events = _events()
+    calls = {"count": 0}
+
+    class Provider:
+        name = "fake-provider"
+        def summarize(self, context: object) -> str:
+            calls["count"] += 1
+            return "derived summary text " + "x" * 200
+
+    service = DerivedSummaryService(
+        tmp_path, provider=Provider(), max_chars=200,
+        max_calls_per_run=1, cache_ttl_seconds=3600)
+    first = service.summarize_run("run-views", events)
+    assert first["cached"] is False
+    assert first["provider"] == "fake-provider"
+    assert first["provenance"]["authoritative"] is False
+    assert first["provenance"]["synthesized"] is True
+    assert first["view"]["view_kind"] == "derived"
+    assert first["view"]["lossy"] is True
+    assert len(str(first["summary"])) <= 200
+    assert first["budget"]["used"] == 1
+    assert calls["count"] == 1
+    cache_files = list((tmp_path / ".krelcode" / "observability" / "summaries").glob("*/*.json"))
+    assert cache_files
+    second = service.summarize_run("run-views", events)
+    assert second["cached"] is True
+    assert calls["count"] == 1
+    try:
+        service.summarize_run("run-views", events, force=True)
+    except SummaryError as exc:
+        assert exc.code == "summary_budget_exhausted"
+    else:
+        raise AssertionError("budget not enforced")
+    disabled = DerivedSummaryService(tmp_path, enabled=False)
+    try:
+        disabled.summarize_run("run-views", events)
+    except SummaryError as exc:
+        assert exc.code == "summary_disabled"
+    else:
+        raise AssertionError("disabled service accepted request")
+    class Broken:
+        name = "broken"
+        def summarize(self, context: object) -> str:
+            raise RuntimeError("provider down")
+    broken = DerivedSummaryService(tmp_path, provider=Broken(), max_calls_per_run=2)
+    try:
+        broken.summarize_run("run-broken", events)
+    except SummaryError as exc:
+        assert exc.code == "summary_provider_error"
+        assert "provider down" in str(exc)
+    else:
+        raise AssertionError("provider error swallowed")
+
+    http_service = DerivedSummaryService(
+        tmp_path, provider=Provider(), max_chars=120,
+        max_calls_per_run=2, cache_ttl_seconds=3600)
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(
+        ("127.0.0.1", 0), store, TOKEN, summary_service=http_service)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/summary?token={TOKEN}",
+            data=json.dumps({"force": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert body["schema"] == "derived-summary-v1"
+        assert body["provenance"]["authoritative"] is False
+        assert body["view"]["lossy"] is True
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)
+    # Disabled server returns visible 403, never silently generates.
+    no_summary = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=no_summary.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{no_summary.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/summary?token={TOKEN}",
+            data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            urllib.request.urlopen(request, timeout=5)
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403
+        else:
+            raise AssertionError("disabled summary endpoint returned 200")
+    finally:
+        no_summary.shutdown()
+        thread.join(timeout=5)

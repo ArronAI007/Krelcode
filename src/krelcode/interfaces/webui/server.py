@@ -56,12 +56,14 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         control: object | None = None,
         live_status: object | None = None,
         failure_bundle_keys: Sequence[str] = (),
+        summary_service: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
         self.control = control
         self.live_status = live_status
         self.failure_bundle_keys = tuple(failure_bundle_keys)
+        self.summary_service = summary_service
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -414,11 +416,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
             return
         parts = [part for part in parsed.path.split("/") if part]
-        visible_output = (
-            len(parts) == 5
-            and parts[:3] == ["api", "v1", "runs"]
-            and parts[4] == "visible-output"
-        )
+        visible_output = len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "visible-output"
         if parsed.path not in {
             "/api/v1/experiments/active",
             "/api/v1/outcomes",
@@ -468,52 +466,29 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if visible_output:
             try:
-                observation = self.dashboard.store.record_visible_output(
-                    parts[3], raw)
+                observation = self.dashboard.store.record_visible_output(parts[3], raw)
             except KeyError as exc:
-                self._send_json(
-                    {"error": str(exc)}, HTTPStatus.NOT_FOUND)
-                return
+                self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND); return
             except (TypeError, ValueError) as exc:
-                self._send_json(
-                    {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                return
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST); return
             except OSError as exc:
-                self._send_json(
-                    {"error": f"visibility_write_failed: {exc}"},
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                )
-                return
-            self._send_json({"observation": observation})
-            return
+                self._send_json({"error": f"visibility_write_failed: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR); return
+            self._send_json({"observation": observation}); return
         if parsed.path == "/api/v1/outcomes":
             try:
                 outcome = self.dashboard.store.record_outcome(raw)
             except (TypeError, ValueError) as exc:
-                self._send_json(
-                    {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                return
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST); return
             except OSError as exc:
-                self._send_json(
-                    {"error": f"outcome_write_failed: {exc}"},
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                )
-                return
-            self._send_json({"outcome": outcome.to_dict()})
-            return
+                self._send_json({"error": f"outcome_write_failed: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR); return
+            self._send_json({"outcome": outcome.to_dict()}); return
         try:
-            profile = profile_from_mapping(
-                {str(key): value for key, value in raw.items()})
+            profile = profile_from_mapping({str(key): value for key, value in raw.items()})
             save_profile(self.dashboard.store.profile_path, profile)
         except ExperimentError as exc:
-            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-            return
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST); return
         except OSError as exc:
-            self._send_json(
-                {"error": f"profile_write_failed: {exc}"},
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-            )
-            return
+            self._send_json({"error": f"profile_write_failed: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR); return
         self._send_json({
             "profile": profile.to_dict(),
             "warnings": list(profile_warnings(profile)),
@@ -529,6 +504,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
             return
         parts = [part for part in parsed.path.split("/") if part]
+        if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "summary":
+            service = self.dashboard.summary_service
+            if service is None:
+                self._send_json({"error": "summary_disabled"}, HTTPStatus.FORBIDDEN)
+                return
+            try:
+                body = dict(self._read_json_body()) if self.headers.get("Content-Length", "0") not in {"", "0"} else {}
+                events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
+                result = getattr(service, "summarize_run")(parts[3], events, force=bool(body.get("force")))
+            except (TypeError, ValueError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST); return
+            except Exception as exc:
+                code = str(getattr(exc, "code", "summary_error"))
+                status = HTTPStatus.FORBIDDEN if code == "summary_disabled" else HTTPStatus.BAD_REQUEST if code == "summary_budget_exhausted" else HTTPStatus.BAD_GATEWAY
+                self._send_json({"error": str(exc), "code": code}, status); return
+            self._send_json(result)
+            return
         if (len(parts) == 6 and parts[:3] == ["api", "v1", "runs"]
                 and parts[4] == "time-travel"
                 and parts[5] in {"replay", "fork", "workspace-restore"}):

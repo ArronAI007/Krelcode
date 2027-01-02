@@ -29,6 +29,8 @@ const state = {
   failureContext: null,
   decisionChain: null,
   toolChain: null,
+  narrative: null,
+  derivedSummary: null,
   memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
@@ -2656,6 +2658,7 @@ function bindUI() {
   $("tt-replay")?.addEventListener("click", replayTimeTravel);
   $("tt-fork")?.addEventListener("click", forkTimeTravel);
   $("fc-refresh")?.addEventListener("click", loadFailureContext);
+  $("fc-summary-generate")?.addEventListener("click", generateDerivedSummary);
   $("tt-ws-preview")?.addEventListener("click", previewWorkspaceRestore);
   $("tt-ws-restore")?.addEventListener("click", restoreWorkspaceSnapshot);
   $("tt-slider")?.addEventListener("input", (event) => {
@@ -3033,19 +3036,66 @@ function toggleTimeTravelPlayback() {
   }, 900);
 }
 
+function renderNarrative(narrative) {
+  const root = $("fc-narrative");
+  if (!root) return;
+  root.className = "mini-events";
+  root.replaceChildren();
+  const inc = narrative.incremental || {};
+  root.append(make("div", "mini-event",
+    `cursor ${inc.cursor ?? 0} · returned ${inc.returned ?? 0}/${inc.total_available ?? 0} · has_more ${inc.has_more ? "yes" : "no"} · view ${narrative.view?.schema_version || "narrative-v1"}`));
+  for (const node of narrative.nodes || []) {
+    root.append(make("div", "mini-event",
+      `seq ${node.sequence} · ${node.phase} · ${node.kind} · ${node.title || node.name} · ${node.status}`));
+  }
+}
+
+async function generateDerivedSummary() {
+  if (!state.currentRunId) return;
+  const button = $("fc-summary-generate");
+  const meta = $("fc-summary-meta");
+  const box = $("fc-summary-output");
+  if (button) button.disabled = true;
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/summary`,
+      { method: "POST", body: JSON.stringify({ force: false }) },
+    );
+    state.derivedSummary = result;
+    if (box) {
+      box.textContent = result.summary || "";
+      box.classList.remove("hidden");
+    }
+    if (meta) {
+      meta.textContent = `${result.provider || "provider"} · ${result.cached ? "cached" : "generated"} · non-authoritative · budget ${result.budget?.used ?? 0}/${result.budget?.max ?? 0}`;
+    }
+  } catch (error) {
+    if (box) {
+      box.textContent = `摘要不可用：${error.message}`;
+      box.classList.remove("hidden");
+    }
+    if (meta) meta.textContent = "summary unavailable";
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 async function loadFailureContext() {
   if (!state.currentRunId) return;
   try {
     const run = encodeURIComponent(state.currentRunId);
-    const [failure, decisions, tools] = await Promise.all([
+    const [failure, decisions, tools, narrative] = await Promise.all([
       fetchJSON(`/api/v1/runs/${run}/failure-context?before=40&after=20`),
       fetchJSON(`/api/v1/runs/${run}/decision-chain`),
       fetchJSON(`/api/v1/runs/${run}/tool-chain`),
+      fetchJSON(`/api/v1/runs/${run}/narrative?after_sequence=0&limit=120`),
     ]);
     state.failureContext = failure;
     state.decisionChain = decisions;
     state.toolChain = tools;
+    state.narrative = narrative;
     renderFailureContext(failure, decisions, tools);
+    renderNarrative(narrative);
   } catch (error) {
     showError(`Failure Context 加载失败：${error.message}`);
   }
