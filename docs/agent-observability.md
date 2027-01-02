@@ -402,6 +402,24 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
 - **Tool Chain**（`GET /api/v1/runs/{id}/tool-chain`）：按工具调用聚合参数摘要、
   审批/安全决策、状态、错误、延迟、side-effect 事实，用于与 Failure Context 交叉定位。
 
+### 容器化修复验证（Container Repair Validation P0）
+
+- `SandboxRuntimePolicy.verify_image_digest()` 校验 `sha256:<64hex>` 并通过
+  `image inspect` 验证镜像 digest；`ContainerSessionManager.start()` 对带
+  `image_digest` 的 `ContainerSessionPolicy` 强制先校验，`run` argv 使用
+  `image@sha256:...` pin；
+- `ContainerSessionManager` 新增 `read_file()` / `write_file()` /
+  `export_artifact()`，并支持 `event_sink` 输出 container.started/exec/resumed/
+  stopped/cleaned_up/artifact_exported 事件（含 container_id、session_id、image_digest、
+  exit_code、duration_ms、artifact path 等）；`sandbox_environment.py` 对外声明
+  container 后端支持 image digest、filesystem snapshot、isolated workspace 和 artifact transfer；
+- `scheduling/runtime/environment/workspace.py::ContainerRepairExecutor`：
+  `WorkspaceSnapshotStore.snapshot/materialize` 生成隔离工作区 → 创建 task-scoped
+  persistent container（workspace bind + named volume）→ 执行修复验证命令 → 读取
+  `/workspace/.krelcode-validation-events.jsonl` 候选事件 → cleanup；注入
+  `DiagnosisService.validate_repair(..., executor=..., approval=True)` 后完成
+  before/after 验证，默认仍要求审批与隔离，不绕过副作用规则。
+
 ### 可选派生摘要（Derived Summary）
 
 `interfaces/webui/service.py::DerivedSummaryService` 提供 opt-in 的非权威摘要派生视图：

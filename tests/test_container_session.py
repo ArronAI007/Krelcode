@@ -441,3 +441,165 @@ def test_container_session_sweep_orphans_respects_active_and_retention(
     )
     assert cleaned == ("old",)
     assert calls == [["/usr/bin/docker", "rm", "-f", "krel-old"]]
+
+
+def test_container_digest_pin_and_verification(monkeypatch, tmp_path) -> None:
+    from krelcode.execution.safety.sandbox_runtime import (
+        ContainerRunResult,
+        ContainerSessionManager,
+        SandboxRuntimePolicy,
+    )
+
+    digest = "sha256:" + "a" * 64
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    runtime = SandboxRuntimePolicy(SandboxResourceLimits(memory_mb=128))
+    policy = ContainerSessionPolicy(
+        enabled=True, container_name="krelcode-digest",
+        workspace_volume="krelcode-ws-digest", workspace_mount="/workspace",
+        image_reference="python:3.12-slim", image_digest=digest,
+    )
+    run = runtime.container_session_run_argv(
+        policy, platform=current_process_platform())
+    assert f"python:3.12-slim@{digest}" in run
+    calls: list[list[str]] = []
+
+    def fake_runner(argv, timeout):
+        calls.append(list(argv))
+        if argv[1:3] == ["image", "inspect"]:
+            return ContainerRunResult(0, stdout=f"sha256:11111 ['python@sha256:...', '{digest}']\n")
+        if argv[1:2] == ["run"]:
+            return ContainerRunResult(0, stdout="cid-1\n")
+        return ContainerRunResult(0)
+
+    manager = ContainerSessionManager(runtime, runner=fake_runner)
+    ref = manager.start(policy, environment_id="env-digest")
+    assert ref.image_digest == digest
+    assert calls[0][1:3] == ["image", "inspect"]
+    assert calls[1][1:2] == ["run"]
+
+    bad_policy = ContainerSessionPolicy(
+        enabled=True, container_name="krelcode-digest-2",
+        workspace_volume="krelcode-ws-digest-2", workspace_mount="/workspace",
+        image_reference="python:3.12-slim", image_digest="sha256:" + "b" * 64,
+    )
+    with pytest.raises(ValueError, match="digest 不匹配"):
+        manager.start(bad_policy)
+    with pytest.raises(ValueError, match="格式非法"):
+        runtime.container_session_run_argv(
+            ContainerSessionPolicy(
+                enabled=True, container_name="c", workspace_volume="v",
+                workspace_mount="/workspace", image_reference="img",
+                image_digest="bad"),
+            platform=current_process_platform())
+
+
+def test_container_file_api_artifact_export_and_event_sink(monkeypatch, tmp_path) -> None:
+    from krelcode.execution.safety.sandbox_runtime import (
+        ContainerRunResult,
+        ContainerSessionManager,
+        SandboxRuntimePolicy,
+    )
+
+    monkeypatch.setattr(
+        "krelcode.execution.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    calls: list[list[str]] = []
+    events: list[dict[str, object]] = []
+
+    def fake_runner(argv, timeout):
+        calls.append(list(argv))
+        if argv[1:2] == ["run"]:
+            return ContainerRunResult(0, stdout="cid-1\n")
+        if argv[1:2] == ["exec"] and "cat" in argv:
+            return ContainerRunResult(0, stdout="hello-from-container\n")
+        return ContainerRunResult(0)
+
+    manager = ContainerSessionManager(
+        SandboxRuntimePolicy(SandboxResourceLimits()),
+        runner=fake_runner, event_sink=events.append)
+    policy = ContainerSessionPolicy(
+        enabled=True, container_name="krelcode-files",
+        workspace_volume="krelcode-ws-files", workspace_mount="/workspace",
+        image_reference="python:3.12-slim",
+    )
+    ref = manager.start(policy)
+    assert manager.read_file(ref, "/workspace/a.txt") == "hello-from-container\n"
+    manager.write_file(ref, "/workspace/b.txt", "payload")
+    target = manager.export_artifact(
+        ref, "/workspace/out.txt", tmp_path / "exported.txt")
+    assert target == (tmp_path / "exported.txt").resolve()
+    manager.cleanup(ref, remove_volume=True)
+    assert any(call[1:3] == ["cp", "krelcode-files:/workspace/out.txt"] for call in calls)
+    types = [str(item.get("event_type")) for item in events]
+    assert "container.started" in types
+    assert "container.exec" in types
+    assert "container.artifact_exported" in types
+    assert "container.cleaned_up" in types
+
+
+def test_container_repair_executor_runs_candidate_and_validates(tmp_path) -> None:
+    import json
+    from pathlib import Path
+
+    from krelcode.contracts.environment import ContainerSessionRef, ContainerSessionState
+    from krelcode.execution.safety.sandbox_runtime import ContainerRunResult
+    from krelcode.interfaces.webui import DiagnosisService
+    from krelcode.scheduling.runtime.environment.workspace import ContainerRepairExecutor
+
+    (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
+    candidate_events = [
+        {"sequence": 1, "name": "run_started", "kind": "run", "payload": {"input": "fix"}},
+        {"sequence": 2, "name": "acceptance_evaluated", "kind": "run",
+         "payload": {"acceptance": {"passed": True, "status": "passed"}}},
+        {"sequence": 3, "name": "run_finished", "kind": "run", "payload": {}},
+    ]
+    calls: list[object] = []
+
+    class FakeManager:
+        def start(self, policy, **kwargs):
+            calls.append(("start", policy.container_name, policy.workspace_bind_source))
+            return ContainerSessionRef(
+                session_id="repair-s", environment_id="env-r",
+                container_name=policy.container_name,
+                workspace_volume=policy.workspace_volume,
+                workspace_bind_source=policy.workspace_bind_source,
+                workspace_mount="/workspace",
+                image_reference=policy.image_reference,
+                image_digest=policy.image_digest,
+                state=ContainerSessionState.RUNNING,
+                metadata={"container_id": "cid-r"},
+            )
+        def exec(self, ref, argv, **kwargs):
+            calls.append(("exec", list(argv)))
+            return ContainerRunResult(0, stdout="validation ok\n")
+        def read_file(self, ref, path, **kwargs):
+            return "\n".join(json.dumps(item) for item in candidate_events) + "\n"
+        def cleanup(self, ref, **kwargs):
+            calls.append(("cleanup", ref.container_name, kwargs.get("remove_volume")))
+            return (ContainerRunResult(0),)
+
+    executor = ContainerRepairExecutor(
+        tmp_path, ["python", "run_validation.py"], manager=FakeManager())
+    baseline = [
+        {"sequence": 1, "name": "run_started", "kind": "run", "payload": {"input": "fix"}},
+        {"sequence": 2, "name": "run_failed", "kind": "run",
+         "payload": {"reason": "before", "error": "failed"}},
+    ]
+    service = DiagnosisService(tmp_path)
+    report = service.validate_repair(
+        "run-old", baseline, executor=executor, approval=True)
+    assert report["validation_status"] == "verified"
+    assert report["fix_validated"] is True
+    assert report["candidate_source"] == "executor"
+    assert report["candidate_run_id"] == f"container-{report['fix_id']}"
+    execution = report["plan"]["diagnosis"]["rerun_plan"]
+    assert execution["default_mode"] == "plan_only"
+    assert any(call[0] == "exec" for call in calls)
+    assert any(call[0] == "cleanup" for call in calls)
+    isolated_workspaces = list(
+        (tmp_path / ".krelcode" / "time-travel" / "workspaces").glob("repair-*"))
+    assert isolated_workspaces and (isolated_workspaces[0] / "app.py").read_text() == "value = 1\n"

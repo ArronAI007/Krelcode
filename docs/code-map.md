@@ -568,6 +568,18 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   behavior_consistency/context_forgetting/goal_drift/cumulative_errors；由
   `DiagnosisService.diagnose_session` 合入 session-diagnosis-v1 的 checks/verdict/coverage，
   Web UI Session Root Cause 区块展示。
+- 容器沙箱 P0 增强：`execution/safety/sandbox_runtime.py` 增加 image digest 校验与 pin
+  （`SandboxRuntimePolicy.verify_image_digest`，`ContainerSessionManager.start` 启动前
+  校验并按 `image@sha256:...` 运行），`ContainerSessionManager` 增加
+  `read_file/write_file/export_artifact` 持久化文件/artifact API 与 `event_sink`
+  容器事件（start/exec/resume/stop/cleanup/artifact_exported）；`sandbox_environment.py`
+  为 container 后端声明 `supports_image_digest/supports_filesystem_snapshot/
+  supports_isolated_workspace/supports_artifact_transfer`。
+  `scheduling/runtime/environment/workspace.py::ContainerRepairExecutor` 使用
+  WorkspaceSnapshotStore 物化隔离工作区 + task-scoped persistent container 执行修复验证
+  命令，读取候选 SessionEvent JSONL 并返回标准 executor payload，可直接注入
+  `DiagnosisService.validate_repair(..., executor=..., approval=True)`；实时容器事件
+  通过 `event_sink` 可写入 EnvironmentEvent/轨迹。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

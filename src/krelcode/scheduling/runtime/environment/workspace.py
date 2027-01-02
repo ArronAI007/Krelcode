@@ -9,10 +9,17 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Callable, Mapping, Sequence
 
+from krelcode.contracts.environment import ContainerSessionPolicy, ContainerSessionRef
 from krelcode.contracts.environment_models import EnvironmentWorkspacePolicy
+from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.contracts.workspace import WorkspaceArea, WorkspaceManifest, WorkspaceObject, WorkspaceObjectStatus, WorkspaceRetention
+from krelcode.execution.safety.sandbox_runtime import (
+    ContainerSessionManager,
+    SandboxRuntimePolicy,
+)
+from krelcode.state.session.lifecycle import WorkspaceSnapshotStore
 
 
 @dataclass(frozen=True)
@@ -273,7 +280,130 @@ def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
     os.replace(temporary, path)
 
 
+class ContainerRepairExecutor:
+    """Run one repair-rerun command inside an isolated container workspace.
+
+    The workspace is materialized from a WorkspaceSnapshotStore snapshot and
+    bind-mounted into a task-scoped persistent container. The command is
+    expected to write candidate SessionEvent JSONL to ``events_path`` inside
+    the container; the executor reads that file back and returns the standard
+    executor payload accepted by ``DiagnosisService.validate_repair``.
+    """
+
+    def __init__(
+        self,
+        workspace_root: Path,
+        command: Sequence[str] | Callable[[Mapping[str, object]], Sequence[str]],
+        *,
+        snapshot_id: str = "",
+        timeout: float = 120.0,
+        network_allowed: bool = False,
+        image_reference: str = "python:3.12-slim",
+        image_digest: str = "",
+        events_path: str = "/workspace/.krelcode-validation-events.jsonl",
+        manager: Any = None,
+        runtime_policy: SandboxRuntimePolicy | None = None,
+        event_sink: Callable[[Mapping[str, object]], None] | None = None,
+    ) -> None:
+        self.workspace_root = Path(workspace_root).resolve()
+        self.command = command
+        self.snapshot_id = str(snapshot_id or "")
+        self.timeout = max(1.0, float(timeout))
+        self.network_allowed = bool(network_allowed)
+        self.image_reference = str(image_reference or "python:3.12-slim")
+        self.image_digest = str(image_digest or "")
+        self.events_path = str(events_path or "/workspace/.krelcode-validation-events.jsonl")
+        self.manager = manager
+        self.runtime_policy = runtime_policy
+        self.event_sink = event_sink
+
+    @staticmethod
+    def _safe_fix_id(value: str) -> str:
+        safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
+        return safe[:80] or "fix"
+
+    def __call__(self, plan: Mapping[str, object]) -> dict[str, object]:
+        fix_id = self._safe_fix_id(str(plan.get("fix_id") or "fix"))
+        store = WorkspaceSnapshotStore(self.workspace_root)
+        snapshot_id = self.snapshot_id or str(store.snapshot(
+            session_id=str(plan.get("run_id") or ""),
+            event="repair_validation", phase="pre_tool", force=True).get("snapshot_id") or "")
+        if not snapshot_id:
+            raise ValueError("无法创建 repair validation snapshot")
+        isolated = store.layout.time_travel_workspaces / f"repair-{fix_id}"
+        store.materialize(snapshot_id, isolated)
+        policy = ContainerSessionPolicy(
+            enabled=True, container_name=f"krelcode-repair-{fix_id}",
+            workspace_volume=f"krelcode-repair-{fix_id}",
+            workspace_bind_source=str(isolated), workspace_mount="/workspace",
+            image_reference=self.image_reference, image_digest=self.image_digest,
+            metadata={"fix_id": fix_id, "task_id": str(plan.get("run_id") or "")},
+        )
+        manager = self.manager
+        if manager is None:
+            runtime_policy = self.runtime_policy or SandboxRuntimePolicy(
+                SandboxResourceLimits(memory_mb=512, cpu_seconds=300, storage_mb=2048, process_limit=128),
+                container_image=self.image_reference)
+            manager = ContainerSessionManager(runtime_policy, timeout=self.timeout, event_sink=self.event_sink)
+        ref: ContainerSessionRef = manager.start(
+            policy, network_allowed=self.network_allowed,
+            environment_id=f"repair:{fix_id}", session_id=f"repair-{fix_id}",
+            labels={"krelcode.fix_id": fix_id})
+        output: dict[str, Any] | None = None
+        try:
+            command = self.command(plan) if callable(self.command) else self.command
+            argv = [str(item) for item in command]
+            if not argv:
+                raise ValueError("repair validation command 不能为空")
+            result = manager.exec(ref, argv, timeout=self.timeout)
+            raw_events = ""
+            try:
+                raw_events = manager.read_file(ref, self.events_path, timeout=self.timeout)
+            except Exception as exc:
+                if getattr(result, "exit_code", 1) == 0:
+                    raise RuntimeError(f"读取候选事件失败: {type(exc).__name__}: {exc}") from exc
+            candidate_events: list[dict[str, object]] = []
+            for line in str(raw_events or "").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    parsed = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, Mapping):
+                    candidate_events.append({str(k): v for k, v in parsed.items()})
+            if not candidate_events:
+                raise RuntimeError(
+                    f"container repair executor 未产生候选事件 (exit={getattr(result, 'exit_code', '?')})")
+            output = {
+                "candidate_events": candidate_events,
+                "candidate_run_id": f"container-{fix_id}",
+                "execution": {
+                    "container_name": ref.container_name,
+                    "container_id": ref.metadata.get("container_id", ""),
+                    "image_reference": ref.image_reference,
+                    "image_digest": ref.image_digest,
+                    "exit_code": getattr(result, "exit_code", 0),
+                    "stdout_preview": str(getattr(result, "stdout", "") or "")[:500],
+                    "stderr_preview": str(getattr(result, "stderr", "") or "")[:500],
+                    "workspace_snapshot_id": snapshot_id,
+                    "isolated_workspace": str(isolated),
+                    "artifact_events_path": self.events_path,
+                },
+            }
+        finally:
+            cleanup_error = ""
+            try:
+                manager.cleanup(ref, remove_volume=True)
+            except Exception as exc:
+                cleanup_error = f"{type(exc).__name__}: {exc}"
+            if cleanup_error and isinstance(output, dict) and isinstance(output.get("execution"), dict):
+                output["execution"]["cleanup_error"] = cleanup_error
+        return output if output is not None else {"candidate_events": []}
+
+
 __all__ = [
+    "ContainerRepairExecutor",
     "TaskWorkspaceVerification",
     "build_task_workspace_manifest",
     "prepare_task_workspace",

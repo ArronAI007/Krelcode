@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from krelcode.core.layout import WorkspaceLayout
+import base64
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -125,6 +127,36 @@ class SandboxRuntimePolicy:
             raise ValueError("container backend 需要 docker、podman 或 nerdctl")
         return executable
 
+    def verify_image_digest(
+        self,
+        image_reference: str,
+        expected_digest: str,
+        *,
+        runner: Optional[Callable[[List[str], float], object]] = None,
+        timeout: float = 30.0,
+    ) -> str:
+        digest = str(expected_digest or "").strip().lower()
+        if not digest:
+            return ""
+        if not re.match(r"^sha256:[0-9a-f]{64}$", digest):
+            raise ValueError("image_digest 必须是 sha256:<64 hex>")
+        image = str(image_reference or self.container_image).strip()
+        if not image:
+            raise ValueError("image_reference 不能为空")
+        executable = self._container_executable()
+        argv = [executable, "image", "inspect", "--format",
+                "{{.Id}} {{json .RepoDigests}}", image]
+        run = runner or _run_container_cli
+        result = run(argv, max(1.0, float(timeout)))
+        exit_code = int(getattr(result, "exit_code", 1))
+        stdout = str(getattr(result, "stdout", "") or "").lower()
+        stderr = str(getattr(result, "stderr", "") or "")
+        if exit_code != 0:
+            raise ValueError(f"image inspect 失败: {stderr.strip()[:200]}")
+        if digest not in stdout:
+            raise ValueError(f"镜像 digest 不匹配: {image} != {digest}")
+        return digest
+
     def container_session_run_argv(
         self,
         policy: ContainerSessionPolicy,
@@ -191,7 +223,13 @@ class SandboxRuntimePolicy:
             out += ["--ulimit", f"fsize={file_limit_mb * 1024 * 1024}"]
         for key, value in sorted((labels or {}).items()):
             out += ["--label", f"{key}={value}"]
-        out += [policy.image_reference or self.container_image, *entrypoint]
+        image = policy.image_reference or self.container_image
+        if policy.image_digest:
+            digest = policy.image_digest.lower()
+            if not re.match(r"^sha256:[0-9a-f]{64}$", digest):
+                raise ValueError("ContainerSessionPolicy.image_digest 格式非法")
+            image = image.split("@", 1)[0] + "@" + digest
+        out += [image, *entrypoint]
         return out
 
     def container_session_exec_argv(
@@ -488,11 +526,33 @@ class ContainerSessionManager:
         platform: ProcessPlatform | None = None,
         runner: CompatibilityRunner | None = None,
         timeout: float = 30.0,
+        event_sink: Optional[Callable[[Mapping[str, object]], None]] = None,
     ) -> None:
         self.runtime_policy = runtime_policy
         self.platform = platform or current_process_platform()
         self._runner = runner or _run_container_cli
         self.timeout = max(0.1, float(timeout))
+        self.event_sink = event_sink
+        self.last_event_error = ""
+
+    def _emit(self, event_type: str, ref: ContainerSessionRef | None,
+              **fields: object) -> None:
+        if self.event_sink is None:
+            return
+        record: dict[str, object] = {
+            "event_type": event_type, "timestamp": time.time(),
+            **({"container_name": ref.container_name,
+                "session_id": ref.session_id,
+                "environment_id": ref.environment_id,
+                "container_id": ref.metadata.get("container_id", ""),
+                "image_digest": ref.image_digest} if ref is not None else {}),
+            **fields,
+        }
+        try:
+            self.event_sink(record)
+            self.last_event_error = ""
+        except Exception as exc:
+            self.last_event_error = f"{type(exc).__name__}: {exc}"
 
     def start(
         self,
@@ -503,6 +563,10 @@ class ContainerSessionManager:
         environment_id: str = "",
         session_id: str = "",
     ) -> ContainerSessionRef:
+        if policy.image_digest:
+            self.runtime_policy.verify_image_digest(
+                policy.image_reference or self.runtime_policy.container_image,
+                policy.image_digest, runner=self._runner, timeout=self.timeout)
         argv = self.runtime_policy.container_session_run_argv(
             policy,
             platform=self.platform,
@@ -518,7 +582,7 @@ class ContainerSessionManager:
         resolved_session_id = (
             str(session_id or policy.metadata.get("session_id") or "")
             or policy.container_name)
-        return ContainerSessionRef(
+        ref = ContainerSessionRef(
             session_id=resolved_session_id,
             environment_id=str(environment_id or ""),
             container_name=policy.container_name,
@@ -534,6 +598,11 @@ class ContainerSessionManager:
                 "labels": dict(labels or {}),
             },
         )
+        self._emit("container.started", ref,
+                   container_id=container_id,
+                   image_reference=policy.image_reference,
+                   network_allowed=bool(network_allowed))
+        return ref
 
     def resume(self, ref: ContainerSessionRef) -> ContainerSessionRef:
         result = self._runner(
@@ -545,7 +614,7 @@ class ContainerSessionManager:
             raise ContainerSessionError(
                 "container session resume failed: "
                 f"exit={result.exit_code} {result.stderr.strip()[:500]}")
-        return replace(
+        resumed = replace(
             ref,
             state=ContainerSessionState.RUNNING,
             last_seen_at=time.time(),
@@ -554,6 +623,8 @@ class ContainerSessionManager:
                 "last_transition": "resumed",
             },
         )
+        self._emit("container.resumed", resumed)
+        return resumed
 
     def ensure(
         self,
@@ -619,10 +690,56 @@ class ContainerSessionManager:
             platform=self.platform,
             env=env,
         )
-        return self._runner(
+        started = time.monotonic()
+        result = self._runner(
             command,
             self.timeout if timeout is None else max(0.1, float(timeout)),
         )
+        self._emit("container.exec", ref, argv=list(argv),
+                   exit_code=result.exit_code,
+                   duration_ms=round((time.monotonic() - started) * 1000.0, 3))
+        return result
+    def read_file(self, ref: ContainerSessionRef, path: str,
+                  *, timeout: float | None = None) -> str:
+        if not str(path or "").strip():
+            raise ValueError("container read_file path 不能为空")
+        result = self.exec(ref, ["cat", "--", str(path)], timeout=timeout)
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                f"container read_file 失败: {result.stderr.strip()[:200]}")
+        return result.stdout
+    def write_file(self, ref: ContainerSessionRef, path: str, content: str,
+                   *, timeout: float | None = None) -> ContainerRunResult:
+        target = str(path or "").strip()
+        if not target:
+            raise ValueError("container write_file path 不能为空")
+        encoded = base64.b64encode(str(content).encode("utf-8")).decode("ascii")
+        command = (
+            f"mkdir -p \"$(dirname {shlex.quote(target)})\" && "
+            f"printf %s {encoded} | base64 -d > {shlex.quote(target)}")
+        result = self.exec(ref, ["sh", "-lc", command], timeout=timeout)
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                f"container write_file 失败: {result.stderr.strip()[:200]}")
+        return result
+    def export_artifact(self, ref: ContainerSessionRef, container_path: str,
+                        host_path: Path, *, timeout: float | None = None) -> Path:
+        if not str(container_path or "").strip():
+            raise ValueError("container export_artifact path 不能为空")
+        destination = Path(host_path).expanduser().resolve()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        executable = self.runtime_policy._container_executable()
+        argv = [executable, "cp", f"{ref.container_name}:{container_path}",
+                str(destination)]
+        result = self._runner(
+            argv, self.timeout if timeout is None else max(0.1, float(timeout)))
+        self._emit("container.artifact_exported", ref,
+                   container_path=str(container_path),
+                   host_path=str(destination), exit_code=result.exit_code)
+        if result.exit_code != 0:
+            raise ContainerSessionError(
+                f"container export_artifact 失败: {result.stderr.strip()[:200]}")
+        return destination
 
     def inspect(self, ref: ContainerSessionRef) -> ContainerRunResult:
         return self._runner(
@@ -641,6 +758,7 @@ class ContainerSessionManager:
             raise ContainerSessionError(
                 "container session stop failed: "
                 f"exit={result.exit_code} {result.stderr.strip()[:500]}")
+        self._emit("container.stopped", ref, exit_code=result.exit_code)
         return result
 
     def cleanup(
@@ -662,6 +780,7 @@ class ContainerSessionManager:
                 raise ContainerSessionError(
                     "container session cleanup failed: "
                     f"exit={result.exit_code} {result.stderr.strip()[:500]}")
+        self._emit("container.cleaned_up", ref, remove_volume=bool(remove_volume))
         return tuple(results)
 
 
