@@ -555,6 +555,11 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   Run manifest/events，输出 session_critical、runs、recurring_patterns 与汇总建议）；
   `GET /api/v1/runs/{id}/failure-diagnosis?scope=session` 与 Web UI Session Root Cause
   区块对接。
+- Span 细粒度分析：`observability/experiments.py` 提供 LLM prompt/model params/output、
+  tool name/schema/result、retrieval query/vector/relevance/aspect coverage 检查；
+  `interfaces/webui/service.py::build_span_analysis_report/SpanAnalysisService` 输出
+  `span-analysis-v1`（analysis_level=span）；`GET /api/v1/runs/{id}/span-analysis`
+  与 Web UI Failure Context Span Analysis 区块对接；缺失元数据显式 `unknown+coverage`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

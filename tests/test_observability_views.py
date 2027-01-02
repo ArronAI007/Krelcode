@@ -791,3 +791,144 @@ def test_session_diagnosis_http_scope(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def _span_analysis_events() -> list[dict[str, object]]:
+    return [
+        _ev(1, "llm_attempt_completed", "model", span_id="llm-1", payload={
+            "model": "mock-model", "outcome": "completed",
+            "temperature": 0.7, "top_p": 0.9, "max_tokens": 1000,
+            "request_message_count": 3, "request_digest": "req-digest",
+            "input_tokens": 100, "output_tokens": 20,
+        }),
+        _ev(2, "llm_response_received", "model", span_id="llm-1", payload={
+            "model": "mock-model",
+            "message": {"role": "assistant", "content": "final answer"},
+            "usage": {"input_tokens": 100, "output_tokens": 20},
+        }),
+        _ev(3, "tool_call_started", "tool", span_id="tool-1", payload={
+            "tool_call": {"id": "call-1", "name": "read_file",
+                          "arguments": {"path": "a.py"}},
+            "tool_schema": {"required": ["path"],
+                            "properties": {"path": {"type": "string"}}},
+        }),
+        _ev(4, "tool_call_completed", "tool", span_id="tool-1", payload={
+            "tool_call": {"id": "call-1", "name": "read_file"},
+            "is_error": False, "content_chars": 12,
+            "execution": {"status": "success"},
+        }),
+        _ev(5, "knowledge_loaded", "retrieval", span_id="ret-1", payload={
+            "query_chars": 25, "query_digest": "q-digest",
+            "query_vector_norm": 1.0, "vector_quality": 0.9,
+            "document_ids": ["doc-1"], "chunk_ids": ["chunk-1"],
+            "relevance_scores": [0.9], "required_aspects": ["a", "b"],
+            "covered_aspects": ["a", "b"],
+        }),
+    ]
+
+
+def test_span_analysis_llm_tool_retrieval_checks() -> None:
+    from krelcode.interfaces.webui.service import build_span_analysis_report
+
+    report = build_span_analysis_report(
+        _span_analysis_events(), run_id="run-views")
+    assert report["schema"] == "span-analysis-v1"
+    assert report["analysis_level"] == "span"
+    assert report["view"]["view_kind"] == "derived"
+    assert report["summary"]["LLM"]["pass"] == 1
+    assert report["summary"]["TOOL"]["pass"] == 1
+    assert report["summary"]["RETRIEVAL"]["pass"] == 1
+    by_kind = {item["kind"]: item for item in report["spans"]}
+    assert set(by_kind["LLM"]["checks"]) == {
+        "prompt_context", "model_parameters", "output_consistency"}
+    assert set(by_kind["TOOL"]["checks"]) == {
+        "tool_name", "arguments_validation", "result_validation"}
+    assert set(by_kind["RETRIEVAL"]["checks"]) == {
+        "query_quality", "relevance", "aspect_coverage"}
+    assert by_kind["LLM"]["checks"]["model_parameters"]["verdict"] == "pass"
+    assert by_kind["LLM"]["checks"]["output_consistency"]["verdict"] == "pass"
+    assert by_kind["TOOL"]["checks"]["arguments_validation"]["verdict"] == "pass"
+    assert by_kind["RETRIEVAL"]["checks"]["relevance"]["verdict"] == "pass"
+    assert by_kind["RETRIEVAL"]["checks"]["aspect_coverage"]["verdict"] == "pass"
+
+
+def test_span_analysis_reports_failures_and_missing_metadata() -> None:
+    from krelcode.interfaces.webui.service import build_span_analysis_report
+
+    bad_events = [
+        _ev(1, "llm_attempt_completed", "model", span_id="llm-bad", payload={
+            "model": "m", "outcome": "completed",
+            "temperature": 5.0, "top_p": 2.0, "max_tokens": 0,
+            "request_message_count": 0,
+        }),
+        _ev(2, "llm_response_received", "model", span_id="llm-bad", payload={
+            "model": "m", "message": {"role": "assistant", "content": ""},
+        }),
+        _ev(3, "tool_call_started", "tool", span_id="tool-bad", payload={
+            "tool_call": {"id": "bad-1", "name": "read_file",
+                          "arguments": {"path": 123}},
+            "tool_schema": {"required": ["path"],
+                            "properties": {"path": {"type": "string"}}},
+        }),
+        _ev(4, "tool_call_completed", "tool", span_id="tool-bad", payload={
+            "tool_call": {"id": "bad-1", "name": "read_file"},
+            "is_error": False, "execution": {"status": "success"},
+        }),
+        _ev(5, "knowledge_loaded", "retrieval", span_id="ret-bad", payload={
+            "query_chars": 0, "query_vector_norm": 0.0,
+            "document_ids": [], "required_aspects": ["a"],
+            "covered_aspects": [],
+        }),
+    ]
+    report = build_span_analysis_report(bad_events, run_id="run-views")
+    by_kind = {item["kind"]: item for item in report["spans"]}
+    llm = by_kind["LLM"]["checks"]
+    assert llm["prompt_context"]["verdict"] == "fail"
+    assert llm["model_parameters"]["verdict"] == "fail"
+    assert "temperature_out_of_range" in llm["model_parameters"]["detail"]
+    assert llm["output_consistency"]["verdict"] == "fail"
+    tool = by_kind["TOOL"]["checks"]
+    assert tool["arguments_validation"]["verdict"] == "fail"
+    assert "type:path" in tool["arguments_validation"]["detail"]
+    retrieval = by_kind["RETRIEVAL"]["checks"]
+    assert retrieval["query_quality"]["verdict"] == "fail"
+    assert retrieval["relevance"]["verdict"] == "fail"
+    assert retrieval["aspect_coverage"]["verdict"] == "fail"
+
+    missing = build_span_analysis_report([
+        _ev(1, "llm_attempt_completed", "model", span_id="llm-min", payload={}),
+        _ev(2, "knowledge_loaded", "retrieval", span_id="ret-min", payload={}),
+    ], run_id="run-views")
+    missing_by_kind = {item["kind"]: item for item in missing["spans"]}
+    assert missing_by_kind["LLM"]["checks"]["model_parameters"]["verdict"] == "unknown"
+    assert missing_by_kind["LLM"]["checks"]["prompt_context"]["coverage"] == "missing"
+    assert missing_by_kind["RETRIEVAL"]["checks"]["relevance"]["verdict"] == "unknown"
+    assert missing_by_kind["RETRIEVAL"]["checks"]["aspect_coverage"]["coverage"] == "missing"
+
+
+def test_span_analysis_http_endpoint(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui.service import SpanAnalysisService
+
+    _write_run(tmp_path, _span_analysis_events())
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(
+        ("127.0.0.1", 0), store, TOKEN,
+        span_analysis_service=SpanAnalysisService(tmp_path))
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        with urllib.request.urlopen(
+            f"{base}/api/v1/runs/run-views/span-analysis?token={TOKEN}",
+            timeout=5,
+        ) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert body["schema"] == "span-analysis-v1"
+        assert body["analysis_level"] == "span"
+        assert body["summary"]["LLM"]["total"] == 1
+        assert body["summary"]["TOOL"]["total"] == 1
+        assert body["summary"]["RETRIEVAL"]["total"] == 1
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)

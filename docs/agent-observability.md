@@ -442,6 +442,35 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   `POST /api/v1/runs/{id}/failure-diagnosis`（导出回归包）；Web UI Failure Context
   页签新增 Diagnosis 区块、约束/根因候选/rerun plan 展示与“导出回归包”按钮。
 
+### Span 级细粒度分析（LLM / Tool / Retrieval）
+
+`interfaces/webui/service.py::build_span_analysis_report()`（由
+`SpanAnalysisService` / `GET /api/v1/runs/{id}/span-analysis` 暴露，分析检查逻辑在
+`observability/experiments.py`）对 operation span 做细粒度检查，并显式标注
+`verdict`（pass/warn/fail/unknown）与 `coverage`（full/partial/missing）：
+
+- **LLM 调用 span**：
+  - `prompt_context`：检查 request message count/digest；缺失时 `unknown`，context
+    dropped/incomplete 时 `warn`，空请求 `fail`；
+  - `model_parameters`：检查 `temperature`（0–2，>1.5 warn）、`top_p`（0–1，
+    >0.95 warn）、`max_tokens`（>0）；无参数元数据时 `unknown/missing`；
+  - `output_consistency`：失败/空输出/截断、expected digest、expected JSON format、
+    expected content 等一致性检查；无期望 oracle 时 `pass/partial` 并注明；
+- **Tool 调用 span**：
+  - `tool_name`：缺失、`tool_not_found`、started/completed 名称不一致时 fail；
+  - `arguments_validation`：`invalid_arguments_json`/`schema_validation`/缺失参数、
+    内置 object schema required/type 校验；无 schema 时 `pass/partial`；
+  - `result_validation`：缺少完成事件、`is_error`、execution failed、`invalid_result`/
+    `output_schema_validation`、可选 `expected_output_range` 越界检查；
+- **Retrieval span**：
+  - `query_quality`：空 query、向量范数/质量数值范围、cosine 质量阈值、stale index；
+    缺向量元数据时 `unknown/partial` 或 `missing`；
+  - `relevance`：空检索 fail、缺 relevance scores `unknown/missing`、低分/负分 warn/fail；
+  - `aspect_coverage`：required_aspects vs covered_aspects 缺失 fail、数值覆盖率阈值、
+    缺 coverage 元数据 `unknown/missing`。
+- 响应包含 per-span checks/evidence/flags 与 LLM/TOOL/RETRIEVAL verdict 汇总；Web UI
+  Failure Context 页签新增 **Span Analysis** 区块展示汇总与失败/缺失项。
+
 ### 三层根因分析：Span → Trace → Session
 
 Krelcode 现在显式区分三个分析层级，并通过 `analysis_level` 标注：

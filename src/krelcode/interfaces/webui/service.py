@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import ipaddress
 import json
+import math
 import secrets
 import sys
 import threading
@@ -20,6 +21,12 @@ from .server import DashboardHTTPServer
 from .store import DashboardStore
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.redact import SecretRedactor
+from krelcode.observability.experiments import (
+    _llm_span_checks,
+    _retrieval_span_checks,
+    _span_overall,
+    _tool_span_checks,
+)
 from krelcode.observability.metrics import SLOThresholds, thresholds_from_mapping
 from krelcode.observability.settings import SLOConfig, TokenBudgetConfig
 from . import DiagnosisService
@@ -133,6 +140,7 @@ class _ServerKwargs(TypedDict, total=False):
     failure_bundle_keys: tuple[str, ...]
     summary_service: object
     diagnosis_service: object
+    span_analysis_service: object
 
 
 class SummaryError(RuntimeError):
@@ -428,6 +436,7 @@ class WebUIService:
         self.tool_control = tool_control
         self.live_status = live_status
         self.diagnosis_service = DiagnosisService(self.workspace_root)
+        self.span_analysis_service = SpanAnalysisService(self.workspace_root)
         self.summary_service = (
             DerivedSummaryService(
                 self.workspace_root,
@@ -468,6 +477,7 @@ class WebUIService:
         if self.summary_service is not None:
             kwargs["summary_service"] = self.summary_service
         kwargs["diagnosis_service"] = self.diagnosis_service
+        kwargs["span_analysis_service"] = self.span_analysis_service
         last_error = ""
         for port in ports:
             try:
@@ -538,3 +548,100 @@ def _bounded_int(value: object, default: int, minimum: int, maximum: int) -> int
 
 
 __all__ = ["WebUIOptions", "WebUIService"]
+
+
+
+def build_span_analysis_report(
+    events: Sequence[Mapping[str, object]], *, run_id: str = "",
+) -> dict[str, object]:
+    """Analyze LLM, tool and retrieval spans with explicit coverage/unknowns."""
+    ordered = sorted(
+        (dict(event) for event in events),
+        key=lambda item: int(str(item.get("sequence") or 0) or 0))
+    groups: dict[tuple[str, str], list[dict[str, object]]] = {}
+    for event in ordered:
+        name = str(event.get("name") or "")
+        payload = event.get("payload")
+        payload_map = payload if isinstance(payload, Mapping) else {}
+        if name in {"llm_attempt_completed", "llm_response_received"}:
+            key = ("LLM", str(event.get("span_id") or event.get("event_id") or "llm"))
+        elif name in {"tool_call_started", "tool_call_completed"}:
+            call = payload_map.get("tool_call")
+            call_map = call if isinstance(call, Mapping) else {}
+            key = ("TOOL", str(call_map.get("id") or event.get("span_id") or event.get("event_id") or "tool"))
+        elif name == "knowledge_loaded":
+            key = ("RETRIEVAL", str(event.get("span_id") or event.get("event_id") or "retrieval"))
+        else:
+            continue
+        groups.setdefault(key, []).append(event)
+    spans: list[dict[str, object]] = []
+    for (group_kind, group_key), group in groups.items():
+        span_name = ""
+        if group_kind == "LLM":
+            checks = _llm_span_checks(group)
+            model_name = ""
+            for item in group:
+                item_payload = item.get("payload")
+                if isinstance(item_payload, Mapping) and item_payload.get("model"):
+                    model_name = str(item_payload.get("model")); break
+            span_name = ("chat " + model_name).strip()
+        elif group_kind == "TOOL":
+            checks = _tool_span_checks(group)
+            start = next((item for item in group if item.get("name") == "tool_call_started"), group[0])
+            start_payload = start.get("payload")
+            payload = start_payload if isinstance(start_payload, Mapping) else {}
+            raw_call = payload.get("tool_call")
+            call = raw_call if isinstance(raw_call, Mapping) else {}
+            span_name = str(call.get("name") or "tool")
+        else:
+            checks = _retrieval_span_checks(group)
+            span_name = "retrieval.knowledge"
+        verdict, coverage = _span_overall(checks)
+        flags = [
+            f"{check}:{data.get('verdict')}"
+            for check, data in checks.items()
+            if data.get("verdict") in {"warn", "fail", "unknown"}
+        ]
+        status = "error" if verdict == "fail" else "ok"
+        evidence = [f"seq:{item.get('sequence')}" for item in group]
+        spans.append({
+            "span_id": str(group[0].get("span_id") or group_key),
+            "kind": group_kind, "name": span_name.strip(), "status": status,
+            "verdict": verdict, "coverage": coverage,
+            "checks": checks, "flags": flags, "evidence": evidence,
+        })
+    summary: dict[str, dict[str, int]] = {}
+    for kind in ("LLM", "TOOL", "RETRIEVAL"):
+        rows = [item for item in spans if item["kind"] == kind]
+        summary[kind] = {
+            "total": len(rows),
+            **{v: sum(1 for item in rows if item["verdict"] == v)
+               for v in ("pass", "warn", "fail", "unknown")},
+        }
+    return {
+        "schema": "span-analysis-v1",
+        "analysis_level": "span",
+        "run_id": run_id,
+        "event_count": len(ordered),
+        "spans": spans,
+        "summary": summary,
+        "view": view_metadata(
+            view_kind="derived", schema_version="span-analysis-v1",
+            source="observability_events", event_count=len(ordered),
+            event_cursor=int(str(ordered[-1].get("sequence") or 0)) if ordered else 0,
+            derived=True, lossy=True,
+            canonical_source="observability_events",
+            filters={"run_id": run_id}),
+    }
+
+
+class SpanAnalysisService:
+    """Run detailed span-level checks for LLM, tool and retrieval spans."""
+
+    def __init__(self, workspace_root: Path) -> None:
+        self.workspace_root = Path(workspace_root).expanduser().resolve()
+
+    def analyze_run(
+        self, run_id: str, events: Sequence[Mapping[str, object]],
+    ) -> dict[str, object]:
+        return build_span_analysis_report(events, run_id=run_id)

@@ -59,6 +59,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         failure_bundle_keys: Sequence[str] = (),
         summary_service: object | None = None,
         diagnosis_service: object | None = None,
+        span_analysis_service: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
@@ -67,6 +68,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         self.failure_bundle_keys = tuple(failure_bundle_keys)
         self.summary_service = summary_service
         self.diagnosis_service = diagnosis_service
+        self.span_analysis_service = span_analysis_service
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -240,7 +242,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 body = json.dumps(bundle, ensure_ascii=False, indent=2, default=str).encode("utf-8")
                 self._send_download(body, _export_name(parts[3], "", "failure-bundle"))
                 return
-            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain", "narrative", "failure-diagnosis"}:
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain", "narrative", "failure-diagnosis", "span-analysis"}:
                 events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
                 if parts[4] == "failure-context":
                     payload = build_failure_context_report(events, run_id=parts[3], before=_query_int(query, "before", 40, 0, 500), after=_query_int(query, "after", 20, 0, 500))
@@ -251,6 +253,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         events, run_id=parts[3],
                         after_sequence=_query_int(query, "after_sequence", 0, 0, 2_000_000_000),
                         limit=_query_int(query, "limit", 200, 1, 2_000))
+                elif parts[4] == "span-analysis":
+                    service = self.dashboard.span_analysis_service
+                    payload = getattr(service, "analyze_run")(parts[3], events) if service is not None else {"error": "span_analysis_unavailable"}
                 elif parts[4] == "failure-diagnosis":
                     run_payload = self.dashboard.store.get_run(parts[3])
                     contract = run_payload.get("agent_contract")

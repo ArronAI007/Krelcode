@@ -33,6 +33,7 @@ const state = {
   derivedSummary: null,
   diagnosis: null,
   sessionDiagnosis: null,
+  spanAnalysis: null,
   repairPlan: null,
   repairValidation: null,
   memoryOperations: null,
@@ -3177,6 +3178,40 @@ async function exportRegressionCase() {
   }
 }
 
+function renderSpanAnalysis(report) {
+  const root = $("fc-span-analysis");
+  const detail = $("fc-span-detail");
+  if (!root || !detail) return;
+  root.className = "kv";
+  root.replaceChildren();
+  detail.className = "mini-events";
+  detail.replaceChildren();
+  if (!report || !report.summary) {
+    root.className = "kv empty";
+    root.textContent = report?.error || "暂无 Span 级分析";
+    return;
+  }
+  for (const kind of ["LLM", "TOOL", "RETRIEVAL"]) {
+    const s = report.summary[kind] || {};
+    root.append(
+      make("span", "key", kind),
+      make("span", "value", `total ${s.total ?? 0} · pass ${s.pass ?? 0} · warn ${s.warn ?? 0} · fail ${s.fail ?? 0} · unknown ${s.unknown ?? 0}`),
+    );
+  }
+  const spans = report.spans || [];
+  if (!spans.length) {
+    detail.textContent = "暂无 LLM / Tool / Retrieval Span";
+    return;
+  }
+  for (const span of spans.slice(0, 40)) {
+    const checks = Object.entries(span.checks || {})
+      .map(([name, data]) => `${name}=${data.verdict}(${data.coverage})`)
+      .join(" · ");
+    detail.append(make("div", `mini-event${span.verdict === "fail" ? " fc-failure" : ""}`,
+      `${span.kind} · ${span.name || span.span_id} · ${span.verdict}/${span.coverage} · ${checks}`));
+  }
+}
+
 function renderSessionDiagnosis(report) {
   const root = $("fc-session-diagnosis");
   const detail = $("fc-session-detail");
@@ -3256,13 +3291,14 @@ async function loadFailureContext() {
   if (!state.currentRunId) return;
   try {
     const run = encodeURIComponent(state.currentRunId);
-    const [failure, decisions, tools, narrative, diagnosis, sessionDiagnosis] = await Promise.all([
+    const [failure, decisions, tools, narrative, diagnosis, sessionDiagnosis, spanAnalysis] = await Promise.all([
       fetchJSON(`/api/v1/runs/${run}/failure-context?before=40&after=20`),
       fetchJSON(`/api/v1/runs/${run}/decision-chain`),
       fetchJSON(`/api/v1/runs/${run}/tool-chain`),
       fetchJSON(`/api/v1/runs/${run}/narrative?after_sequence=0&limit=120`),
       fetchJSON(`/api/v1/runs/${run}/failure-diagnosis`),
       fetchJSON(`/api/v1/runs/${run}/failure-diagnosis?scope=session`),
+      fetchJSON(`/api/v1/runs/${run}/span-analysis`),
     ]);
     state.failureContext = failure;
     state.decisionChain = decisions;
@@ -3270,10 +3306,12 @@ async function loadFailureContext() {
     state.narrative = narrative;
     state.diagnosis = diagnosis;
     state.sessionDiagnosis = sessionDiagnosis;
+    state.spanAnalysis = spanAnalysis;
     renderFailureContext(failure, decisions, tools);
     renderNarrative(narrative);
     renderDiagnosis(diagnosis);
     renderSessionDiagnosis(sessionDiagnosis);
+    renderSpanAnalysis(spanAnalysis);
   } catch (error) {
     showError(`Failure Context 加载失败：${error.message}`);
   }
