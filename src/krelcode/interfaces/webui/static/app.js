@@ -34,6 +34,7 @@ const state = {
   diagnosis: null,
   sessionDiagnosis: null,
   spanAnalysis: null,
+  traceAnalysis: null,
   repairPlan: null,
   repairValidation: null,
   memoryOperations: null,
@@ -3178,6 +3179,34 @@ async function exportRegressionCase() {
   }
 }
 
+function renderTraceAnalysis(report) {
+  const root = $("fc-trace-analysis");
+  const detail = $("fc-trace-detail");
+  if (!root || !detail) return;
+  root.className = "kv";
+  root.replaceChildren();
+  detail.className = "mini-events";
+  detail.replaceChildren();
+  if (!report || !report.checks) {
+    root.className = "kv empty";
+    root.textContent = report?.error || "暂无 Trace 级分析";
+    return;
+  }
+  for (const [label, value] of [
+    ["Verdict", `${report.verdict || "unknown"} / ${report.coverage || "—"}`],
+    ["Actual path", (report.actual_path || []).join(" → ") || "—"],
+    ["Expected path", (report.expected_path || []).join(" → ") || "not set"],
+    ["Events", report.event_count ?? 0],
+    ["Schema", report.view?.schema_version || "trace-analysis-v1"],
+  ]) {
+    root.append(make("span", "key", label), make("span", "value", String(value ?? "—")));
+  }
+  for (const [name, check] of Object.entries(report.checks || {})) {
+    detail.append(make("div", `mini-event${check.verdict === "fail" ? " fc-failure" : ""}`,
+      `${name}: ${check.verdict}/${check.coverage}${check.detail ? ` · ${check.detail}` : ""}`));
+  }
+}
+
 function renderSpanAnalysis(report) {
   const root = $("fc-span-analysis");
   const detail = $("fc-span-detail");
@@ -3291,7 +3320,7 @@ async function loadFailureContext() {
   if (!state.currentRunId) return;
   try {
     const run = encodeURIComponent(state.currentRunId);
-    const [failure, decisions, tools, narrative, diagnosis, sessionDiagnosis, spanAnalysis] = await Promise.all([
+    const [failure, decisions, tools, narrative, diagnosis, sessionDiagnosis, spanAnalysis, traceAnalysis] = await Promise.all([
       fetchJSON(`/api/v1/runs/${run}/failure-context?before=40&after=20`),
       fetchJSON(`/api/v1/runs/${run}/decision-chain`),
       fetchJSON(`/api/v1/runs/${run}/tool-chain`),
@@ -3299,6 +3328,7 @@ async function loadFailureContext() {
       fetchJSON(`/api/v1/runs/${run}/failure-diagnosis`),
       fetchJSON(`/api/v1/runs/${run}/failure-diagnosis?scope=session`),
       fetchJSON(`/api/v1/runs/${run}/span-analysis`),
+      fetchJSON(`/api/v1/runs/${run}/trace-analysis`),
     ]);
     state.failureContext = failure;
     state.decisionChain = decisions;
@@ -3307,11 +3337,13 @@ async function loadFailureContext() {
     state.diagnosis = diagnosis;
     state.sessionDiagnosis = sessionDiagnosis;
     state.spanAnalysis = spanAnalysis;
+    state.traceAnalysis = traceAnalysis;
     renderFailureContext(failure, decisions, tools);
     renderNarrative(narrative);
     renderDiagnosis(diagnosis);
     renderSessionDiagnosis(sessionDiagnosis);
     renderSpanAnalysis(spanAnalysis);
+    renderTraceAnalysis(traceAnalysis);
   } catch (error) {
     showError(`Failure Context 加载失败：${error.message}`);
   }

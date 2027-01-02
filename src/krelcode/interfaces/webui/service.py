@@ -636,7 +636,7 @@ def build_span_analysis_report(
 
 
 class SpanAnalysisService:
-    """Run detailed span-level checks for LLM, tool and retrieval spans."""
+    """Run span- and trace-level diagnostic projections."""
 
     def __init__(self, workspace_root: Path) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
@@ -645,3 +645,156 @@ class SpanAnalysisService:
         self, run_id: str, events: Sequence[Mapping[str, object]],
     ) -> dict[str, object]:
         return build_span_analysis_report(events, run_id=run_id)
+
+    def analyze_trace(
+        self, run_id: str, events: Sequence[Mapping[str, object]],
+        *, expected_path: Sequence[str] | None = None,
+    ) -> dict[str, object]:
+        return build_trace_analysis_report(events, run_id=run_id, expected_path=expected_path)
+
+
+def _tr_check(verdict: str, coverage: str, evidence: Sequence[str], detail: str = "", **metrics: object) -> dict[str, object]:
+    return {"verdict": verdict, "coverage": coverage, "evidence": list(evidence)[:20], "detail": detail[:300], **metrics}
+
+
+def _tr_payload(event: Mapping[str, object]) -> Mapping[str, Any]:
+    raw = event.get("payload")
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def _tr_map(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _tr_token(name: str) -> str:
+    if name in {"run_started", "run_finished", "run_failed", "run_cancelled"}: return name if name == "run_started" else "finish"
+    if name.startswith("llm_"): return "model"
+    if name.startswith("tool_call_"): return "tool"
+    if name in {"approval_requested", "approval_resolved", "security_decision_recorded", "permission_denied"}: return "approval"
+    if name == "knowledge_loaded": return "retrieval"
+    if name.startswith("memory_"): return "memory"
+    if name.startswith("context_") or name.startswith("compact"): return "context"
+    return ""
+
+
+def build_trace_analysis_report(events: Sequence[Mapping[str, object]], *, run_id: str = "", expected_path: Sequence[str] | None = None) -> dict[str, object]:
+    """Analyze path conformance, retry/loop/backtracking and data passing."""
+    ordered: list[Mapping[str, Any]] = sorted(events, key=lambda e: int(str(e.get("sequence") or 0) or 0))
+    names = [str(e.get("name") or "") for e in ordered]
+    ev = [f"seq:{e.get('sequence')}" for e in ordered]
+    starts = [i for i, n in enumerate(names) if n == "run_started"]
+    terminals = [i for i, n in enumerate(names) if n in {"run_finished", "run_failed", "run_cancelled"}]
+    violations: list[str] = []
+    if not starts: violations.append("missing_run_started")
+    elif starts[0] != 0 and any(names[i] in {"llm_response_received", "llm_attempt_completed", "tool_call_started"} for i in range(starts[0])):
+        violations.append("activity_before_run_started")
+    if not terminals: violations.append("missing_terminal_event")
+    elif terminals[0] != len(names) - 1: violations.append("events_after_terminal")
+    tokens = [_tr_token(n) for n in names]
+    actual_path = list(dict.fromkeys([t for t in tokens if t]))
+    expected = [str(t) for t in (expected_path or []) if str(t).strip()]
+    missing: list[str] = []; out_of_order: list[str] = []
+    if expected:
+        pos = -1
+        for token in expected:
+            matches = [i for i, t in enumerate(tokens) if t == token and i > pos]
+            if matches: pos = matches[0]
+            elif token in actual_path: out_of_order.append(token)
+            else: missing.append(token)
+    path_verdict = "fail" if (violations or missing or out_of_order) else ("unknown" if not terminals or len(ordered) < 2 else "pass")
+    path_check = _tr_check(path_verdict, "full" if expected else "partial", ev, ";".join(violations + [f"missing:{m}" for m in missing] + [f"order:{o}" for o in out_of_order]), expected_path=expected, actual_path=actual_path)
+    # Retry / backtracking / loop
+    steps = [int(str(_tr_payload(e).get("step"))) for e in ordered
+             if str(e.get("name") or "") == "step_started" and isinstance(_tr_payload(e).get("step"), (int, float))]
+    backtracks = [steps[i] for i in range(1, len(steps)) if steps[i] < steps[i - 1]]
+    replans = sum(1 for e in ordered if str(e.get("name") or "") == "recovery_decided"
+                  and str(_tr_payload(e).get("strategy") or "") == "replan")
+    attempts: dict[str, int] = {}; retry_events: list[str] = []
+    for e in ordered:
+        if str(e.get("name") or "") != "llm_attempt_completed": continue
+        payload = _tr_payload(e)
+        cid = str(payload.get("call_id") or payload.get("attempt_id") or "llm")
+        idx = int(str(payload.get("attempt_index") or 0) or 0)
+        attempts[cid] = max(attempts.get(cid, 0), idx)
+        if idx > 0: retry_events.append(f"seq:{e.get('sequence')}")
+    max_attempt = max(attempts.values(), default=0)
+    retry_check = _tr_check("unknown", "missing", [], "no llm attempt metadata") if not attempts else _tr_check(
+        "fail" if max_attempt > 10 else "warn" if max_attempt >= 2 else "pass", "full", retry_events,
+        "retry limit exceeded" if max_attempt > 10 else "high retry count" if max_attempt >= 2 else "retries within bounds", max_attempt_index=max_attempt)
+    step_check = _tr_check("unknown", "missing", [], "step markers not recorded") if not steps else _tr_check(
+        "fail" if len(backtracks) > 1 else "warn" if backtracks else "pass", "full", ev,
+        f"step regression: {backtracks[:5]}" if backtracks else "steps monotonic", step_count=len(steps))
+    loop_counts: dict[str, int] = {}; sig_events: dict[str, list[str]] = {}
+    for e in ordered:
+        if str(e.get("name") or "") != "tool_call_started": continue
+        payload = _tr_payload(e)
+        call = payload.get("tool_call"); call_map = call if isinstance(call, Mapping) else {}
+        tname = str(call_map.get("name") or "")
+        if not tname: continue
+        key = tname + ":" + hashlib.sha256(json.dumps(call_map.get("arguments") or {}, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        loop_counts[key] = loop_counts.get(key, 0) + 1; sig_events.setdefault(key, []).append(f"seq:{e.get('sequence')}")
+    max_loop = max(loop_counts.values(), default=0)
+    loop_check = _tr_check("unknown", "missing", [], "no tool calls") if not loop_counts else _tr_check(
+        "fail" if max_loop >= 3 else "warn" if max_loop == 2 else "pass", "full",
+        [s for k, v in loop_counts.items() if v >= 2 for s in sig_events[k]],
+        f"repeated tool signature x{max_loop}" if max_loop >= 2 else "no repeated tool signatures", max_repeat=max_loop)
+    replay_check = _tr_check("fail" if replans > 5 else "warn" if replans >= 2 else "pass" if replans or steps else "unknown",
+                             "partial" if replans else "full", ev, f"replan_count={replans}", replan_count=replans)
+    # Data passing
+    requested: dict[str, str] = {}; started: dict[str, str] = {}; start_args: dict[str, str] = {}
+    data_errors: list[str] = []; data_warnings: list[str] = []; data_events: list[str] = []; requested_order: list[str] = []
+    for e in ordered:
+        n = str(e.get("name") or ""); payload = _tr_payload(e)
+        if n == "llm_response_received":
+            msg = _tr_map(payload.get("message"))
+            raw_calls = msg.get("tool_calls")
+            for call in raw_calls if isinstance(raw_calls, list) else []:
+                if isinstance(call, Mapping) and call.get("id"):
+                    cid = str(call.get("id")); requested[cid] = str(call.get("name") or ""); requested_order.append(cid); data_events.append(f"seq:{e.get('sequence')}")
+        elif n == "tool_call_started":
+            call = _tr_map(payload.get("tool_call"))
+            cid = str(call.get("id") or ""); tname = str(call.get("name") or "")
+            if cid:
+                started[cid] = tname; start_args[cid] = hashlib.sha256(json.dumps(call.get("arguments") or {}, sort_keys=True, default=str).encode()).hexdigest()
+                if cid in requested and requested[cid] and tname and requested[cid] != tname: data_errors.append(f"name_mismatch:{cid}")
+                elif requested and cid not in requested: data_warnings.append(f"unexpected_tool_call:{cid}")
+        elif n == "tool_call_completed":
+            call = _tr_map(payload.get("tool_call"))
+            cid = str(call.get("id") or "")
+            if cid not in started: data_errors.append(f"orphan_tool_result:{cid}")
+            if cid in started and isinstance(call.get("arguments"), Mapping):
+                if hashlib.sha256(json.dumps(call.get("arguments"), sort_keys=True, default=str).encode()).hexdigest() != start_args.get(cid): data_errors.append(f"arguments_mismatch:{cid}")
+        elif n in {"approval_requested", "approval_resolved", "security_decision_recorded"}:
+            ref = str(payload.get("tool_call_id") or "")
+            if ref and ref not in started and ref not in requested: data_errors.append(f"dangling_tool_ref:{ref}")
+        elif n == "subagent_spawned":
+            required = payload.get("required_facts"); provided = payload.get("facts") or payload.get("handoff_facts")
+            if isinstance(required, (list, tuple)) and isinstance(provided, (list, tuple)):
+                missing_facts = [str(x) for x in required if str(x) not in {str(y) for y in provided}]
+                if missing_facts: data_errors.append("handoff_missing:" + ",".join(missing_facts[:5]))
+    completed_ids: set[str] = set(); next_model_found: dict[str, bool] = {}
+    for e in ordered:
+        n = str(e.get("name") or ""); payload = _tr_payload(e)
+        if n == "tool_call_completed":
+            call = _tr_map(payload.get("tool_call"))
+            cid = str(call.get("id") or ""); completed_ids.add(cid); next_model_found[cid] = False
+        elif n in {"llm_response_received", "llm_attempt_completed"}:
+            for cid in completed_ids: next_model_found[cid] = True
+    for cid in requested_order:
+        if cid not in started: data_errors.append(f"missing_tool_call:{cid}")
+        elif cid not in completed_ids: data_errors.append(f"missing_tool_result:{cid}")
+        elif not next_model_found.get(cid, False) and terminals: data_errors.append(f"tool_result_not_consumed:{cid}")
+    data_verdict = "fail" if data_errors else "unknown" if not requested and not started and not data_events else "warn" if data_warnings else "pass"
+    data_check = _tr_check(data_verdict, "full" if (requested or started) else "missing", data_events[:20], ";".join(data_errors + data_warnings), error_count=len(data_errors), warning_count=len(data_warnings))
+    checks = {"path_conformance": path_check, "step_monotonicity": step_check, "retry_bounds": retry_check,
+              "loop_detection": loop_check, "backtracking": replay_check, "data_passing": data_check}
+    verdict, coverage = _span_overall(checks)
+    return {
+        "schema": "trace-analysis-v1", "analysis_level": "trace", "run_id": run_id,
+        "event_count": len(ordered), "actual_path": actual_path, "expected_path": expected,
+        "checks": checks, "flags": [f"{k}:{v.get('verdict')}" for k, v in checks.items() if v.get("verdict") in {"warn", "fail", "unknown"}],
+        "verdict": verdict, "coverage": coverage,
+        "view": view_metadata(view_kind="derived", schema_version="trace-analysis-v1", source="observability_events",
+                              event_count=len(ordered), event_cursor=int(str(ordered[-1].get("sequence") or 0)) if ordered else 0,
+                              derived=True, lossy=True, canonical_source="observability_events", filters={"run_id": run_id, "expected_path": expected}),
+    }

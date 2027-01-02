@@ -560,6 +560,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `interfaces/webui/service.py::build_span_analysis_report/SpanAnalysisService` 输出
   `span-analysis-v1`（analysis_level=span）；`GET /api/v1/runs/{id}/span-analysis`
   与 Web UI Failure Context Span Analysis 区块对接；缺失元数据显式 `unknown+coverage`。
+- Trace 级协调分析：`interfaces/webui/service.py::build_trace_analysis_report` 检查
+  path_conformance/step_monotonicity/retry_bounds/loop_detection/backtracking/data_passing，
+  支持 expected_path 输入；`GET /api/v1/runs/{id}/trace-analysis` 与 Web UI Trace Analysis
+  区块对接。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

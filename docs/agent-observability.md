@@ -442,6 +442,22 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   `POST /api/v1/runs/{id}/failure-diagnosis`（导出回归包）；Web UI Failure Context
   页签新增 Diagnosis 区块、约束/根因候选/rerun plan 展示与“导出回归包”按钮。
 
+### Trace 级执行协调分析（Path / Retry / Loop / Data Passing）
+
+`interfaces/webui/service.py::build_trace_analysis_report()`（`SpanAnalysisService.analyze_trace()`，
+`GET /api/v1/runs/{id}/trace-analysis?expected_path=a,b,c`）分析一次完整执行的步骤协调：
+- **path_conformance**：检查 `run_started`/终态事件边界、终态后事件、执行前活动；支持
+  调用方传入 `expected_path`（token：`run_started/model/tool/approval/retrieval/memory/context/finish`）
+  校验缺失步骤与顺序违反；无期望路径时做结构规范校验并标记 `coverage=partial`；
+- **step_monotonicity**：检测 `step_started` 编号回退/backtracking；
+- **retry_bounds**：统计 `llm_attempt_completed.attempt_index`，超过 10 次 fail，高重试 warn；
+- **loop_detection**：按 tool name + arguments digest 识别重复工具调用签名，>=3 fail、=2 warn；
+- **backtracking**：统计 `recovery_decided` 的 `replan` 次数，过多显式 warn/fail；
+- **data_passing**：校验 LLM 请求的 `tool_calls` → `tool_call_started/completed` 的 id/name/参数
+  一致性、缺失工具结果、工具结果未被后续模型消费、approval/security 悬空引用、
+  subagent handoff 缺失 required facts；输出 `verdict`、`coverage`、`flags` 与 derived view；
+- Web UI Failure Context 页签新增 **Trace Analysis** 区块展示 path/retry/loop/data passing 检查。
+
 ### Span 级细粒度分析（LLM / Tool / Retrieval）
 
 `interfaces/webui/service.py::build_span_analysis_report()`（由

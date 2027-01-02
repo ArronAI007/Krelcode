@@ -158,8 +158,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._serve_static("index.html", set_cookie=True)
             return
         if not self._authorized(query):
-            self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
-            return
+            self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED); return
         if path == "/":
             self._serve_static("index.html")
             return
@@ -185,8 +184,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         if live_run_id and run.get("run_id") == live_run_id:
                             run["live"] = True
                             run["live_status"] = live.get("status", "")
-                self._send_json({"runs": runs, "live": live})
-                return
+                self._send_json({"runs": runs, "live": live}); return
             if path == "/api/v1/releases/diff":
                 left = _query_string(query, "left")
                 right = _query_string(query, "right")
@@ -198,8 +196,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             parts = [part for part in path.split("/") if part]
             if len(parts) == 4 and parts[:3] == ["api", "v1", "runs"]:
-                self._send_json(self._merged_run(parts[3]))
-                return
+                self._send_json(self._merged_run(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "events":
                 events = _filter_events(self.dashboard.store.read_events(
                     parts[3], after=_query_int(query, "after", 0, 0, 2_000_000_000),
@@ -208,8 +205,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     body = "".join(json.dumps(item, ensure_ascii=False, default=str) + "\n" for item in events).encode("utf-8")
                     self._send_download(body, _export_name(parts[3], "", "events"), content_type="application/x-ndjson")
                     return
-                self._send_json({"events": events})
-                return
+                self._send_json({"events": events}); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "trace-tree":
                 # run → trace → turn → step → span 的树；payload 不复制，只给索引
                 events = _filter_events(
@@ -230,8 +226,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send_download(
                         body, _export_name(parts[3], trace_id, "trace"))
                     return
-                self._send_json({"traces": traces})
-                return
+                self._send_json({"traces": traces}); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "failure-bundle":
                 all_events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
                 manifest = self.dashboard.store.get_run(parts[3]).get("manifest")
@@ -242,7 +237,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 body = json.dumps(bundle, ensure_ascii=False, indent=2, default=str).encode("utf-8")
                 self._send_download(body, _export_name(parts[3], "", "failure-bundle"))
                 return
-            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain", "narrative", "failure-diagnosis", "span-analysis"}:
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain", "narrative", "failure-diagnosis", "span-analysis", "trace-analysis"}:
                 events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
                 if parts[4] == "failure-context":
                     payload = build_failure_context_report(events, run_id=parts[3], before=_query_int(query, "before", 40, 0, 500), after=_query_int(query, "after", 20, 0, 500))
@@ -256,6 +251,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 elif parts[4] == "span-analysis":
                     service = self.dashboard.span_analysis_service
                     payload = getattr(service, "analyze_run")(parts[3], events) if service is not None else {"error": "span_analysis_unavailable"}
+                elif parts[4] == "trace-analysis":
+                    raw_path = _query_string(query, "expected_path")
+                    tokens = tuple(item.strip() for item in raw_path.split(",") if item.strip()) if raw_path else None
+                    service = self.dashboard.span_analysis_service
+                    payload = getattr(service, "analyze_trace")(parts[3], events, expected_path=tokens) if service is not None else {"error": "trace_analysis_unavailable"}
                 elif parts[4] == "failure-diagnosis":
                     run_payload = self.dashboard.store.get_run(parts[3])
                     contract = run_payload.get("agent_contract")
@@ -268,8 +268,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         payload = getattr(service, "diagnose_run")(parts[3], events, contract=contract if isinstance(contract, Mapping) else None)
                 else:
                     payload = build_decision_chain_report(events, run_id=parts[3])
-                self._send_json(payload)
-                return
+                self._send_json(payload); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "traces":
                 events = _filter_events(self.dashboard.store.read_events(parts[3], after=0, limit=50_000), query)
                 self._send_json({"traces": _group_traces(events)}); return

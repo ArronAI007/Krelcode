@@ -932,3 +932,123 @@ def test_span_analysis_http_endpoint(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def _trace_events() -> list[dict[str, object]]:
+    return [
+        _ev(1, "run_started", "run", span_id="run"),
+        _ev(2, "step_started", "step", payload={"step": 1}),
+        _ev(3, "llm_attempt_completed", "model", span_id="llm1",
+            payload={"call_id": "c1", "attempt_index": 0}),
+        _ev(4, "llm_response_received", "model", span_id="llm1", payload={
+            "message": {"role": "assistant", "content": "",
+                        "tool_calls": [{"id": "tool-1", "name": "read_file",
+                                        "arguments": {}}]}}),
+        _ev(5, "tool_call_started", "tool", span_id="tool1", payload={
+            "tool_call": {"id": "tool-1", "name": "read_file",
+                          "arguments": {"path": "a"}}}),
+        _ev(6, "tool_call_completed", "tool", span_id="tool1", payload={
+            "tool_call": {"id": "tool-1", "name": "read_file"},
+            "is_error": False}),
+        _ev(7, "step_started", "step", payload={"step": 2}),
+        _ev(8, "llm_response_received", "model", span_id="llm2", payload={
+            "message": {"role": "assistant", "content": "done"}}),
+        _ev(9, "run_finished", "run", span_id="run"),
+    ]
+
+
+def test_trace_analysis_path_loop_backtracking_and_data_passing() -> None:
+    from krelcode.interfaces.webui.service import build_trace_analysis_report
+
+    good = build_trace_analysis_report(
+        _trace_events(), run_id="run-views",
+        expected_path=["run_started", "model", "tool", "model", "finish"])
+    assert good["schema"] == "trace-analysis-v1"
+    assert good["analysis_level"] == "trace"
+    assert good["checks"]["path_conformance"]["verdict"] == "pass"
+    assert good["checks"]["step_monotonicity"]["verdict"] == "pass"
+    assert good["checks"]["retry_bounds"]["verdict"] == "pass"
+    assert good["checks"]["loop_detection"]["verdict"] == "pass"
+    assert good["checks"]["backtracking"]["verdict"] == "pass"
+    assert good["checks"]["data_passing"]["verdict"] == "pass"
+    assert good["verdict"] == "pass"
+
+    bad_events = [
+        _ev(1, "run_started", "run", span_id="run"),
+        _ev(2, "step_started", "step", payload={"step": 3}),
+        _ev(3, "step_started", "step", payload={"step": 1}),
+        _ev(4, "llm_attempt_completed", "model", span_id="llm1",
+            payload={"call_id": "c1", "attempt_index": 11}),
+        _ev(5, "llm_response_received", "model", span_id="llm1", payload={
+            "message": {"role": "assistant", "content": "",
+                        "tool_calls": [{"id": "c1", "name": "read_file",
+                                        "arguments": {}}]}}),
+        _ev(6, "tool_call_started", "tool", span_id="tool1", payload={
+            "tool_call": {"id": "c1", "name": "write_file",
+                          "arguments": {"path": "x"}}}),
+        _ev(7, "tool_call_started", "tool", span_id="tool2", payload={
+            "tool_call": {"id": "c9", "name": "read_file",
+                          "arguments": {"path": "x"}}}),
+        _ev(8, "tool_call_started", "tool", span_id="tool2", payload={
+            "tool_call": {"id": "c9", "name": "read_file",
+                          "arguments": {"path": "x"}}}),
+        _ev(9, "tool_call_started", "tool", span_id="tool2", payload={
+            "tool_call": {"id": "c9", "name": "read_file",
+                          "arguments": {"path": "x"}}}),
+        _ev(10, "tool_call_completed", "tool", span_id="tool1", payload={
+            "tool_call": {"id": "c1", "name": "write_file"},
+            "is_error": False}),
+        _ev(11, "subagent_spawned", "subagent", span_id="sub",
+            payload={"required_facts": ["a", "b"], "facts": ["a"]}),
+        _ev(12, "run_finished", "run", span_id="run"),
+    ]
+    bad = build_trace_analysis_report(
+        bad_events, run_id="run-views",
+        expected_path=["run_started", "model", "retrieval", "finish"])
+    checks = bad["checks"]
+    assert checks["path_conformance"]["verdict"] == "fail"
+    assert "missing:retrieval" in checks["path_conformance"]["detail"]
+    assert checks["step_monotonicity"]["verdict"] == "warn"
+    assert checks["retry_bounds"]["verdict"] == "fail"
+    assert checks["loop_detection"]["verdict"] == "fail"
+    assert checks["loop_detection"]["max_repeat"] == 3
+    assert checks["data_passing"]["verdict"] == "fail"
+    detail = checks["data_passing"]["detail"]
+    assert "name_mismatch:c1" in detail
+    assert "handoff_missing:a,b" in detail or "handoff_missing:b" in detail
+    assert bad["view"]["view_kind"] == "derived"
+
+    minimal = build_trace_analysis_report([
+        _ev(1, "run_started", "run", span_id="run"),
+        _ev(2, "run_finished", "run", span_id="run"),
+    ], run_id="run-views")
+    assert minimal["checks"]["retry_bounds"]["verdict"] == "unknown"
+    assert minimal["checks"]["loop_detection"]["verdict"] == "unknown"
+    assert minimal["checks"]["data_passing"]["verdict"] == "unknown"
+
+
+def test_trace_analysis_http_endpoint(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui.service import SpanAnalysisService
+
+    _write_run(tmp_path, _trace_events())
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(
+        ("127.0.0.1", 0), store, TOKEN,
+        span_analysis_service=SpanAnalysisService(tmp_path))
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        with urllib.request.urlopen(
+            f"{base}/api/v1/runs/run-views/trace-analysis?expected_path=run_started,model,tool,model,finish&token={TOKEN}",
+            timeout=5,
+        ) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert body["schema"] == "trace-analysis-v1"
+        assert body["analysis_level"] == "trace"
+        assert body["expected_path"] == ["run_started", "model", "tool", "model", "finish"]
+        assert body["checks"]["path_conformance"]["verdict"] == "pass"
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)
