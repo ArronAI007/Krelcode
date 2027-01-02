@@ -168,11 +168,16 @@ def test_memory_operations_report_exposes_view_contract(tmp_path: Path) -> None:
     assert report["view"]["truncated"] is False
 
 
-def _write_run(workspace: Path, events: list[dict[str, object]]) -> None:
-    run_dir = workspace / ".krelcode" / "observability" / "runs" / "run-views"
+def _write_run(
+    workspace: Path,
+    events: list[dict[str, object]],
+    *,
+    run_id: str = "run-views",
+) -> None:
+    run_dir = workspace / ".krelcode" / "observability" / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     manifest = RunManifest(
-        run_id="run-views", started_at=time.time(), workspace_root=str(workspace),
+        run_id=run_id, started_at=time.time(), workspace_root=str(workspace),
         code_version="test", provider="mock", model="mock", run_mode="test",
         permission_mode="default", config_hash="c", tool_catalog_hash="t",
         session_id="session-views",
@@ -180,7 +185,7 @@ def _write_run(workspace: Path, events: list[dict[str, object]]) -> None:
     (run_dir / "manifest.json").write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
     envelopes = [
         EventEnvelope(
-            run_id="run-views", sequence=int(item["sequence"]),
+            run_id=run_id, sequence=int(item["sequence"]),
             timestamp=float(item["timestamp"]), source_timestamp=float(item["timestamp"]),
             observed_at=float(item["timestamp"]), event_id=str(item["event_id"]),
             trace_id=str(item["trace_id"]), session_id="session-views",
@@ -619,6 +624,112 @@ def test_failure_diagnosis_http_get_and_regression_export(tmp_path: Path) -> Non
             exported = json.loads(response.read().decode("utf-8"))
         assert exported["schema"] == "regression-case-v1"
         assert Path(exported["path"]).is_file()
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)
+
+
+def _candidate_events() -> list[dict[str, object]]:
+    return [
+        _ev(1, "run_started", "run", span_id="run", payload={"task_id": "task-1"}),
+        _ev(2, "tool_call_started", "tool", span_id="tool", parent_span_id="run",
+            payload={"tool_call": {"id": "call-ok", "name": "read_file",
+                                   "arguments": {"path": "a.py"}}}),
+        _ev(3, "tool_call_completed", "tool", span_id="tool", parent_span_id="run",
+            payload={"tool_call": {"id": "call-ok", "name": "read_file"},
+                     "is_error": False, "content_chars": 10,
+                     "execution": {"status": "success",
+                                   "side_effect_observed": False}}),
+        _ev(4, "acceptance_evaluated", "run", span_id="verify",
+            payload={"acceptance": {"passed": True, "status": "passed"}}),
+        _ev(5, "run_finished", "run", span_id="run"),
+    ]
+
+
+def test_repair_plan_validation_states_and_persistence(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui import DiagnosisService
+
+    baseline = _events()
+    candidate = _candidate_events()
+    service = DiagnosisService(tmp_path)
+    plan = service.plan_repair("run-views", baseline, edit="retry without command")
+    assert plan["schema"] == "repair-plan-v1"
+    assert plan["default_mode"] == "plan_only"
+    assert plan["approval_required"] is True
+    assert plan["requires_isolated_workspace"] is True
+    assert Path(str(plan["artifact_path"])).is_file()
+
+    not_run = service.validate_repair("run-views", baseline)
+    assert not_run["validation_status"] == "not_run"
+    assert not_run["fix_validated"] is None
+    assert not_run["after"] is None
+
+    verified = service.validate_repair(
+        "run-views", baseline, candidate_events=candidate,
+        candidate_run_id="run-fixed")
+    assert verified["schema"] == "repair-validation-v1"
+    assert verified["validation_status"] == "verified"
+    assert verified["fix_validated"] is True
+    assert verified["before"]["run_succeeded"] is False
+    assert verified["after"]["run_succeeded"] is True
+    assert verified["after"]["acceptance_passed"] is True
+    assert verified["deltas"]["acceptance"] == "None -> True"
+    assert Path(str(verified["artifact_path"])).is_file()
+    assert verified["view"]["view_kind"] == "derived"
+
+    failed = service.validate_repair("run-views", baseline, candidate_events=baseline)
+    assert failed["validation_status"] == "failed"
+    assert failed["fix_validated"] is False
+
+    awaiting = service.validate_repair(
+        "run-views", baseline, executor=lambda _plan: {}, approval=False)
+    assert awaiting["validation_status"] == "awaiting_approval"
+    assert awaiting["fix_validated"] is None
+
+    executed = service.validate_repair(
+        "run-views", baseline,
+        executor=lambda _plan: {"candidate_events": candidate,
+                                "candidate_run_id": "run-exec"},
+        approval=True)
+    assert executed["validation_status"] == "verified"
+    assert executed["candidate_source"] == "executor"
+
+    broken = service.validate_repair(
+        "run-views", baseline,
+        executor=lambda _plan: (_ for _ in ()).throw(RuntimeError("executor down")),
+        approval=True)
+    assert broken["validation_status"] == "failed"
+    assert broken["fix_validated"] is False
+    assert any("executor down" in item for item in broken["errors"])
+
+
+def test_repair_plan_and_validate_http_actions(tmp_path: Path) -> None:
+    _write_run(tmp_path, _events())
+    _write_run(tmp_path, _candidate_events(), run_id="run-fixed")
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        def post(body: dict[str, object]) -> dict[str, object]:
+            request = urllib.request.Request(
+                f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return json.loads(response.read().decode("utf-8"))
+
+        plan = post({"action": "plan_repair", "edit": "use fixed tool"})
+        assert plan["schema"] == "repair-plan-v1"
+        validation = post({
+            "action": "validate_repair",
+            "candidate_run_id": "run-fixed",
+        })
+        assert validation["schema"] == "repair-validation-v1"
+        assert validation["validation_status"] == "verified"
+        assert validation["fix_validated"] is True
+        assert validation["candidate_run_id"] == "run-fixed"
     finally:
         instance.shutdown()
         thread.join(timeout=5)

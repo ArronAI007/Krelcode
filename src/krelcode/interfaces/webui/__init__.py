@@ -461,7 +461,282 @@ class DiagnosisService:
         return {"case_id": case_id, "path": str(path),
                 "schema": "regression-case-v1", "view": record["view"]}
 
+    def plan_repair(
+        self,
+        run_id: str,
+        events: Sequence[Mapping[str, object]],
+        *,
+        contract: Mapping[str, object] | None = None,
+        edit: str = "",
+        instruction: str = "",
+        persist: bool = True,
+    ) -> dict[str, object]:
+        report = self.diagnose_run(run_id, events, contract=contract)
+        critical = report.get("critical")
+        critical_map = critical if isinstance(critical, Mapping) else {}
+        digest = hashlib.sha256(json.dumps(
+            {"run_id": run_id, "critical": critical_map,
+             "edit": edit, "instruction": instruction},
+            sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+        ).hexdigest()[:12]
+        fix_id = f"fix-{self._safe(run_id)}-{digest}"
+        rerun = report.get("rerun_plan")
+        rerun_map = rerun if isinstance(rerun, Mapping) else {}
+        plan: dict[str, object] = {
+            "schema": "repair-plan-v1",
+            "fix_id": fix_id,
+            "run_id": run_id,
+            "created_at": time.time(),
+            "status": "planned",
+            "target": dict(critical_map),
+            "mutation": {
+                "type": "replace_step_input" if edit else "resume_with_instruction",
+                "edit": edit, "instruction": instruction,
+            },
+            "modes": ["plan_only", "replay_recorded", "simulated", "live"],
+            "default_mode": "plan_only",
+            "approval_required": True,
+            "requires_isolated_workspace": True,
+            "side_effect_review_required": bool(
+                rerun_map.get("side_effect_review_required", False)),
+            "execution_requires": [
+                "approval", "isolated_workspace", "side_effect_reconciliation"],
+            "diagnosis": report,
+            "view": view_metadata(
+                view_kind="derived", schema_version="repair-plan-v1",
+                source="diagnosis", event_count=len(events),
+                derived=True, lossy=True, canonical_source="observability_events",
+                filters={"run_id": run_id, "fix_id": fix_id}),
+        }
+        if persist:
+            directory = self.layout.observability / "repairs"
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / f"{fix_id}.json"
+            path.write_text(json.dumps(plan, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+            try:
+                path.chmod(0o600)
+            except OSError:
+                pass
+            plan["artifact_path"] = str(path)
+        return plan
+
+    def validate_repair(
+        self,
+        run_id: str,
+        baseline_events: Sequence[Mapping[str, object]],
+        *,
+        candidate_events: Sequence[Mapping[str, object]] | None = None,
+        candidate_run_id: str = "",
+        contract: Mapping[str, object] | None = None,
+        edit: str = "",
+        instruction: str = "",
+        executor: object | None = None,
+        approval: bool = False,
+        candidate_source: str = "submitted_candidate_events",
+        persist: bool = True,
+    ) -> dict[str, object]:
+        plan = self.plan_repair(
+            run_id, baseline_events, contract=contract, edit=edit,
+            instruction=instruction, persist=False)
+        fix_id = str(plan.get("fix_id") or "")
+        before_diag = plan.get("diagnosis")
+        before_map = before_diag if isinstance(before_diag, Mapping) else {}
+        before = _validation_metrics(baseline_events, before_map)
+
+        def result(
+            status: str,
+            fix_validated: bool | None,
+            *,
+            after: Mapping[str, object] | None = None,
+            reason: str = "",
+            errors: Sequence[str] = (),
+            evidence: Mapping[str, object] | None = None,
+        ) -> dict[str, object]:
+            after_map = dict(after) if isinstance(after, Mapping) else None
+            report: dict[str, object] = {
+                "schema": "repair-validation-v1",
+                "fix_id": fix_id,
+                "run_id": run_id,
+                "candidate_run_id": candidate_run_id,
+                "validation_status": status,
+                "fix_validated": fix_validated,
+                "reason": reason,
+                "candidate_source": candidate_source,
+                "before": before,
+                "after": after_map,
+                "deltas": _validation_deltas(before, after_map),
+                "errors": list(errors),
+                "plan": plan,
+                "evidence": dict(evidence or {}),
+                "created_at": time.time(),
+                "view": view_metadata(
+                    view_kind="derived", schema_version="repair-validation-v1",
+                    source=candidate_source, event_count=len(baseline_events),
+                    derived=True, lossy=True,
+                    canonical_source="observability_events",
+                    filters={"run_id": run_id, "candidate_run_id": candidate_run_id,
+                             "fix_id": fix_id}),
+            }
+            if persist:
+                directory = self.layout.observability / "validations"
+                directory.mkdir(parents=True, exist_ok=True)
+                path = directory / f"{fix_id}.json"
+                path.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+                try:
+                    path.chmod(0o600)
+                except OSError:
+                    pass
+                report["artifact_path"] = str(path)
+            return report
+
+        if executor is not None:
+            if bool(plan.get("approval_required")) and not approval:
+                return result("awaiting_approval", None,
+                              reason="live execution requires explicit approval")
+            try:
+                execution = executor(plan)  # type: ignore[operator]
+            except Exception as exc:
+                return result("failed", False, reason="executor failed",
+                              errors=[f"{type(exc).__name__}: {exc}"])
+            if isinstance(execution, Mapping):
+                raw_events = execution.get("candidate_events")
+                if isinstance(raw_events, (list, tuple)):
+                    candidate_events = [dict(item) for item in raw_events if isinstance(item, Mapping)]
+                candidate_run_id = str(execution.get("candidate_run_id") or candidate_run_id)
+                candidate_source = "executor"
+            else:
+                return result("inconclusive", None, reason="executor returned no evidence",
+                              errors=["executor_no_evidence"])
+        if candidate_events is None:
+            return result("not_run", None,
+                          reason="no candidate events or executor provided; plan only")
+        if not candidate_events:
+            return result("inconclusive", None,
+                          reason="candidate evidence is empty",
+                          errors=["empty_candidate_events"])
+        after_diag = self.diagnose_run(
+            candidate_run_id or run_id, candidate_events, contract=contract)
+        after = _validation_metrics(candidate_events, after_diag)
+        status, fix_validated, reason = _validation_verdict(before, after)
+        return result(
+            status, fix_validated, after=after, reason=reason,
+            evidence={
+                "baseline_event_count": len(baseline_events),
+                "candidate_event_count": len(candidate_events),
+                "baseline_critical": before_map.get("critical"),
+                "candidate_critical": after_diag.get("critical"),
+                "baseline_constraint_issues": before.get("constraint_violations"),
+                "candidate_constraint_issues": after.get("constraint_violations"),
+            })
+
     @staticmethod
     def _safe(value: str) -> str:
         safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
         return safe.strip(".") or "run"
+
+
+def _validation_metrics(
+    events: Sequence[Mapping[str, object]],
+    diagnosis: Mapping[str, object],
+) -> dict[str, object]:
+    ordered = sorted((dict(item) for item in events), key=_diag_seq)
+    run_finished = any(_diag_name(item) == "run_finished" for item in ordered)
+    run_failed = any(_diag_name(item) in {"run_failed", "run_cancelled"} for item in ordered)
+    acceptances = [item for item in ordered if _diag_name(item) == "acceptance_evaluated"]
+    acceptance_passed: bool | None = None
+    if acceptances:
+        last_payload = _diag_payload(acceptances[-1])
+        acc = last_payload.get("acceptance")
+        acc_map = acc if isinstance(acc, Mapping) else last_payload
+        passed = acc_map.get("passed")
+        status = str(acc_map.get("status") or "").lower()
+        if passed is True or status == "passed":
+            acceptance_passed = True
+        elif passed is False or status in {"failed", "failure", "needs_review", "rejected"}:
+            acceptance_passed = False
+    checks = diagnosis.get("constraint_checks")
+    constraint_violations = sum(
+        1 for item in (checks if isinstance(checks, list) else [])
+        if isinstance(item, Mapping) and item.get("verdict") in {"violated", "unknown"})
+    findings = diagnosis.get("collaboration_findings")
+    finding_count = len(findings) if isinstance(findings, list) else 0
+    errors = 0
+    tool_errors = 0
+    llm_errors = 0
+    for event in ordered:
+        name = _diag_name(event)
+        payload = _diag_payload(event)
+        if str(event.get("kind") or "") == "error" or name in {
+                "error_occurred", "error_classified", "run_failed"}:
+            errors += 1
+        if name == "tool_call_completed" and bool(payload.get("is_error")):
+            tool_errors += 1
+        if name == "llm_attempt_completed":
+            outcome = str(payload.get("outcome") or "").lower()
+            if outcome not in {"", "completed", "success", "succeeded"} or payload.get("error_kind"):
+                llm_errors += 1
+    return {
+        "run_finished": run_finished,
+        "run_succeeded": bool(run_finished and not run_failed),
+        "run_failed": run_failed,
+        "acceptance_passed": acceptance_passed,
+        "constraint_violations": constraint_violations,
+        "collaboration_findings": finding_count,
+        "error_events": errors,
+        "tool_errors": tool_errors,
+        "llm_errors": llm_errors,
+        "event_count": len(ordered),
+    }
+
+
+def _validation_deltas(
+    before: Mapping[str, object], after: Mapping[str, object] | None,
+) -> dict[str, object]:
+    if after is None:
+        return {}
+    deltas: dict[str, object] = {}
+    for key in (
+        "constraint_violations", "collaboration_findings", "error_events",
+        "tool_errors", "llm_errors",
+    ):
+        try:
+            deltas[key] = int(str(after.get(key) or 0)) - int(str(before.get(key) or 0))
+        except ValueError:
+            deltas[key] = 0
+    deltas["acceptance"] = f"{before.get('acceptance_passed')} -> {after.get('acceptance_passed')}"
+    deltas["run_succeeded"] = f"{before.get('run_succeeded')} -> {after.get('run_succeeded')}"
+    return deltas
+
+
+def _validation_verdict(
+    before: Mapping[str, object], after: Mapping[str, object],
+) -> tuple[str, bool | None, str]:
+    before_ok = bool(before.get("run_succeeded")) and (
+        before.get("acceptance_passed") is True
+        or (before.get("acceptance_passed") is None
+            and int(str(before.get("constraint_violations") or 0)) == 0
+            and int(str(before.get("error_events") or 0)) == 0))
+    after_ok = bool(after.get("run_succeeded")) and (
+        after.get("acceptance_passed") is True
+        or (after.get("acceptance_passed") is None
+            and int(str(after.get("constraint_violations") or 0)) == 0
+            and int(str(after.get("error_events") or 0)) == 0))
+    if after.get("run_failed") or after.get("acceptance_passed") is False:
+        return "failed", False, "candidate run failed or acceptance failed"
+    if after_ok and not before_ok:
+        return "verified", True, "candidate succeeded where baseline did not"
+    if after_ok and before_ok:
+        return "inconclusive", None, "candidate succeeded but baseline also succeeded; no failure fixed"
+    if not after_ok and before_ok:
+        return "failed", False, "candidate regressed relative to baseline"
+    after_issues = (int(str(after.get("constraint_violations") or 0))
+                    + int(str(after.get("error_events") or 0))
+                    + int(str(after.get("collaboration_findings") or 0)))
+    before_issues = (int(str(before.get("constraint_violations") or 0))
+                     + int(str(before.get("error_events") or 0))
+                     + int(str(before.get("collaboration_findings") or 0)))
+    if after_issues < before_issues:
+        return "inconclusive", None, "candidate reduced issues but did not prove completion"
+    if after_issues > before_issues:
+        return "failed", False, "candidate introduced more issues than baseline"
+    return "inconclusive", None, "no measurable improvement or regression"

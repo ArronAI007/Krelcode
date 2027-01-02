@@ -442,6 +442,32 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   `POST /api/v1/runs/{id}/failure-diagnosis`（导出回归包）；Web UI Failure Context
   页签新增 Diagnosis 区块、约束/根因候选/rerun plan 展示与“导出回归包”按钮。
 
+### 修复验证闭环（Repair Validation）
+
+`DiagnosisService` 在诊断之上补齐修复验证闭环：
+- `plan_repair()` 生成 `repair-plan-v1`：绑定 `fix_id`、diagnosis、target critical、
+  mutation、`default_mode=plan_only`、`approval_required`、`requires_isolated_workspace`、
+  `side_effect_review_required` 与执行前置条件；持久化到
+  `.krelcode/observability/repairs/<fix_id>.json`；
+- `validate_repair()` 支持三种证据路径：
+  1. `candidate_events` / `candidate_run_id`：对外部隔离 rerun 产出的候选 Run 做
+     before/after 对比；
+  2. 注入 `executor(plan)`：必须先 `approval=True`，否则返回 `awaiting_approval`；
+     executor 异常显式返回 `failed` + `errors`；
+  3. 无候选证据时返回 `not_run`（plan only），不伪造验证成功；
+- 对比指标：`run_succeeded / acceptance_passed / constraint_violations /
+  collaboration_findings / error_events / tool_errors / llm_errors`，输出 `deltas`；
+- verdict：`verified`（修复后成功且基线未成功）、`failed`（候选失败/回归）、
+  `inconclusive`（有改善但未证明完成、或基线本来也成功、或无变化）；`fix_validated`
+  只在 verified=True / failed=False / 其余=None；
+- 报告持久化到 `.krelcode/observability/validations/<fix_id>.json`（0600），带
+  derived/lossy view 与 evidence；
+- API：`POST /api/v1/runs/{id}/failure-diagnosis` 支持
+  `{"action":"plan_repair","edit":...}` 与
+  `{"action":"validate_repair","candidate_run_id":...}`（也接受 `candidate_events`）；
+- Web UI Failure Context Diagnosis 区块提供“生成修复计划”、候选 Run 选择和
+  “验证候选 Run”，展示 validation_status / fix_validated / before-after deltas。
+
 ### 显式 DecisionRecorded 事件
 
 `core/context_events.py::DecisionRecorded` 是显式、内容无关的决策事实事件

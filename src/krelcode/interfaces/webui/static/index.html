@@ -219,7 +219,14 @@
             <span id="fc-regression-status" class="muted"></span>
           </div>
           <div id="fc-diagnosis" class="kv empty">等待诊断</div>
+          <div class="panel-toolbar">
+            <button id="fc-plan-repair" class="ghost" type="button">生成修复计划</button>
+            <select id="fc-candidate-run" title="候选修复 Run"></select>
+            <button id="fc-validate-repair" class="ghost" type="button">验证候选 Run</button>
+            <span id="fc-validation-status" class="muted"></span>
+          </div>
           <div id="fc-diagnosis-detail" class="mini-events empty"></div>
+          <div id="fc-validation" class="mini-events empty"></div>
         </article>
         <div class="two-column">
           <article class="card">

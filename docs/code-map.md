@@ -543,6 +543,12 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   rerun_plan；`DiagnosisService.export_regression()` 写脱敏 `regression-case-v1`；
   `GET/POST /api/v1/runs/{id}/failure-diagnosis` 与 Web UI Failure Context Diagnosis
   区块对接。
+- 修复验证闭环：`interfaces/webui/__init__.py::DiagnosisService.plan_repair/validate_repair`
+  生成 `repair-plan-v1` 与 `repair-validation-v1`，对比候选 Run/executor 的
+  run_succeeded/acceptance/constraint/error 指标并输出 verified/failed/inconclusive；
+  持久化 `.krelcode/observability/repairs|validations/*.json`；HTTP
+  `POST /api/v1/runs/{id}/failure-diagnosis` 支持 plan_repair/validate_repair 动作，
+  Web UI Diagnosis 区块支持生成计划和验证候选 Run。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

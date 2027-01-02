@@ -32,6 +32,8 @@ const state = {
   narrative: null,
   derivedSummary: null,
   diagnosis: null,
+  repairPlan: null,
+  repairValidation: null,
   memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
@@ -2661,6 +2663,8 @@ function bindUI() {
   $("fc-refresh")?.addEventListener("click", loadFailureContext);
   $("fc-summary-generate")?.addEventListener("click", generateDerivedSummary);
   $("fc-export-regression")?.addEventListener("click", exportRegressionCase);
+  $("fc-plan-repair")?.addEventListener("click", planRepair);
+  $("fc-validate-repair")?.addEventListener("click", validateRepair);
   $("tt-ws-preview")?.addEventListener("click", previewWorkspaceRestore);
   $("tt-ws-restore")?.addEventListener("click", restoreWorkspaceSnapshot);
   $("tt-slider")?.addEventListener("input", (event) => {
@@ -3073,6 +3077,87 @@ function renderDiagnosis(report) {
   if (rerun.target_sequence != null) {
     detail.append(make("div", "mini-event",
       `rerun: mode ${rerun.default_mode} · target seq ${rerun.target_sequence} · isolated=${rerun.requires_isolated_workspace ? "yes" : "no"} · side-effect review=${rerun.side_effect_review_required ? "yes" : "no"}`));
+  }
+  const select = $("fc-candidate-run");
+  if (select) {
+    const previous = select.value;
+    select.replaceChildren();
+    select.append(make("option", "", "选择候选 Run"));
+    for (const run of state.runs || []) {
+      if (!run.run_id || run.run_id === state.currentRunId) continue;
+      const option = make("option", "", shortId(run.run_id, 20));
+      option.value = run.run_id;
+      select.append(option);
+    }
+    if (previous) select.value = previous;
+  }
+  renderRepairValidation(state.repairPlan, state.repairValidation);
+}
+
+function renderRepairValidation(plan, validation) {
+  const root = $("fc-validation");
+  if (!root) return;
+  root.className = "mini-events";
+  root.replaceChildren();
+  if (plan) {
+    root.append(make("div", "mini-event",
+      `repair plan ${plan.fix_id} · target seq ${plan.target?.sequence ?? "?"} · mode ${plan.default_mode} · approval=${plan.approval_required ? "required" : "no"} · side-effect review=${plan.side_effect_review_required ? "yes" : "no"}`));
+  }
+  if (validation) {
+    root.append(make("div", "mini-event",
+      `validation ${validation.validation_status} · fix_validated=${validation.fix_validated} · ${validation.reason || ""}`));
+    for (const [key, value] of Object.entries(validation.deltas || {})) {
+      root.append(make("div", "mini-event", `delta ${key}: ${value}`));
+    }
+    for (const error of validation.errors || []) {
+      root.append(make("div", "mini-event fc-failure", `validation error: ${error}`));
+    }
+  }
+}
+
+async function planRepair() {
+  if (!state.currentRunId) return;
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/failure-diagnosis`,
+      { method: "POST", body: JSON.stringify({ action: "plan_repair" }) },
+    );
+    state.repairPlan = result;
+    const status = $("fc-validation-status");
+    if (status) status.textContent = `计划 ${result.fix_id || ""} 已生成（plan_only）`;
+    renderRepairValidation(result, state.repairValidation);
+  } catch (error) {
+    showError(`修复计划生成失败：${error.message}`);
+  }
+}
+
+async function validateRepair() {
+  if (!state.currentRunId) return;
+  const select = $("fc-candidate-run");
+  const candidateRunId = select?.value || "";
+  if (!candidateRunId) {
+    showError("请选择候选修复 Run");
+    return;
+  }
+  const status = $("fc-validation-status");
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/failure-diagnosis`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          action: "validate_repair",
+          candidate_run_id: candidateRunId,
+        }),
+      },
+    );
+    state.repairValidation = result;
+    if (status) {
+      status.textContent = `${result.validation_status} · fix_validated=${result.fix_validated}`;
+    }
+    renderRepairValidation(state.repairPlan, result);
+  } catch (error) {
+    showError(`修复验证失败：${error.message}`);
   }
 }
 

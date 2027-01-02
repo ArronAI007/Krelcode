@@ -261,12 +261,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(payload)
                 return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "traces":
-                # 按 trace 分组的链路摘要：前端用来做"只看这条 trace"
-                events = _filter_events(
-                    self.dashboard.store.read_events(
-                        parts[3], after=0, limit=50_000), query)
-                self._send_json({"traces": _group_traces(events)})
-                return
+                events = _filter_events(self.dashboard.store.read_events(parts[3], after=0, limit=50_000), query)
+                self._send_json({"traces": _group_traces(events)}); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "trace":
                 self._send_json(self.dashboard.store.semantic_trace(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "span-health":
@@ -295,12 +291,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "application":
                 self._send_json(self.dashboard.store.application(parts[3]).to_dict()); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "channel":
-                self._send_json(self.dashboard.store.channel(parts[3]))
-                return
+                self._send_json(self.dashboard.store.channel(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "release":
-                self._send_json(
-                    self.dashboard.store.runtime_release(parts[3]).to_dict())
-                return
+                self._send_json(self.dashboard.store.runtime_release(parts[3]).to_dict()); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "stream":
                 after = _query_int(query, "after", 0, 0, 2_000_000_000)
                 self._stream_events(parts[3], after)
@@ -516,7 +509,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
                 if is_diagnosis:
                     contract = self.dashboard.store.get_run(parts[3]).get("agent_contract")
-                    result = getattr(service, "export_regression")(parts[3], events, contract=contract if isinstance(contract, Mapping) else None)
+                    contract_map = contract if isinstance(contract, Mapping) else None
+                    action = str(body.get("action") or "export_regression")
+                    if action == "plan_repair":
+                        result = getattr(service, "plan_repair")(parts[3], events, contract=contract_map, edit=str(body.get("edit") or ""), instruction=str(body.get("instruction") or ""))
+                    elif action == "validate_repair":
+                        candidate_id = str(body.get("candidate_run_id") or "")
+                        candidate_events = self.dashboard.store.read_events(candidate_id, after=0, limit=50_000) if candidate_id else body.get("candidate_events")
+                        result = getattr(service, "validate_repair")(parts[3], events, candidate_events=candidate_events if isinstance(candidate_events, list) else None, candidate_run_id=candidate_id, contract=contract_map, edit=str(body.get("edit") or ""), instruction=str(body.get("instruction") or ""), approval=bool(body.get("approval")))
+                    else:
+                        result = getattr(service, "export_regression")(parts[3], events, contract=contract_map)
                 else:
                     result = getattr(service, "summarize_run")(parts[3], events, force=bool(body.get("force")))
             except (TypeError, ValueError) as exc:
