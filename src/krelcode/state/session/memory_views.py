@@ -35,13 +35,18 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         session_id: str = "",
         task_id: str = "",
         memory_access: MemoryAccessGrant | None = None,
+        include_expired: bool = True,
     ) -> tuple[MemoryTopic, ...]:
         """Group entries into bounded, generated topic documents."""
         selected_scopes = self._coerce_scopes(scopes)
         raw_entries = self.list(limit=0, scopes=selected_scopes)
         entries = [
             entry for entry in raw_entries
-            if memory_recall_allowed(entry)
+            if memory_recall_allowed(
+                entry,
+                include_expired=include_expired,
+                ttl_seconds=getattr(self, "ttl_seconds", None),
+            )
             and memory_asset_allowed(
                 entry,
                 principal_id=principal_id,
@@ -118,6 +123,7 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         session_id: str = "",
         task_id: str = "",
         memory_access: MemoryAccessGrant | None = None,
+        include_expired: bool = True,
     ) -> MemoryIndexSnapshot:
         """Render the bounded always-on index without embedding topic bodies."""
         all_topics = self.memory_topics(
@@ -127,6 +133,7 @@ class MemoryStoreViewMixin(MemoryStoreBase):
             session_id=session_id,
             task_id=task_id,
             memory_access=memory_access,
+            include_expired=include_expired,
         )
         limit = max(0, min(int(max_entries), MAX_INDEX_ENTRIES))
         char_limit = max(0, min(int(max_chars), MAX_INDEX_CHARS))

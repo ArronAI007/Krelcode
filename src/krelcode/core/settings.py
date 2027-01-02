@@ -155,6 +155,8 @@ class MemorySettings:
     revalidate_on_search: bool = True
     lifecycle_reap_enabled: bool = True
     scrub_residuals_on_delete: bool = False
+    ttl_days: float = 30.0
+    ttl_downweight_factor: float = 0.25
 
     @classmethod
     def from_config(
@@ -177,9 +179,9 @@ class MemorySettings:
             revalidate_on_search=r.flag("revalidate_on_search", True),
             lifecycle_reap_enabled=r.flag("lifecycle_reap_enabled", True),
             scrub_residuals_on_delete=r.flag("scrub_residuals_on_delete", False),
+            ttl_days=max(0.0, r.real("ttl_days", 30.0)),
+            ttl_downweight_factor=max(0.0, min(1.0, r.real("ttl_downweight_factor", 0.25))),
         )
-
-
 def _orchestration_limit(r: "_Reader") -> Optional[int]:
     """编排总上限：缺失 = None（推导）；0 = 显式不设上限；负值 = 配置问题（按推导）。"""
     if not r.has("max_orchestration_concurrency"):

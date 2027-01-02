@@ -305,6 +305,8 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory trace <memory-id|candidate-id>
 /memory access
 /memory metrics
+/memory health
+/memory integrity [user|project|session] [--quarantine]
 /memory add <text> [--scope user|project|session]
              [--type user|feedback|project|reference]
              [--why <原因>] [--how <应用方式>] [--topic <主题>]
@@ -762,6 +764,13 @@ Working Context 和 Hook runtime context 为 untrusted knowledge，只能进入
 prompt、权限、Sandbox 或工具规则。写入、候选接受和召回前复用 prompt-injection
 扫描器：命中风险阈值的条目自动进入 `needs_review` 并退出当前自动注入/搜索；
 `needs_review`、lifecycle `STALE` 与高注入风险条目默认不会进入当前时间召回。
+
+`[memory]` 还提供 TTL 降权策略：`ttl_days`（默认 30）与 `ttl_downweight_factor`
+（默认 0.25）；超过时间未验证/更新的记忆在检索与 reranker 中降权并退出自动主注入，
+显式搜索仍可返回，重新验证或成功使用会刷新 `last_verified_at`。`/memory health` 与
+`/memory metrics` 持续展示 freshness（最后验证年龄）、retrieval_quality（命中片段与
+查询意图的语义相关性代理指标）、consistency（活跃记忆间矛盾）以及 integrity 指标，
+均只输出内容无关元数据。
 
 ## 10. Stream JSON 事件协议
 

@@ -578,6 +578,8 @@ Krelcode 的本地 Memory 规模有意受限（每作用域 200 条），因此�
 - BM25 适配器默认启用；向量与关系适配器默认关闭，启用后只增加额外信号，不让缺失适配器阻断检索；
 - 每条记录的 `MemoryScoreBreakdown` 保留 `lexical/bm25/vector/relation/stability/decay/lifecycle/review_penalty/final` 与 `reasons`，因此“为何命中/为何不命中”可解释，也便于离线调参；
 - `revalidate_on_search` 开启时，会在检索前对可验证条目做工作区事实核对，避免陈旧路径持续污染结果；
+- **TTL 降权**：`memory_freshness()` 以 `last_verified_at`（缺失时回退到 `updated_at/created_at`）计算距最后验证/更新的时间；超过 `[memory].ttl_days`（默认 30 天）的条目标记 `ttl_expired`，在 `score_memory_entry` 与 reranker 中乘以 `ttl_downweight_factor`（默认 0.25），并且不参与常驻索引/自动上下文主注入；显式搜索仍可返回（带 `ttl-expired` reason），成功 `record_use` 或 revalidation FRESH 会刷新 `last_verified_at`；
+- **持续健康指标**：`MemoryStore.memory_health_report()` 输出三类诊断：freshness（每条记忆距最后验证的年龄、verified/never_verified/expired 计数与 P50/P95）、retrieval_quality（每次非空搜索的 query-memory 语义相关性代理分数 `semantic_relevance_score`，汇总均值/P50/P95/低相关率）、consistency（活跃条目两两用 `memory_texts_conflict` 检测矛盾，输出冲突对/冲突条目/冲突率）；`/memory health` 与 `/memory metrics` 展示，全部内容无关；
 - 对大规模数据，接口层（`MemoryBm25Port`/向量端口）已经抽象，可在不改变调用方的前提下降级或接入外部索引。
 
 ### 7.4 `memory_search` 工具
@@ -877,13 +879,15 @@ bm25_enabled = true
 vector_enabled = false
 relation_enabled = false
 revalidate_on_search = true
+ttl_days = 30
+ttl_downweight_factor = 0.25
 ```
 
 模式解析顺序：显式 CLI 参数（如 `--memory-mode`）> `[memory].mode` > 保守默认 `suggest`。
 
 ### 13.2 装配位置
 
-- `bootstrap/composition/foundation.py`：构造 `MemoryStore`（workspace root、redactor、检索适配器组合、revalidate_on_search），并订阅 `MemoryLineageRecorder`；
+- `bootstrap/composition/foundation.py`：构造 `MemoryStore`（workspace root、redactor、检索适配器组合、revalidate_on_search、TTL 策略），并订阅 `MemoryLineageRecorder`；
 - `bootstrap/composition/runtime.py`：构造 `AutoMemoryCoordinator` 并 attach 到事件总线，构造 `MemoryDreamCoordinator` 与空闲调度器，`on_memory_changed` 同步 Memory Fragment；
 - `bootstrap/composition/tools.py`：当存在 `MemoryStore` 时注册只读工具 `MemorySearchTool`；
 - `agent/turn/assemble/context_turn.py` / `context_source.py`：注册 `MemoryContextSource` 与 `RetrievedMemoryContextSource`；

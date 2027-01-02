@@ -17,6 +17,11 @@ from .memory_models import (
     MemoryStabilityLayer,
     memory_lifecycle_score,
 )
+from .memory_time_utils import (
+    DEFAULT_MEMORY_TTL_DOWNWEIGHT_FACTOR,
+    DEFAULT_MEMORY_TTL_SECONDS,
+    memory_freshness,
+)
 from .memory_utils import normalize_memory_text
 
 
@@ -358,6 +363,10 @@ class MemoryScoreBreakdown:
     rerank_score: float = 0.0
     final_score: float = 0.0
     reasons: tuple[str, ...] = ()
+    semantic_relevance_score: float = 0.0
+    ttl_expired: bool = False
+    ttl_age_seconds: float = 0.0
+    ttl_downweight: float = 1.0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -371,6 +380,10 @@ class MemoryScoreBreakdown:
             "review_penalty": self.review_penalty,
             "rrf_score": self.rrf_score,
             "rerank_score": self.rerank_score,
+            "semantic_relevance_score": self.semantic_relevance_score,
+            "ttl_expired": self.ttl_expired,
+            "ttl_age_seconds": self.ttl_age_seconds,
+            "ttl_downweight": self.ttl_downweight,
             "final_score": self.final_score,
             "reasons": list(self.reasons),
         }
@@ -441,7 +454,9 @@ class DeterministicMemoryReranker:
                 + verification * 0.07
                 - penalty
             )
-            output[entry.id] = round(max(0.0, min(1.0, value)), 6)
+            ttl_factor = max(0.0, min(1.0, float(score.ttl_downweight)))
+            value = max(0.0, min(1.0, value)) * ttl_factor
+            output[entry.id] = round(value, 6)
         return output
 
 
@@ -466,6 +481,8 @@ def score_memory_entry(
     rrf_score: float = 0.0,
     rerank_score: float = 0.0,
     now: float | None = None,
+    ttl_seconds: float = DEFAULT_MEMORY_TTL_SECONDS,
+    ttl_downweight_factor: float = DEFAULT_MEMORY_TTL_DOWNWEIGHT_FACTOR,
 ) -> MemoryScoreBreakdown:
     normalized_query = normalize_memory_text(query)
     terms = _tokens(query)
@@ -510,6 +527,19 @@ def score_memory_entry(
         0.05 if MemoryOrigin(entry.origin) is MemoryOrigin.USER_EXPLICIT
         else 0.0
     )
+    semantic_relevance = min(1.0, max(0.0, (
+        lexical * 0.35
+        + float(bm25_score) * 0.20
+        + float(vector_score) * 0.15
+        + float(relation_score) * 0.10
+        + float(rrf_score) * 0.10
+    ) / 0.90))
+    freshness = memory_freshness(
+        entry,
+        now=now,
+        ttl_seconds=ttl_seconds,
+        downweight_factor=ttl_downweight_factor,
+    )
     final = (
         lexical * 0.35
         + float(bm25_score) * 0.2
@@ -526,6 +556,9 @@ def score_memory_entry(
     if entry.pinned:
         final += 1.0
         reasons.append("pinned")
+    if freshness.expired:
+        final *= freshness.downweight_factor
+        reasons.append(f"ttl-expired:{freshness.age_days:.1f}d")
     if bm25_score:
         reasons.append("bm25")
     if vector_score:
@@ -549,6 +582,10 @@ def score_memory_entry(
         rerank_score=round(float(rerank_score), 6),
         final_score=round(final, 6),
         reasons=tuple(reasons),
+        semantic_relevance_score=round(semantic_relevance, 6),
+        ttl_expired=bool(freshness.expired),
+        ttl_age_seconds=round(freshness.age_seconds, 3),
+        ttl_downweight=round(freshness.downweight_factor, 6),
     )
 
 
@@ -558,6 +595,8 @@ def rank_memory_entries(
     query: str,
     adapters: MemoryRetrievalAdapters,
     now: float | None = None,
+    ttl_seconds: float = DEFAULT_MEMORY_TTL_SECONDS,
+    ttl_downweight_factor: float = DEFAULT_MEMORY_TTL_DOWNWEIGHT_FACTOR,
 ) -> tuple[MemorySearchHit, ...]:
     bm25_scores = adapter_scores(adapters.bm25, query, entries)
     vector_scores = adapter_scores(adapters.vector, query, entries)
@@ -574,6 +613,8 @@ def rank_memory_entries(
             relation_score=relation_scores.get(entry.id, 0.0),
             rrf_score=rrf_scores.get(entry.id, 0.0),
             now=now,
+            ttl_seconds=ttl_seconds,
+            ttl_downweight_factor=ttl_downweight_factor,
         )
         if query:
             relevance = (
@@ -606,6 +647,8 @@ def rank_memory_entries(
             rrf_score=rrf_scores.get(entry.id, 0.0),
             rerank_score=float(rerank_scores.get(entry.id, 0.0)),
             now=now,
+            ttl_seconds=ttl_seconds,
+            ttl_downweight_factor=ttl_downweight_factor,
         )
         ranked.append(MemorySearchHit(entry=entry, score=score))
     ranked.sort(

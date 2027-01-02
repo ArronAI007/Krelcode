@@ -23,6 +23,7 @@ from .memory_models import (
     memory_asset_allowed,
 )
 from .memory_time_utils import memory_temporally_active, timestamp_to_iso
+from .memory_time_utils import memory_freshness
 from .memory_utils import memory_entry_injection_needs_review, sanitize_memory_text
 
 
@@ -33,6 +34,8 @@ def memory_recall_allowed(
     include_needs_review: bool = False,
     include_stale: bool = False,
     include_risky: bool = False,
+    include_expired: bool = True,
+    ttl_seconds: float | None = None,
 ) -> bool:
     """Gate current recall: paused entries do not reach the model or search."""
     if entry.review_state is MemoryReviewState.QUARANTINED:
@@ -40,6 +43,11 @@ def memory_recall_allowed(
     if (
         not include_risky
         and memory_entry_injection_needs_review(entry)
+    ):
+        return False
+    if (
+        not include_expired
+        and memory_freshness(entry, ttl_seconds=ttl_seconds).expired
     ):
         return False
     if as_of is None:
@@ -69,6 +77,8 @@ def search_entry_allowed(
     include_needs_review: bool = False,
     include_stale: bool = False,
     include_risky: bool = False,
+    include_expired: bool = True,
+    ttl_seconds: float | None = None,
 ) -> bool:
     """Apply lifecycle/identity/temporal visibility for one search entry."""
     if not memory_recall_allowed(
@@ -77,6 +87,8 @@ def search_entry_allowed(
         include_needs_review=include_needs_review,
         include_stale=include_stale,
         include_risky=include_risky,
+        include_expired=include_expired,
+        ttl_seconds=ttl_seconds,
     ):
         return False
     if entry.review_state is MemoryReviewState.QUARANTINED:

@@ -52,6 +52,7 @@ from .memory_governance_ops import (
     entry_lines as _entry_lines,
     forget_result,
     governance_changed as _governance_changed,
+    health_result,
     integrity_result,
     memory_event_fields,
     metrics_result,
@@ -551,8 +552,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
     if operation == "reap":
         return await reap_result(ctx, store, rest)
 
-    if operation == "integrity":
-        return await integrity_result(ctx, store, rest)
+    if operation in {"integrity", "health"}:
+        return await (integrity_result if operation == "integrity" else health_result)(ctx, store, rest)
 
     if operation == "export":
         return await export_result(ctx, store, rest)
@@ -792,7 +793,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             f"  {result.title}")
 
     return _ok(
-        "  用法: /memory [list [scope]|scopes|show|trace|access|metrics|add|correct|classify|"
+        "  用法: /memory [list [scope]|scopes|show|trace|access|metrics|health|add|correct|classify|"
         "remove|forget|revoke|restore|invalidate|pin|unpin|search|mode|review|"
         "migrate|dream|export]",
         "  add 支持 --type、--why、--how、--topic、--sensitivity、"

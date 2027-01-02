@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from collections import deque
+from typing import Any
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -104,6 +106,67 @@ class MemoryIntegrityReport:
 
 
 class MemoryStoreRecordMixin(MemoryStoreBase):
+    def _configure_memory_ttl(
+        self,
+        ttl_seconds: float | None,
+        ttl_days: float | None,
+        ttl_downweight_factor: float | None,
+    ) -> None:
+        from .memory_time_utils import (
+            DEFAULT_MEMORY_TTL_DOWNWEIGHT_FACTOR,
+            DEFAULT_MEMORY_TTL_SECONDS,
+        )
+        resolved_seconds = (
+            max(0.0, float(ttl_days)) * 86_400.0
+            if ttl_days is not None
+            else max(
+                0.0,
+                float(
+                    DEFAULT_MEMORY_TTL_SECONDS
+                    if ttl_seconds is None else ttl_seconds),
+            )
+        )
+        resolved_factor = (
+            DEFAULT_MEMORY_TTL_DOWNWEIGHT_FACTOR
+            if ttl_downweight_factor is None
+            else max(0.0, min(1.0, float(ttl_downweight_factor)))
+        )
+        self.ttl_seconds = resolved_seconds
+        self.ttl_downweight_factor = resolved_factor
+        self._retrieval_quality_samples = deque(maxlen=256)
+
+    def _rank_memory_entries(
+        self,
+        entries: Iterable[MemoryEntry],
+        *,
+        query: str,
+        now: float | None = None,
+    ) -> list[Any]:
+        from .memory_retrieval import rank_memory_entries
+        return list(rank_memory_entries(
+            tuple(entries),
+            query=query,
+            adapters=getattr(self, "retrieval_adapters"),
+            now=now,
+            ttl_seconds=self.ttl_seconds,
+            ttl_downweight_factor=self.ttl_downweight_factor,
+        ))
+
+    def _record_retrieval_quality(
+        self,
+        query: str,
+        hits: Iterable[object],
+        *,
+        now: float | None = None,
+    ) -> None:
+        items = tuple(hits)
+        if not query.strip() or not items:
+            return
+        from .memory_recall_eval import memory_retrieval_quality_sample
+        samples = self._retrieval_quality_samples
+        if hasattr(samples, "append"):
+            samples.append(memory_retrieval_quality_sample(query, items, now=now))
+
     def _parse_record(
         self,
         line: str,

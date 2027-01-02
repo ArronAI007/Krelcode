@@ -86,6 +86,9 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         retrieval_adapters: MemoryRetrievalAdapters | None = None,
         revalidate_on_search: bool = False,
         tombstone_registry: LocalMemoryTombstoneRegistry | None = None,
+        ttl_seconds: float | None = None,
+        ttl_days: float | None = None,
+        ttl_downweight_factor: float | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root)
         self.project_path = Path(path) if path is not None else (
@@ -107,6 +110,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             relation=LocalEntityRelationMemoryAdapter(),
         )
         self.revalidate_on_search = bool(revalidate_on_search)
+        self._configure_memory_ttl(ttl_seconds, ttl_days, ttl_downweight_factor)
         self.redactor = redactor
         self.state_object_catalog: object | None = None
         self.writer_id = f"memory-{uuid.uuid4().hex[:12]}"
@@ -1026,15 +1030,9 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             allowed = frozenset(str(item) for item in allowed_entry_ids)
             entries = tuple(
                 entry for entry in entries if entry.id in allowed)
-        ranked = list(rank_memory_entries(
-            entries,
-            query=query,
-            adapters=self.retrieval_adapters,
-            now=now,
-        ))
-        limited = ranked
-        if limit > 0:
-            limited = limited[:limit]
+        ranked = self._rank_memory_entries(entries, query=query, now=now)
+        limited = ranked[:limit] if limit > 0 else ranked
+        self._record_retrieval_quality(query, limited, now=now)
         self.record_catalog_access(
             (hit.entry for hit in limited),
             principal_id=principal_id,

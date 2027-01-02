@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping, Sequence
 
+from krelcode.contracts.state_objects import StateObjectStatus
 from .memory_models import (
     MemoryOrigin,
+    MemoryReviewState,
     MemoryScope,
     MemoryStabilityLayer,
     MemoryType,
 )
+from .memory_time_utils import (
+    DEFAULT_MEMORY_TTL_DOWNWEIGHT_FACTOR,
+    DEFAULT_MEMORY_TTL_SECONDS,
+    MemoryFreshness,
+    memory_freshness,
+)
+from .memory_utils import memory_texts_conflict
 
 
 @dataclass(frozen=True)
@@ -357,6 +367,323 @@ def recommend_memory_retrieval(
     )
 
 
+
+MEMORY_LOW_RELEVANCE_THRESHOLD = 0.35
+
+
+@dataclass(frozen=True)
+class MemoryFreshnessMetric:
+    memory_id: str
+    scope: str
+    freshness: MemoryFreshness
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "memory_id": self.memory_id,
+            "scope": self.scope,
+            **self.freshness.to_dict(),
+        }
+
+
+@dataclass(frozen=True)
+class MemoryFreshnessReport:
+    entries: tuple[MemoryFreshnessMetric, ...]
+    entry_count: int
+    verified_count: int
+    never_verified_count: int
+    expired_count: int
+    age_seconds_p50: float
+    age_seconds_p95: float
+    age_seconds_max: float
+    average_freshness_ratio: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "entry_count": self.entry_count,
+            "verified_count": self.verified_count,
+            "never_verified_count": self.never_verified_count,
+            "expired_count": self.expired_count,
+            "age_seconds_p50": self.age_seconds_p50,
+            "age_seconds_p95": self.age_seconds_p95,
+            "age_seconds_max": self.age_seconds_max,
+            "average_freshness_ratio": self.average_freshness_ratio,
+            "entries": [item.to_dict() for item in self.entries],
+        }
+
+
+@dataclass(frozen=True)
+class MemoryRetrievalQualitySample:
+    query_digest: str
+    query_chars: int
+    returned_ids: tuple[str, ...]
+    relevance_scores: tuple[float, ...]
+    average_relevance: float
+    min_relevance: float
+    low_relevance_count: int
+    generated_at: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "query_digest": self.query_digest,
+            "query_chars": self.query_chars,
+            "returned_ids": list(self.returned_ids),
+            "relevance_scores": list(self.relevance_scores),
+            "average_relevance": self.average_relevance,
+            "min_relevance": self.min_relevance,
+            "low_relevance_count": self.low_relevance_count,
+            "generated_at": self.generated_at,
+        }
+
+
+@dataclass(frozen=True)
+class MemoryRetrievalQualityReport:
+    sample_count: int
+    returned_count: int
+    average_relevance: float
+    p50_relevance: float
+    p95_relevance: float
+    low_relevance_rate: float
+    low_relevance_threshold: float
+    samples: tuple[MemoryRetrievalQualitySample, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "sample_count": self.sample_count,
+            "returned_count": self.returned_count,
+            "average_relevance": self.average_relevance,
+            "p50_relevance": self.p50_relevance,
+            "p95_relevance": self.p95_relevance,
+            "low_relevance_rate": self.low_relevance_rate,
+            "low_relevance_threshold": self.low_relevance_threshold,
+            "samples": [item.to_dict() for item in self.samples],
+        }
+
+
+@dataclass(frozen=True)
+class MemoryConsistencyConflict:
+    memory_id: str
+    other_id: str
+    reason: str = "contradictory_statements"
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "memory_id": self.memory_id,
+            "other_id": self.other_id,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class MemoryConsistencyReport:
+    entry_count: int
+    conflict_pair_count: int
+    conflicting_entry_count: int
+    conflict_rate: float
+    conflicts: tuple[MemoryConsistencyConflict, ...] = ()
+    truncated: bool = False
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "entry_count": self.entry_count,
+            "conflict_pair_count": self.conflict_pair_count,
+            "conflicting_entry_count": self.conflicting_entry_count,
+            "conflict_rate": self.conflict_rate,
+            "conflicts": [item.to_dict() for item in self.conflicts],
+            "truncated": self.truncated,
+        }
+
+
+@dataclass(frozen=True)
+class MemoryHealthReport:
+    generated_at: float
+    ttl_seconds: float
+    ttl_downweight_factor: float
+    freshness: MemoryFreshnessReport
+    retrieval_quality: MemoryRetrievalQualityReport
+    consistency: MemoryConsistencyReport
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "generated_at": self.generated_at,
+            "ttl_seconds": self.ttl_seconds,
+            "ttl_downweight_factor": self.ttl_downweight_factor,
+            "freshness": self.freshness.to_dict(),
+            "retrieval_quality": self.retrieval_quality.to_dict(),
+            "consistency": self.consistency.to_dict(),
+            "provenance": {
+                "derived": True,
+                "lossy": True,
+                "authoritative": False,
+            },
+        }
+
+
+def memory_retrieval_quality_sample(
+    query: str,
+    hits: Sequence[object],
+    *,
+    now: float | None = None,
+) -> MemoryRetrievalQualitySample:
+    """Build one content-light retrieval-relevance sample from search hits."""
+    query_text = str(query or "").strip()
+    scores: list[float] = []
+    returned_ids: list[str] = []
+    for hit in hits:
+        entry = getattr(hit, "entry", None)
+        score = getattr(hit, "score", None)
+        returned_ids.append(str(getattr(entry, "id", "") or ""))
+        scores.append(round(max(0.0, min(1.0, float(
+            getattr(score, "semantic_relevance_score", 0.0) or 0.0))), 6))
+    average = (
+        round(sum(scores) / len(scores), 6) if scores else 0.0)
+    minimum = min(scores, default=0.0)
+    low = sum(
+        1 for value in scores
+        if value < MEMORY_LOW_RELEVANCE_THRESHOLD)
+    return MemoryRetrievalQualitySample(
+        query_digest=(
+            hashlib.sha256(query_text.encode("utf-8")).hexdigest()[:16]
+            if query_text else ""),
+        query_chars=len(query_text),
+        returned_ids=tuple(returned_ids),
+        relevance_scores=tuple(scores),
+        average_relevance=average,
+        min_relevance=round(minimum, 6),
+        low_relevance_count=low,
+        generated_at=(
+            float(now) if now is not None
+            else time.time()),
+    )
+
+
+def build_memory_health_report(
+    entries: Sequence[object],
+    *,
+    retrieval_samples: Sequence[MemoryRetrievalQualitySample] = (),
+    now: float | None = None,
+    ttl_seconds: float = DEFAULT_MEMORY_TTL_SECONDS,
+    ttl_downweight_factor: float = DEFAULT_MEMORY_TTL_DOWNWEIGHT_FACTOR,
+    max_consistency_entries: int = 200,
+) -> MemoryHealthReport:
+    """Compute freshness, retrieval quality and consistency health metrics."""
+    current = float(now) if now is not None else time.time()
+    freshness_metrics: list[MemoryFreshnessMetric] = []
+    for entry in entries:
+        freshness_metrics.append(MemoryFreshnessMetric(
+            memory_id=str(getattr(entry, "id", "") or ""),
+            scope=str(
+                getattr(entry, "scope_value", "")
+                or getattr(entry, "scope", "")),
+            freshness=memory_freshness(
+                entry,
+                now=current,
+                ttl_seconds=ttl_seconds,
+                downweight_factor=ttl_downweight_factor,
+            ),
+        ))
+    ages = tuple(item.freshness.age_seconds for item in freshness_metrics)
+    freshness = MemoryFreshnessReport(
+        entries=tuple(freshness_metrics),
+        entry_count=len(freshness_metrics),
+        verified_count=sum(
+            1 for item in freshness_metrics if item.freshness.verified),
+        never_verified_count=sum(
+            1 for item in freshness_metrics if not item.freshness.verified),
+        expired_count=sum(
+            1 for item in freshness_metrics if item.freshness.expired),
+        age_seconds_p50=_percentile(ages, 0.50),
+        age_seconds_p95=_percentile(ages, 0.95),
+        age_seconds_max=round(max(ages, default=0.0), 3),
+        average_freshness_ratio=round(
+            sum(item.freshness.freshness_ratio for item in freshness_metrics)
+            / len(freshness_metrics) if freshness_metrics else 0.0,
+            6,
+        ),
+    )
+    samples = tuple(retrieval_samples)
+    all_scores = tuple(
+        score for sample in samples for score in sample.relevance_scores)
+    low_count = sum(
+        1 for score in all_scores
+        if score < MEMORY_LOW_RELEVANCE_THRESHOLD)
+    retrieval_quality = MemoryRetrievalQualityReport(
+        sample_count=len(samples),
+        returned_count=len(all_scores),
+        average_relevance=round(
+            sum(all_scores) / len(all_scores) if all_scores else 0.0, 6),
+        p50_relevance=_percentile(all_scores, 0.50),
+        p95_relevance=_percentile(all_scores, 0.95),
+        low_relevance_rate=round(
+            low_count / len(all_scores) if all_scores else 0.0, 6),
+        low_relevance_threshold=MEMORY_LOW_RELEVANCE_THRESHOLD,
+        samples=samples,
+    )
+    consistency_entries = [
+        entry for entry in entries[:max(1, int(max_consistency_entries))]
+        if _entry_consistency_eligible(entry)
+    ]
+    conflicts: list[MemoryConsistencyConflict] = []
+    conflicting_ids: set[str] = set()
+    pair_limit = 200
+    total_pairs = 0
+    truncated = len(entries) > max(1, int(max_consistency_entries))
+    for index, first in enumerate(consistency_entries):
+        first_id = str(getattr(first, "id", "") or "")
+        first_text = str(getattr(first, "text", "") or "")
+        if not first_text:
+            continue
+        for second in consistency_entries[index + 1:]:
+            second_id = str(getattr(second, "id", "") or "")
+            second_text = str(getattr(second, "text", "") or "")
+            if not second_text or first_id == second_id:
+                continue
+            if not memory_texts_conflict(first_text, second_text):
+                continue
+            conflicting_ids.update((first_id, second_id))
+            total_pairs += 1
+            if len(conflicts) < pair_limit:
+                conflicts.append(MemoryConsistencyConflict(
+                    memory_id=first_id, other_id=second_id))
+            else:
+                truncated = True
+    consistency = MemoryConsistencyReport(
+        entry_count=len(consistency_entries),
+        conflict_pair_count=total_pairs,
+        conflicting_entry_count=len(conflicting_ids),
+        conflict_rate=round(
+            len(conflicting_ids) / len(consistency_entries)
+            if consistency_entries else 0.0,
+            6,
+        ),
+        conflicts=tuple(conflicts),
+        truncated=truncated,
+    )
+    return MemoryHealthReport(
+        generated_at=current,
+        ttl_seconds=ttl_seconds,
+        ttl_downweight_factor=ttl_downweight_factor,
+        freshness=freshness,
+        retrieval_quality=retrieval_quality,
+        consistency=consistency,
+    )
+
+
+def _entry_consistency_eligible(entry: object) -> bool:
+    review = getattr(entry, "review_state", "")
+    review_value = str(getattr(review, "value", review))
+    if review_value == MemoryReviewState.QUARANTINED.value:
+        return False
+    status = getattr(entry, "lifecycle_status", "")
+    status_value = str(getattr(status, "value", status))
+    try:
+        return StateObjectStatus(status_value) in {
+            StateObjectStatus.ACTIVE,
+            StateObjectStatus.STALE,
+        }
+    except ValueError:
+        return False
+
 def _strings(value: object) -> tuple[str, ...]:
     values: tuple[object, ...]
     if isinstance(value, str):
@@ -388,6 +715,16 @@ def _percentile(values: Sequence[float], percent: float) -> float:
 
 
 __all__ = [
+    "MEMORY_LOW_RELEVANCE_THRESHOLD",
+    "MemoryConsistencyConflict",
+    "MemoryConsistencyReport",
+    "MemoryFreshnessMetric",
+    "MemoryFreshnessReport",
+    "MemoryHealthReport",
+    "MemoryRetrievalQualityReport",
+    "MemoryRetrievalQualitySample",
+    "build_memory_health_report",
+    "memory_retrieval_quality_sample",
     "MemoryRecallCase",
     "MemoryRecallCaseResult",
     "MemoryRecallEvaluationReport",

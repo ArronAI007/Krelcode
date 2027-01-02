@@ -559,6 +559,7 @@ def metrics_result(
                 f" · corrupted_lines={int(str(integrity.get('corrupted_lines') or 0))}"
                 f" · quarantined={len(integrity.get('quarantine_paths') or ())}"
             )
+    lines.extend(_health_lines(store))
     queue_metrics = getattr(dream, "queue_metrics", None)
     if callable(queue_metrics):
         data = queue_metrics()
@@ -571,6 +572,70 @@ def metrics_result(
             )
     return ok(*lines)
 
+
+
+def _health_lines(store: MemoryStore) -> list[str]:
+    getter = getattr(store, "memory_health_report", None)
+    if not callable(getter):
+        return []
+    report = getter()
+    freshness = report.freshness
+    retrieval = report.retrieval_quality
+    consistency = report.consistency
+    lines = [
+        "  freshness · "
+        f"entries={freshness.entry_count}"
+        f" · verified={freshness.verified_count}"
+        f" · never_verified={freshness.never_verified_count}"
+        f" · expired={freshness.expired_count}"
+        f" · age_p50={freshness.age_seconds_p50 / 86_400.0:.2f}d"
+        f" · age_p95={freshness.age_seconds_p95 / 86_400.0:.2f}d",
+        "  retrieval_quality · "
+        f"samples={retrieval.sample_count}"
+        f" · returned={retrieval.returned_count}"
+        f" · avg_relevance={retrieval.average_relevance:.3f}"
+        f" · p50={retrieval.p50_relevance:.3f}"
+        f" · p95={retrieval.p95_relevance:.3f}"
+        f" · low_rate={retrieval.low_relevance_rate:.3f}",
+        "  consistency · "
+        f"entries={consistency.entry_count}"
+        f" · conflict_pairs={consistency.conflict_pair_count}"
+        f" · conflicting_entries={consistency.conflicting_entry_count}"
+        f" · conflict_rate={consistency.conflict_rate:.3f}",
+    ]
+    return lines
+
+
+async def health_result(
+    ctx: CommandContext,
+    store: MemoryStore,
+    rest: str,
+) -> CommandResult:
+    del rest
+    getter = getattr(store, "memory_health_report", None)
+    if not callable(getter):
+        return ok("  [memory health] MemoryStore 不支持健康报告")
+    report = getter()
+    lines = ["  [memory health]"]
+    lines.extend(_health_lines(store))
+    ttl_seconds = float(getattr(store, "ttl_seconds", report.ttl_seconds))
+    factor = float(getattr(store, "ttl_downweight_factor", report.ttl_downweight_factor))
+    lines.append(
+        f"  ttl · seconds={int(ttl_seconds)}"
+        f" · days={ttl_seconds / 86_400.0:.2f}"
+        f" · expired_downweight={factor:.2f}")
+    expired = [
+        item for item in report.freshness.entries if item.freshness.expired
+    ][:10]
+    if expired:
+        lines.append(
+            "  expired_ids · " + ", ".join(item.memory_id for item in expired))
+    conflicts = report.consistency.conflicts[:10]
+    if conflicts:
+        lines.append(
+            "  conflicts · " + ", ".join(
+                f"{item.memory_id}<->{item.other_id}" for item in conflicts))
+    return ok(*lines)
 
 async def _emit(ctx: CommandContext, event: AgentEvent) -> None:
     bus = ctx.loop.services.core.bus
@@ -645,6 +710,7 @@ __all__ = [
     "access_result",
     "entry_lines",
     "governance_changed",
+    "health_result",
     "integrity_result",
     "metrics_result",
     "parse_correction",

@@ -188,6 +188,8 @@ async def build_runtime_foundation(
             ),
         ),
         revalidate_on_search=memory_settings.revalidate_on_search,
+        ttl_seconds=memory_settings.ttl_days * 86_400.0,
+        ttl_downweight_factor=memory_settings.ttl_downweight_factor,
     )
     memory_lineage = MemoryLineageRecorder(
         memory_store.memory_dir / "lineage.jsonl",

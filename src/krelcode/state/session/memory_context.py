@@ -7,7 +7,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Sequence
 
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.trace_ids import new_trace_seed
@@ -41,6 +41,9 @@ from .memory_lineage import (
 )
 from .memory_temporal import memory_recall_allowed
 from .memory_utils import _entry_topic_slug, memory_digest
+
+if TYPE_CHECKING:
+    from .memory_recall_eval import MemoryHealthReport
 
 
 class MemoryStoreContextMixin(MemoryStoreBase):
@@ -274,6 +277,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
             session_id=session_id,
             task_id=task_id,
             memory_access=memory_access,
+            include_expired=False,
         )
         if not snapshot.entries:
             return "", (), ()
@@ -319,7 +323,11 @@ class MemoryStoreContextMixin(MemoryStoreBase):
                 loaded = revalidate(loaded)
             by_scope[scope] = [
                 item for item in loaded
-                if memory_recall_allowed(item)
+                if memory_recall_allowed(
+                    item,
+                    include_expired=False,
+                    ttl_seconds=getattr(self, "ttl_seconds", None),
+                )
                 and memory_asset_allowed(
                     item,
                     principal_id=principal_id,
@@ -423,6 +431,21 @@ class MemoryStoreContextMixin(MemoryStoreBase):
             stability=STABILITY_TURN,
             trust=TRUST_UNTRUSTED,
         )
+
+    def memory_health_report(self, *, now: float | None = None) -> "MemoryHealthReport":
+        from .memory_recall_eval import build_memory_health_report
+        return build_memory_health_report(
+            self.list(limit=0),
+            retrieval_samples=tuple(getattr(
+                self, "_retrieval_quality_samples", ())),
+            now=now,
+            ttl_seconds=float(getattr(self, "ttl_seconds", 0.0)),
+            ttl_downweight_factor=float(getattr(
+                self, "ttl_downweight_factor", 0.25)),
+        )
+
+    def memory_health_metrics(self, *, now: float | None = None) -> dict[str, object]:
+        return self.memory_health_report(now=now).to_dict()
 
     def token_count(self) -> int:
         content, _entries, _topics = self.index_view()

@@ -27,6 +27,9 @@ class MemoryStoreBase:
     redactor: Optional[SecretRedactor]
     _session_entries: list[MemoryEntry]
     _lock: threading.RLock
+    ttl_seconds: float
+    ttl_downweight_factor: float
+    _retrieval_quality_samples: object
 
     @property
     def session_id(self) -> Optional[str]:
@@ -134,6 +137,7 @@ class MemoryStoreBase:
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        include_expired: bool = True,
     ) -> tuple[MemoryTopic, ...]:
         raise NotImplementedError
 
@@ -148,6 +152,7 @@ class MemoryStoreBase:
         session_id: str = "",
         task_id: str = "",
         memory_access: MemoryAccessGrant | None = None,
+        include_expired: bool = True,
     ) -> MemoryIndexSnapshot:
         raise NotImplementedError
 

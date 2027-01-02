@@ -212,7 +212,8 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/memory show <id>` | 查看作用域、类型、source、时间、tag、token 与完整内容；ID 支持唯一后缀 |
 | `/memory trace <memory-id\|candidate-id>` | 内容无关地查看候选、写入、召回注入、固定及生命周期 lineage；不输出记忆正文 |
 | `/memory access` | 查看当前 Agent 的 Memory capability grant；无显式 grant 时显示本地默认过滤 |
-| `/memory metrics` | 从 lineage 汇总 Memory 写入索引、撤权/删除传播延迟的样本数与 P50/P95/P99/max |
+| `/memory metrics` | 从 lineage 汇总 Memory 写入索引、撤权/删除传播延迟，并输出 freshness（最后验证年龄/过期数）、retrieval_quality（语义相关性均值/P50/P95/低相关率）、consistency（冲突对/冲突率）与 integrity 指标 |
+| `/memory health` | 诊断记忆健康：TTL 配置、过期条目 ID、当前新鲜度/检索质量/一致性汇总与冲突 ID 对（内容无关） |
 | `/memory integrity [user\|project\|session] [--quarantine]` | 扫描权威 JSONL 并报告损坏行号与错误类型（`invalid_json`/`non_object`/`missing_text`/`invalid_asset` 等，内容无关）；`--quarantine` 在修复重写前保留 0600 隔离副本并发出治理事件；任何重写前都会自动隔离损坏原文件 |
 | `/memory add <text> [--scope user\|project\|session] [--type user\|feedback\|project\|reference] [--why <原因>] [--how <应用方式>] [--topic <主题>]` | 写入指定作用域，缺省 project/reference；feedback/project 强制 Why/How；兼容 `/memory add <scope> <text>` |
 | `/memory classify <id> <public\|internal\|confidential\|restricted>` | 修改敏感级别并生成新 revision；后续召回立即使用新级别过滤 |
@@ -647,6 +648,8 @@ auto_threshold = 0.80                # auto 模式晋级阈值；冲突候选永
 dream_mode = "suggest"               # off / suggest；空闲后生成治理提案
 dream_idle_seconds = 30              # turn 完成后等待多久运行 AutoDream / Lifecycle Reaper
 lifecycle_reap_enabled = true        # 空闲后自动执行 Memory retention decay/archive/quarantine（不自动 hard delete）
+ttl_days = 30                        # 未验证记忆 TTL；超过后自动降权并退出自动主注入
+ttl_downweight_factor = 0.25         # TTL 过期记忆在检索/reranker 中的降权系数（0..1）
 scrub_residuals_on_delete = false    # hard delete 时是否默认 scrub session/context 中的残留命中（也可 --scrub-residuals）
 
 [knowledge]                          # 版本化组织/项目知识，独立于 Memory
