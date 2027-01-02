@@ -634,21 +634,18 @@ class DiagnosisService:
         runs: list[dict[str, Any]] = []
         root = self.layout.observability_runs
         for manifest_path in sorted(root.glob("*/manifest.json")) if root.is_dir() else []:
-            try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
+            try: manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError): continue
             if not isinstance(manifest, Mapping) or str(manifest.get("session_id") or "") != session_id: continue
             run_id = str(manifest.get("run_id") or manifest_path.parent.name)
-            events: list[Mapping[str, Any]] = []
-            events_path = manifest_path.parent / "events.jsonl"
+            events: list[Mapping[str, Any]] = []; events_path = manifest_path.parent / "events.jsonl"
             if events_path.is_file():
                 for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
                     try: raw = json.loads(line) if line.strip() else None
                     except json.JSONDecodeError: continue
                     if isinstance(raw, Mapping): events.append(raw)
             run_report = build_diagnosis_report(events, run_id=run_id)
-            runs.append({"run_id": run_id, "started_at": float(str(manifest.get("started_at") or 0.0)), "metrics": _validation_metrics(events, run_report), "critical": run_report.get("critical"), "report": run_report})
+            runs.append({"run_id": run_id, "started_at": float(str(manifest.get("started_at") or 0.0)), "metrics": _validation_metrics(events, run_report), "critical": run_report.get("critical"), "report": run_report, "events": events})
         runs.sort(key=lambda item: (float(str(item.get("started_at") or 0.0)), str(item.get("run_id") or "")))
         mode_counts: dict[str, int] = {}; class_by_mode: dict[str, str] = {}
         constraint_counts: dict[str, int] = {}; suggestions: dict[str, dict[str, object]] = {}
@@ -674,6 +671,8 @@ class DiagnosisService:
         failed_runs = sum(1 for entry in runs if isinstance(entry.get("metrics"), Mapping) and not bool(entry["metrics"].get("run_succeeded")))
         recurring = [{"mode": mode, "count": count, "failure_class": class_by_mode.get(mode, ""), "recurring": count > 1} for mode, count in sorted(mode_counts.items(), key=lambda pair: (-pair[1], pair[0]))]
         event_count = sum(int(str(entry["metrics"].get("event_count") or 0)) for entry in runs if isinstance(entry.get("metrics"), Mapping))
+        from krelcode.state.session.checkpoint import build_session_evolution_checks
+        evolution = build_session_evolution_checks(session_id, runs)
         return {
             "schema": "session-diagnosis-v1", "analysis_level": "session", "session_id": session_id,
             "run_count": len(runs), "failed_run_count": failed_runs, "succeeded_run_count": len(runs) - failed_runs,
@@ -682,6 +681,7 @@ class DiagnosisService:
             "root_cause_candidates": [suggestions[m] for m in sorted(suggestions, key=lambda m: (-mode_counts.get(m, 0), m))][:12],
             "recurring_patterns": recurring, "constraint_issue_counts": dict(sorted(constraint_counts.items())),
             "recovery_suggestions": list(suggestions.values())[:12],
+            "checks": evolution["checks"], "verdict": evolution["verdict"], "coverage": evolution["coverage"],
             "view": view_metadata(view_kind="derived", schema_version="session-diagnosis-v1", source="session_observability_runs",
                                   event_count=event_count, truncated=len(runs) > 100, derived=True, lossy=True,
                                   canonical_source="observability_events", filters={"session_id": session_id}),

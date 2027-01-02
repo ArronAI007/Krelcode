@@ -3266,6 +3266,10 @@ function renderSessionDiagnosis(report) {
     detail.append(make("div", "mini-event",
       `run ${shortId(run.run_id, 16)} · succeeded=${m.run_succeeded} · acceptance=${m.acceptance_passed} · issues=${(m.constraint_violations ?? 0) + (m.error_events ?? 0)} · critical=${c.mode || "none"}${c.sequence != null ? ` @${c.sequence}` : ""}`));
   }
+  for (const [name, check] of Object.entries(report.checks || {})) {
+    detail.append(make("div", `mini-event${check.verdict === "fail" ? " fc-failure" : ""}`,
+      `${name}: ${check.verdict}/${check.coverage}${check.detail ? ` · ${check.detail}` : ""}`));
+  }
   for (const pattern of report.recurring_patterns || []) {
     detail.append(make("div", `mini-event${pattern.recurring ? " fc-failure" : ""}`,
       `pattern ${pattern.mode} · count ${pattern.count} · ${pattern.failure_class}${pattern.recurring ? " · recurring" : ""}`));

@@ -17,11 +17,12 @@ from __future__ import annotations
 
 from krelcode.core.layout import CHECKPOINTS_SUBDIR, WORKSPACE_DIRNAME, WorkspaceLayout
 import json
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from krelcode.core.events import EventBus, RunCancelled, RunFinished, RunStarted, ToolCallStarted
 from krelcode.core.events import AgentEvent
@@ -452,3 +453,242 @@ def workspace_timeline_info(
         "skipped_count": len(raw_skipped) if isinstance(raw_skipped, list) else 0,
         "restore_preview_available": True,
     }
+
+
+# -- Session-level evolution checks (behavior consistency / context / drift / errors) --
+
+def _sess_payload(event: Mapping[str, object]) -> Mapping[str, object]:
+    raw = event.get("payload")
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def _sess_tokens(text: str) -> set[str]:
+    return {token for token in re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]", str(text or "").lower()) if token}
+
+
+def _sess_goal(events: Sequence[Mapping[str, object]]) -> str:
+    for event in events:
+        if str(event.get("name") or "") != "run_started":
+            continue
+        payload = _sess_payload(event)
+        for key in ("input", "user_input", "goal", "message", "text"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        app = payload.get("application")
+        if isinstance(app, Mapping) and str(app.get("goal") or "").strip():
+            return str(app.get("goal")).strip()
+    return ""
+
+
+def _sess_jaccard(left: set[str], right: set[str]) -> float:
+    if not left and not right:
+        return 1.0
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)
+
+
+def _sess_check(verdict: str, coverage: str, evidence: Sequence[str], detail: str = "", **metrics: object) -> dict[str, object]:
+    return {"verdict": verdict, "coverage": coverage, "evidence": list(evidence)[:20], "detail": detail[:300], **metrics}
+
+
+def _sess_overall(checks: Mapping[str, Mapping[str, object]]) -> tuple[str, str]:
+    verdicts = [str(item.get("verdict") or "unknown") for item in checks.values()]
+    coverages = {str(item.get("coverage") or "missing") for item in checks.values()}
+    coverage = "missing" if coverages == {"missing"} else "full" if coverages == {"full"} else "partial"
+    if "fail" in verdicts: return "fail", coverage
+    if "warn" in verdicts: return "warn", coverage
+    if "unknown" in verdicts: return "unknown", coverage
+    return "pass", coverage
+
+
+def _sess_run_facts(run: Mapping[str, object]) -> dict[str, Any]:
+    events = run.get("events")
+    ordered = sorted((e for e in (events if isinstance(events, Sequence) else []) if isinstance(e, Mapping)),
+                     key=lambda e: int(str(e.get("sequence") or 0) or 0))
+    names = [str(e.get("name") or "") for e in ordered]
+    models: set[str] = set(); providers: set[str] = set(); tools: set[str] = set()
+    tool_outcomes: dict[str, list[bool]] = {}
+    policy_outcomes: dict[str, set[str]] = {}
+    memory_events = 0; knowledge_events = 0; context_events = 0; dropped = 0; written = 0
+    task_type = ""
+    for event in ordered:
+        name = str(event.get("name") or ""); payload = _sess_payload(event)
+        if name == "run_started":
+            workflow = payload.get("workflow")
+            if isinstance(workflow, Mapping):
+                task_type = str(workflow.get("task_type") or workflow.get("id") or "")
+            task_type = task_type or str(payload.get("task_type") or "")
+        elif name in {"llm_attempt_completed", "llm_response_received"}:
+            model = str(payload.get("model") or "")
+            provider = str(payload.get("provider") or "")
+            if model: models.add(model)
+            if provider: providers.add(provider)
+        elif name == "tool_call_completed":
+            call = payload.get("tool_call")
+            call_map = call if isinstance(call, Mapping) else {}
+            tool = str(call_map.get("name") or "")
+            if tool:
+                tools.add(tool)
+                tool_outcomes.setdefault(tool, []).append(not bool(payload.get("is_error")))
+        elif name == "tool_call_started":
+            call = payload.get("tool_call")
+            call_map = call if isinstance(call, Mapping) else {}
+            tool = str(call_map.get("name") or "")
+            if tool: tools.add(tool)
+        elif name == "security_decision_recorded":
+            security = payload.get("security")
+            sec = security if isinstance(security, Mapping) else payload
+            tool_call_id = str(payload.get("tool_call_id") or "")
+            decision = str(sec.get("decision") or "").lower()
+            if tool_call_id: policy_outcomes.setdefault(tool_call_id, set()).add(decision)
+        elif name in {"memory_loaded", "memory_written", "memory_governance_changed"}:
+            memory_events += 1
+            if name == "memory_written": written += 1
+        elif name == "knowledge_loaded":
+            knowledge_events += 1
+        elif name in {"context_manifest_created", "context_assembled", "context_compressed", "context_checkpoint"}:
+            context_events += 1
+            if name == "context_compressed": dropped += 1
+        elif name in {"context_dropped", "context_warning"}:
+            dropped += 1
+    return {
+        "run_id": str(run.get("run_id") or ""), "started_at": float(str(run.get("started_at") or 0.0)),
+        "goal": _sess_goal(ordered), "task_type": task_type,
+        "models": models, "providers": providers, "tools": tools,
+        "tool_outcomes": tool_outcomes, "policy_outcomes": policy_outcomes,
+        "memory_events": memory_events, "knowledge_events": knowledge_events,
+        "context_events": context_events, "context_dropped": dropped, "memory_written": written,
+        "metrics": run.get("metrics") if isinstance(run.get("metrics"), Mapping) else {},
+        "report": run.get("report") if isinstance(run.get("report"), Mapping) else {},
+        "events_count": len(ordered),
+    }
+
+
+def build_session_evolution_checks(session_id: str, runs: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    facts: list[dict[str, Any]] = sorted((_sess_run_facts(run) for run in runs),
+                                         key=lambda x: (float(str(x.get("started_at") or 0.0)), str(x.get("run_id") or "")))
+    evidence = [f"run:{item['run_id']}" for item in facts]
+    # 1) behavior consistency
+    models: set[str] = set(); providers: set[str] = set()
+    for item in facts:
+        models.update(item["models"]); providers.update(item["providers"])
+    tool_sets: list[set[str]] = [set(item["tools"]) for item in facts if item["tools"]]
+    tool_similarity = 1.0
+    if len(tool_sets) >= 2:
+        vals = []
+        for i in range(len(tool_sets)):
+            for j in range(i + 1, len(tool_sets)):
+                vals.append(_sess_jaccard(tool_sets[i], tool_sets[j]))
+        tool_similarity = sum(vals) / len(vals) if vals else 1.0
+    all_tools: set[str] = set()
+    for tool_set in tool_sets: all_tools.update(tool_set)
+    inconsistent_tools = sorted(
+        tool for tool in all_tools if any(
+            tool in item["tool_outcomes"] and len(set(item["tool_outcomes"][tool])) > 1 for item in facts))
+    consistent_violations: list[str] = []
+    if len(models) > 1: consistent_violations.append("model_route_changed")
+    if len(providers) > 1: consistent_violations.append("provider_changed")
+    if len(tool_sets) >= 2 and tool_similarity < 0.5: consistent_violations.append("tool_usage_shift")
+    if inconsistent_tools: consistent_violations.append("inconsistent_tool_outcome")
+    if not facts or (not models and not tool_sets):
+        behavior_check = _sess_check("unknown", "missing", evidence, "no model/tool metadata across runs")
+    elif consistent_violations:
+        behavior_check = _sess_check("warn", "full", evidence, ",".join(consistent_violations),
+                                     distinct_models=sorted(models), tool_similarity=round(tool_similarity, 2),
+                                     inconsistent_tools=inconsistent_tools)
+    else:
+        behavior_check = _sess_check("pass", "full", evidence, "models/tools/outcomes consistent across runs",
+                                     distinct_models=sorted(models), tool_similarity=round(tool_similarity, 2))
+    # 2) context forgetting
+    context_issues: list[str] = []; repeated_without_context = 0; missing_context_runs = 0
+    prior_goals: list[set[str]] = []
+    for item in facts:
+        has_context = bool(item["memory_events"] or item["knowledge_events"] or item["context_events"])
+        if item["context_dropped"]:
+            context_issues.append(f"context_dropped:{item['run_id']}")
+        goal_tokens = _sess_tokens(str(item["goal"] or ""))
+        if prior_goals and goal_tokens and not has_context:
+            if any(_sess_jaccard(goal_tokens, previous) >= 0.5 for previous in prior_goals):
+                repeated_without_context += 1
+                context_issues.append(f"repeated_goal_without_context:{item['run_id']}")
+        if not has_context:
+            missing_context_runs += 1
+        if goal_tokens: prior_goals.append(goal_tokens)
+    if any(item["memory_events"] or item["knowledge_events"] or item["context_events"] for item in facts) and missing_context_runs:
+        context_issues.append(f"context_injection_missing:{missing_context_runs}_runs")
+    if not facts or not any(item["events_count"] for item in facts):
+        context_check = _sess_check("unknown", "missing", evidence, "no context/memory events recorded")
+    elif repeated_without_context:
+        context_check = _sess_check("fail", "partial", evidence, ",".join(context_issues[:8]),
+                                    missing_context_runs=missing_context_runs, repeated_without_context=repeated_without_context)
+    elif context_issues:
+        context_check = _sess_check("warn", "partial", evidence, ",".join(context_issues[:8]),
+                                    missing_context_runs=missing_context_runs, repeated_without_context=repeated_without_context)
+    else:
+        context_check = _sess_check("pass", "full", evidence, "context/memory injection present across runs",
+                                    missing_context_runs=0, repeated_without_context=0)
+    # 3) goal drift
+    goal_items = [(str(item["run_id"]), str(item["goal"] or ""), _sess_tokens(str(item["goal"] or ""))) for item in facts]
+    goals = [item for item in goal_items if item[2]]
+    drift_scores: list[float] = []; task_type_changes: list[str] = []
+    for i in range(1, len(facts)):
+        prev_type = str(facts[i - 1].get("task_type") or "")
+        cur_type = str(facts[i].get("task_type") or "")
+        if prev_type and cur_type and prev_type != cur_type:
+            task_type_changes.append(f"{facts[i - 1]['run_id']}->{facts[i]['run_id']}:{prev_type}->{cur_type}")
+    for i in range(1, len(goals)):
+        drift_scores.append(round(_sess_jaccard(goals[i - 1][2], goals[i][2]), 3))
+    min_similarity = min(drift_scores) if drift_scores else 1.0
+    if len(goals) < 2:
+        drift_check = _sess_check("unknown", "partial" if goals else "missing", evidence,
+                                  "fewer than two recorded goals")
+    elif min_similarity < 0.15 or task_type_changes:
+        drift_check = _sess_check("fail" if min_similarity < 0.15 else "warn", "partial", evidence,
+                                  ",".join(task_type_changes) or f"low goal similarity {min_similarity}",
+                                  goal_similarities=drift_scores, task_type_changes=task_type_changes)
+    elif min_similarity < 0.35:
+        drift_check = _sess_check("warn", "partial", evidence, f"moderate goal shift {min_similarity}",
+                                  goal_similarities=drift_scores, task_type_changes=task_type_changes)
+    else:
+        drift_check = _sess_check("pass", "full", evidence, "goals consistent across runs",
+                                  goal_similarities=drift_scores, task_type_changes=task_type_changes)
+    # 4) cumulative errors
+    failed_flags: list[bool] = []; error_total = 0; constraint_total = 0; finding_total = 0
+    failure_classes: dict[str, int] = {}; streak = 0; max_streak = 0
+    for item in facts:
+        metrics = item["metrics"]; report = item["report"]
+        failed = not bool(metrics.get("run_succeeded"))
+        failed_flags.append(failed)
+        streak = streak + 1 if failed else 0
+        max_streak = max(max_streak, streak)
+        error_total += int(str(metrics.get("error_events") or 0))
+        constraint_total += int(str(metrics.get("constraint_violations") or 0))
+        findings = report.get("collaboration_findings")
+        finding_total += len(findings) if isinstance(findings, list) else 0
+        for item_c in report.get("root_cause_candidates", []) if isinstance(report.get("root_cause_candidates"), list) else []:
+            if isinstance(item_c, Mapping):
+                cls = str(item_c.get("failure_class") or "")
+                if cls: failure_classes[cls] = failure_classes.get(cls, 0) + 1
+    repeated_classes = {k: v for k, v in failure_classes.items() if v >= 2}
+    failed_runs = sum(failed_flags)
+    if not facts:
+        error_check = _sess_check("unknown", "missing", [], "no runs available")
+    elif max_streak >= 3 or any(v >= 3 for v in failure_classes.values()):
+        error_check = _sess_check("fail", "full", evidence, f"failure_streak={max_streak}, repeated failure classes",
+                                  failed_runs=failed_runs, error_total=error_total, constraint_total=constraint_total,
+                                  max_failure_streak=max_streak, repeated_failure_classes=repeated_classes)
+    elif max_streak >= 2 or repeated_classes or failed_runs > 0 or error_total > 0 or constraint_total > 0 or finding_total > 0:
+        error_check = _sess_check("warn", "full", evidence,
+                                  f"failed_runs={failed_runs}, errors={error_total}, constraints={constraint_total}",
+                                  failed_runs=failed_runs, error_total=error_total, constraint_total=constraint_total,
+                                  max_failure_streak=max_streak, repeated_failure_classes=repeated_classes)
+    else:
+        error_check = _sess_check("pass", "full", evidence, "no cumulative failures/errors",
+                                  failed_runs=0, error_total=0, constraint_total=0,
+                                  max_failure_streak=0, repeated_failure_classes={})
+    checks = {"behavior_consistency": behavior_check, "context_forgetting": context_check,
+              "goal_drift": drift_check, "cumulative_errors": error_check}
+    verdict, coverage = _sess_overall(checks)
+    return {"session_id": session_id, "checks": checks, "verdict": verdict, "coverage": coverage}

@@ -788,6 +788,9 @@ def test_session_diagnosis_http_scope(tmp_path: Path) -> None:
         assert body["schema"] == "session-diagnosis-v1"
         assert body["analysis_level"] == "session"
         assert body["run_count"] == 2
+        assert set(body["checks"]) == {
+            "behavior_consistency", "context_forgetting",
+            "goal_drift", "cumulative_errors"}
     finally:
         instance.shutdown()
         thread.join(timeout=5)
@@ -1052,3 +1055,79 @@ def test_trace_analysis_http_endpoint(tmp_path: Path) -> None:
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def _session_run_events(
+    *, goal: str, model: str, tool: str, task_type: str,
+    with_context: bool, finish: str, acceptance: bool | None = None,
+) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = [
+        _ev(1, "run_started", "run", span_id="run",
+            payload={"input": goal, "workflow": {"task_type": task_type}}),
+        _ev(2, "llm_attempt_completed", "model", span_id="llm",
+            payload={"call_id": "c1", "provider": "p", "model": model,
+                     "outcome": "completed"}),
+        _ev(3, "tool_call_started", "tool", span_id="tool",
+            payload={"tool_call": {"id": "call-1", "name": tool,
+                                   "arguments": {"path": "a.py"}}}),
+        _ev(4, "tool_call_completed", "tool", span_id="tool",
+            payload={"tool_call": {"id": "call-1", "name": tool},
+                     "is_error": False, "execution": {"status": "success"}}),
+    ]
+    seq = 5
+    if with_context:
+        events.append(_ev(seq, "memory_loaded", "memory", span_id="mem",
+                          payload={"entry_ids": ["m1"], "status": "ok"}))
+        seq += 1
+        events.append(_ev(seq, "context_manifest_created", "context",
+                          span_id="ctx", payload={"manifest": {"tokens": 10}}))
+        seq += 1
+    if acceptance is not None:
+        events.append(_ev(seq, "acceptance_evaluated", "run", span_id="verify",
+                          payload={"acceptance": {"passed": acceptance,
+                                                  "status": "passed" if acceptance else "failed"}}))
+        seq += 1
+    events.append(_ev(seq, finish, "run", span_id="run"))
+    return events
+
+
+def test_session_evolution_checks_behavior_context_goals_errors(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui import DiagnosisService
+
+    _write_run(tmp_path, _session_run_events(
+        goal="fix login bug", model="m1", tool="read_file", task_type="bug_fix",
+        with_context=True, finish="run_finished", acceptance=True), run_id="run-a")
+    _write_run(tmp_path, _session_run_events(
+        goal="fix login bug", model="m1", tool="read_file", task_type="bug_fix",
+        with_context=False, finish="run_finished", acceptance=True), run_id="run-b")
+    _write_run(tmp_path, _session_run_events(
+        goal="write a completely unrelated cooking recipe", model="m2",
+        tool="write_file", task_type="cooking", with_context=False,
+        finish="run_failed", acceptance=False), run_id="run-c")
+    service = DiagnosisService(tmp_path)
+    session = service.diagnose_session("session-views")
+    checks = session["checks"]
+    assert set(checks) == {
+        "behavior_consistency", "context_forgetting",
+        "goal_drift", "cumulative_errors"}
+    assert checks["behavior_consistency"]["verdict"] == "warn"
+    assert "model_route_changed" in checks["behavior_consistency"]["detail"]
+    assert checks["context_forgetting"]["verdict"] == "fail"
+    assert "repeated_goal_without_context" in checks["context_forgetting"]["detail"]
+    assert checks["goal_drift"]["verdict"] == "fail"
+    assert checks["cumulative_errors"]["verdict"] in {"warn", "fail"}
+    assert checks["cumulative_errors"]["failed_runs"] == 1
+    assert session["verdict"] == "fail"
+    assert session["coverage"] in {"partial", "full"}
+
+    # Consistent session passes all evolution checks.
+    good_dir = tmp_path / "good"
+    _write_run(good_dir, _session_run_events(
+        goal="fix login bug", model="m1", tool="read_file", task_type="bug_fix",
+        with_context=True, finish="run_finished", acceptance=True), run_id="run-1")
+    _write_run(good_dir, _session_run_events(
+        goal="fix login bug", model="m1", tool="read_file", task_type="bug_fix",
+        with_context=True, finish="run_finished", acceptance=True), run_id="run-2")
+    good = DiagnosisService(good_dir).diagnose_session("session-views")
+    assert good["verdict"] == "pass"
+    assert all(item["verdict"] == "pass" for item in good["checks"].values())

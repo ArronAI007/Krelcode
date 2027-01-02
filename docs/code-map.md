@@ -564,6 +564,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   path_conformance/step_monotonicity/retry_bounds/loop_detection/backtracking/data_passing，
   支持 expected_path 输入；`GET /api/v1/runs/{id}/trace-analysis` 与 Web UI Trace Analysis
   区块对接。
+- Session 演化分析：`state/session/checkpoint.py::build_session_evolution_checks` 计算
+  behavior_consistency/context_forgetting/goal_drift/cumulative_errors；由
+  `DiagnosisService.diagnose_session` 合入 session-diagnosis-v1 的 checks/verdict/coverage，
+  Web UI Session Root Cause 区块展示。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

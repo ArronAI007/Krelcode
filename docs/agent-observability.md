@@ -442,6 +442,22 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   `POST /api/v1/runs/{id}/failure-diagnosis`（导出回归包）；Web UI Failure Context
   页签新增 Diagnosis 区块、约束/根因候选/rerun plan 展示与“导出回归包”按钮。
 
+### Session 级动态演化分析（Behavior / Context / Goal / Errors）
+
+Session 级诊断在跨 Run 聚合之外增加四项确定性演化检查
+（`state/session/checkpoint.py::build_session_evolution_checks`，由
+`DiagnosisService.diagnose_session()` 聚合，API `GET /api/v1/runs/{id}/failure-diagnosis?scope=session`）：
+- **behavior_consistency**：跨 Run 比较 model/provider、工具集合（Jaccard）和同工具成败结果；
+  模型/工具切换、结果不一致显式 warn；缺元数据 unknown/missing；
+- **context_forgetting**：检查 context dropped/warning、之前有 memory/knowledge/context 注入
+  而后续 Run 缺失注入、重复目标但无上下文注入；重复目标无上下文 fail，其余缺失/压缩 warn；
+- **goal_drift**：提取 `run_started` goal 做 token Jaccard 与 task_type 比较；严重偏离或
+  task_type 变化 fail/warn，阈值显式输出 goal_similarities/task_type_changes；
+- **cumulative_errors**：跨 Run 聚合 failed_run/error/constraint/finding 和 failure class
+  重复次数，连续失败/重复类别累积 warn/fail；
+- 返回每个 check 的 `verdict/coverage/evidence/detail/metrics`，以及 session 整体
+  `verdict/coverage`；Web UI Session Root Cause 区块展示四项演化检查。
+
 ### Trace 级执行协调分析（Path / Retry / Loop / Data Passing）
 
 `interfaces/webui/service.py::build_trace_analysis_report()`（`SpanAnalysisService.analyze_trace()`，
