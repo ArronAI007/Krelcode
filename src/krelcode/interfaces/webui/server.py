@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, cast
 
 from .event_filters import filter_events as _filter_events
+from . import DiagnosisService
 from .failure_bundle import (
     build_decision_chain_report, build_failure_bundle,
     build_failure_context_report, build_narrative_report, build_tool_chain_report,
@@ -57,6 +58,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         live_status: object | None = None,
         failure_bundle_keys: Sequence[str] = (),
         summary_service: object | None = None,
+        diagnosis_service: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
@@ -64,6 +66,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         self.live_status = live_status
         self.failure_bundle_keys = tuple(failure_bundle_keys)
         self.summary_service = summary_service
+        self.diagnosis_service = diagnosis_service
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -237,7 +240,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 body = json.dumps(bundle, ensure_ascii=False, indent=2, default=str).encode("utf-8")
                 self._send_download(body, _export_name(parts[3], "", "failure-bundle"))
                 return
-            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain", "narrative"}:
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"failure-context", "tool-chain", "decision-chain", "narrative", "failure-diagnosis"}:
                 events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
                 if parts[4] == "failure-context":
                     payload = build_failure_context_report(events, run_id=parts[3], before=_query_int(query, "before", 40, 0, 500), after=_query_int(query, "after", 20, 0, 500))
@@ -248,6 +251,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         events, run_id=parts[3],
                         after_sequence=_query_int(query, "after_sequence", 0, 0, 2_000_000_000),
                         limit=_query_int(query, "limit", 200, 1, 2_000))
+                elif parts[4] == "failure-diagnosis":
+                    run_payload = self.dashboard.store.get_run(parts[3])
+                    contract = run_payload.get("agent_contract")
+                    service = self.dashboard.diagnosis_service or DiagnosisService(self.dashboard.store.workspace_root)
+                    payload = getattr(service, "diagnose_run")(parts[3], events, contract=contract if isinstance(contract, Mapping) else None)
                 else:
                     payload = build_decision_chain_report(events, run_id=parts[3])
                 self._send_json(payload)
@@ -281,17 +289,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "health":
-                self._send_json(
-                    self.dashboard.store.execution_health(parts[3]))
-                return
+                self._send_json(self.dashboard.store.execution_health(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "diagnosis":
-                self._send_json(
-                    self.dashboard.store.tool_execution_diagnosis(parts[3]))
-                return
+                self._send_json(self.dashboard.store.tool_execution_diagnosis(parts[3])); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "application":
-                self._send_json(
-                    self.dashboard.store.application(parts[3]).to_dict())
-                return
+                self._send_json(self.dashboard.store.application(parts[3]).to_dict()); return
             if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "channel":
                 self._send_json(self.dashboard.store.channel(parts[3]))
                 return
@@ -504,15 +506,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
             return
         parts = [part for part in parsed.path.split("/") if part]
-        if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] == "summary":
-            service = self.dashboard.summary_service
+        if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[4] in {"summary", "failure-diagnosis"}:
+            is_diagnosis = parts[4] == "failure-diagnosis"
+            service = (self.dashboard.diagnosis_service or DiagnosisService(self.dashboard.store.workspace_root)) if is_diagnosis else self.dashboard.summary_service
             if service is None:
-                self._send_json({"error": "summary_disabled"}, HTTPStatus.FORBIDDEN)
-                return
+                self._send_json({"error": "summary_disabled"}, HTTPStatus.FORBIDDEN); return
             try:
                 body = dict(self._read_json_body()) if self.headers.get("Content-Length", "0") not in {"", "0"} else {}
                 events = self.dashboard.store.read_events(parts[3], after=0, limit=50_000)
-                result = getattr(service, "summarize_run")(parts[3], events, force=bool(body.get("force")))
+                if is_diagnosis:
+                    contract = self.dashboard.store.get_run(parts[3]).get("agent_contract")
+                    result = getattr(service, "export_regression")(parts[3], events, contract=contract if isinstance(contract, Mapping) else None)
+                else:
+                    result = getattr(service, "summarize_run")(parts[3], events, force=bool(body.get("force")))
             except (TypeError, ValueError) as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST); return
             except Exception as exc:

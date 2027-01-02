@@ -536,6 +536,13 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `SummaryProvider`，默认 `ExtractiveSummaryProvider`）提供缓存/预算/脱敏/非权威 provenance
   的 `POST /api/v1/runs/{id}/summary`；配置来自 `[webui].summary`；Web UI Failure Context
   页签新增 Derived Summary 与 Narrative（增量游标）展示。
+- 证据化诊断层：`interfaces/webui/__init__.py::build_diagnosis_report` 聚合
+  Failure Context + 约束检查（安全/审批/工具Schema/副作用/Acceptance）+ 协作 detector
+  （重复工具循环/handoff facts 缺失/过早终止/reasoning-action mismatch），输出 critical、
+  root_cause_candidates/symptoms、recovery_suggestions 与 plan_only/隔离/审批约束的
+  rerun_plan；`DiagnosisService.export_regression()` 写脱敏 `regression-case-v1`；
+  `GET/POST /api/v1/runs/{id}/failure-diagnosis` 与 Web UI Failure Context Diagnosis
+  区块对接。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

@@ -31,6 +31,7 @@ const state = {
   toolChain: null,
   narrative: null,
   derivedSummary: null,
+  diagnosis: null,
   memoryOperations: null,
   traceTree: null,
   highlightTrace: "",
@@ -2659,6 +2660,7 @@ function bindUI() {
   $("tt-fork")?.addEventListener("click", forkTimeTravel);
   $("fc-refresh")?.addEventListener("click", loadFailureContext);
   $("fc-summary-generate")?.addEventListener("click", generateDerivedSummary);
+  $("fc-export-regression")?.addEventListener("click", exportRegressionCase);
   $("tt-ws-preview")?.addEventListener("click", previewWorkspaceRestore);
   $("tt-ws-restore")?.addEventListener("click", restoreWorkspaceSnapshot);
   $("tt-slider")?.addEventListener("input", (event) => {
@@ -3036,6 +3038,59 @@ function toggleTimeTravelPlayback() {
   }, 900);
 }
 
+function renderDiagnosis(report) {
+  const root = $("fc-diagnosis");
+  const detail = $("fc-diagnosis-detail");
+  if (!root || !detail) return;
+  root.className = "kv";
+  root.replaceChildren();
+  detail.className = "mini-events";
+  detail.replaceChildren();
+  const critical = report.critical || {};
+  for (const [label, value] of [
+    ["Critical", critical.mode ? `${critical.mode} · seq ${critical.sequence}` : "none"],
+    ["Failure class", critical.failure_class || "—"],
+    ["Method", critical.method || "—"],
+    ["Confidence", critical.confidence ?? "—"],
+    ["Constraints", `${(report.constraint_checks || []).length} checks · ${(report.constraint_checks || []).filter((c) => c.verdict !== "passed").length} issues`],
+    ["Root candidates", (report.root_cause_candidates || []).length],
+    ["Rerun mode", report.rerun_plan?.default_mode || "plan_only"],
+    ["Approval", report.rerun_plan?.approval_required ? "required" : "no"],
+    ["View", report.view?.schema_version || "diagnosis-v1"],
+  ]) {
+    root.append(make("span", "key", label), make("span", "value", String(value ?? "—")));
+  }
+  for (const check of report.constraint_checks || []) {
+    if (check.verdict === "passed") continue;
+    detail.append(make("div", "mini-event",
+      `constraint ${check.constraint_id} · ${check.verdict} · seq ${check.sequence} · ${check.detail || ""}`));
+  }
+  for (const candidate of report.root_cause_candidates || []) {
+    detail.append(make("div", "mini-event",
+      `candidate seq ${candidate.sequence} · ${candidate.mode} · ${candidate.failure_class} · ${candidate.suggestion || ""}`));
+  }
+  const rerun = report.rerun_plan || {};
+  if (rerun.target_sequence != null) {
+    detail.append(make("div", "mini-event",
+      `rerun: mode ${rerun.default_mode} · target seq ${rerun.target_sequence} · isolated=${rerun.requires_isolated_workspace ? "yes" : "no"} · side-effect review=${rerun.side_effect_review_required ? "yes" : "no"}`));
+  }
+}
+
+async function exportRegressionCase() {
+  if (!state.currentRunId) return;
+  const status = $("fc-regression-status");
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/failure-diagnosis`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    if (status) status.textContent = `已导出 ${result.case_id || "case"}`;
+  } catch (error) {
+    if (status) status.textContent = "导出失败";
+    showError(`回归包导出失败：${error.message}`);
+  }
+}
+
 function renderNarrative(narrative) {
   const root = $("fc-narrative");
   if (!root) return;
@@ -3084,18 +3139,21 @@ async function loadFailureContext() {
   if (!state.currentRunId) return;
   try {
     const run = encodeURIComponent(state.currentRunId);
-    const [failure, decisions, tools, narrative] = await Promise.all([
+    const [failure, decisions, tools, narrative, diagnosis] = await Promise.all([
       fetchJSON(`/api/v1/runs/${run}/failure-context?before=40&after=20`),
       fetchJSON(`/api/v1/runs/${run}/decision-chain`),
       fetchJSON(`/api/v1/runs/${run}/tool-chain`),
       fetchJSON(`/api/v1/runs/${run}/narrative?after_sequence=0&limit=120`),
+      fetchJSON(`/api/v1/runs/${run}/failure-diagnosis`),
     ]);
     state.failureContext = failure;
     state.decisionChain = decisions;
     state.toolChain = tools;
     state.narrative = narrative;
+    state.diagnosis = diagnosis;
     renderFailureContext(failure, decisions, tools);
     renderNarrative(narrative);
+    renderDiagnosis(diagnosis);
   } catch (error) {
     showError(`Failure Context 加载失败：${error.message}`);
   }

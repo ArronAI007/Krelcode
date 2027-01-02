@@ -5,4 +5,463 @@ owned by the process host, keeping the Web UI parallel to the TUI while sharing
 the same runtime observability contracts.
 """
 
-__all__: list[str] = []
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from krelcode.core.layout import WorkspaceLayout
+from .event_filters import view_metadata
+from .failure_bundle import (
+    build_failure_bundle,
+    build_failure_context_report,
+)
+
+__all__ = ["DiagnosisService", "build_diagnosis_report"]
+
+# -- Evidence-based diagnosis layer (MAST / AgentRx / AgentDebug inspired) -----------
+
+def _diag_seq(event: Mapping[str, object]) -> int:
+    value = event.get("sequence")
+    if isinstance(value, (int, float)):
+        return int(value)
+    try:
+        return int(str(value or 0))
+    except ValueError:
+        return 0
+
+
+def _diag_name(event: Mapping[str, object]) -> str:
+    return str(event.get("name") or "")
+
+
+def _diag_payload(event: Mapping[str, object]) -> Mapping[str, Any]:
+    payload = event.get("payload")
+    return payload if isinstance(payload, Mapping) else {}
+
+
+def _diag_digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        default=str).encode("utf-8")).hexdigest()[:24]
+
+
+def _diag_tool_signature(event: Mapping[str, object]) -> tuple[str, str, str]:
+    payload = _diag_payload(event)
+    tool_call = payload.get("tool_call")
+    call = tool_call if isinstance(tool_call, Mapping) else {}
+    name = str(call.get("name") or "")
+    args = call.get("arguments") if isinstance(call.get("arguments"), Mapping) else {}
+    result = payload.get("content_chars") if "content_chars" in payload else payload.get("is_error")
+    return name, _diag_digest(args), _diag_digest(result)
+
+
+def _diagnosis_suggestions(finding_mode: str) -> tuple[str, str, str]:
+    """Return (failure_class, strategy, suggestion) for a diagnosis mode."""
+    mapping = {
+        "repeated_tool_loop": (
+            "repeated_exploration", "replan",
+            "Stop repeating the same tool call; replan with new arguments or a different tool."),
+        "no_progress": (
+            "no_progress", "replan",
+            "No new information/state was produced; narrow scope or replan the failing step."),
+        "premature_termination": (
+            "acceptance_failed", "repair",
+            "Run acceptance/verification and satisfy required criteria before finishing."),
+        "handoff_information_loss": (
+            "business_gap", "escalate",
+            "Include all required facts/constraints in the subagent handoff payload."),
+        "reasoning_action_mismatch": (
+            "internal", "replan",
+            "Align the stated plan with the next tool action; verify intent before execution."),
+        "policy_violation": (
+            "policy_denied", "fail_closed",
+            "Do not retry denied policy actions; adjust request or escalate for approval."),
+        "tool_arguments_invalid": (
+            "invalid_arguments", "repair",
+            "Repair tool arguments against the schema before retrying."),
+        "side_effect_unknown": (
+            "side_effect_unknown", "query_side_effect",
+            "Reconcile side-effect state with the authoritative source; do not auto-retry."),
+        "acceptance_failed": (
+            "acceptance_failed", "repair",
+            "Review failed acceptance checks and repair the deliverable."),
+    }
+    return mapping.get(finding_mode, ("internal", "escalate", "Inspect evidence and escalate."))
+
+
+def _collaboration_findings(events: Sequence[Mapping[str, object]]) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    counts: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
+    tool_starts: dict[str, Mapping[str, Any]] = {}
+    types_list: list[dict[str, Any]] = []
+    for event in events:
+        name = _diag_name(event)
+        payload = _diag_payload(event)
+        if name == "tool_call_started":
+            call = payload.get("tool_call")
+            call_map = call if isinstance(call, Mapping) else {}
+            cid = str(call_map.get("id") or "")
+            if cid:
+                tool_starts[cid] = event
+        elif name == "tool_call_completed":
+            call = payload.get("tool_call")
+            call_map = call if isinstance(call, Mapping) else {}
+            cid = str(call_map.get("id") or "")
+            start = tool_starts.get(cid, event)
+            tool_name = str(call_map.get("name") or _diag_payload(start).get("tool_call", {}).get("name", "") if isinstance(_diag_payload(start).get("tool_call"), Mapping) else call_map.get("name") or "")
+            start_call = _diag_payload(start).get("tool_call")
+            if isinstance(start_call, Mapping):
+                args = start_call.get("arguments") if isinstance(start_call.get("arguments"), Mapping) else {}
+            else:
+                args = {}
+            result_sig = _diag_digest({
+                "is_error": bool(payload.get("is_error")),
+                "content_chars": payload.get("content_chars", 0),
+                "status": (_diag_payload(event).get("execution") or {}).get("status")
+                if isinstance(_diag_payload(event).get("execution"), Mapping) else "",
+            })
+            counts.setdefault((tool_name, _diag_digest(args), result_sig), []).append(event)
+    for (tool_name, args_digest, result_digest), hits in counts.items():
+        if len(hits) >= 3:
+            first = hits[0]
+            findings.append({
+                "mode": "repeated_tool_loop", "family": "coordination",
+                "sequence": _diag_seq(first), "span_id": str(first.get("span_id") or ""),
+                "confidence": 0.85, "method": "deterministic",
+                "evidence": [f"seq:{_diag_seq(item)}" for item in hits[:5]],
+                "detail": f"{tool_name or 'tool'} repeated {len(hits)} times with same args/result digest",
+                "tool_name": tool_name, "args_digest": args_digest,
+                "result_digest": result_digest,
+            })
+    for event in events:
+        name = _diag_name(event)
+        payload = _diag_payload(event)
+        if name == "run_finished":
+            # premature termination is added by caller with acceptance context
+            pass
+        if name in {"subagent_spawned", "handoff_started", "agent_handoff"}:
+            required = payload.get("required_facts")
+            provided = payload.get("facts") or payload.get("handoff_facts")
+            if isinstance(required, (list, tuple)) and isinstance(provided, (list, tuple)):
+                missing = [str(item) for item in required if str(item) not in {str(x) for x in provided}]
+                if missing:
+                    findings.append({
+                        "mode": "handoff_information_loss", "family": "coordination",
+                        "sequence": _diag_seq(event), "span_id": str(event.get("span_id") or ""),
+                        "confidence": 0.9, "method": "deterministic",
+                        "evidence": [f"seq:{_diag_seq(event)}", *map(str, missing[:5])],
+                        "detail": "handoff missing required facts: " + ", ".join(missing[:5]),
+                    })
+        if name == "llm_response_received":
+            message = payload.get("message")
+            msg = message if isinstance(message, Mapping) else {}
+            text = str(msg.get("content") or "").lower()
+            calls = msg.get("tool_calls")
+            call_names = [str(dict(item).get("name") or "").lower() for item in calls] if isinstance(calls, list) else []
+            for marker in ("will call ", "must call ", "next tool is "):
+                if marker in text:
+                    tail = text.split(marker, 1)[1].split(" ", 1)[0].strip(" .,:;`\"'")
+                    if tail and call_names and tail not in call_names:
+                        findings.append({
+                            "mode": "reasoning_action_mismatch", "family": "coordination",
+                            "sequence": _diag_seq(event), "span_id": str(event.get("span_id") or ""),
+                            "confidence": 0.55, "method": "heuristic",
+                            "evidence": [f"seq:{_diag_seq(event)}", f"stated:{tail}", f"called:{','.join(call_names)}"],
+                            "detail": f"response mentioned {tail!r} but tool_calls used {call_names}",
+                        })
+                        break
+    findings.sort(key=lambda item: (int(item.get("sequence") or 0), str(item.get("mode") or "")))
+    return findings
+
+
+def _constraint_checks(
+    events: Sequence[Mapping[str, object]],
+    findings: Sequence[Mapping[str, object]],
+    contract: Mapping[str, object] | None,
+) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+
+    def add(constraint_id: str, source: str, verdict: str,
+            event: Mapping[str, object] | None, detail: str = "") -> None:
+        checks.append({
+            "constraint_id": constraint_id, "source": source,
+            "verdict": verdict, "method": "deterministic",
+            "sequence": _diag_seq(event) if event is not None else 0,
+            "span_id": str(event.get("span_id") or "") if event is not None else "",
+            "evidence": [f"seq:{_diag_seq(event)}"] if event is not None else [],
+            "detail": detail[:300],
+        })
+    for event in events:
+        name = _diag_name(event)
+        payload = _diag_payload(event)
+        if name == "security_decision_recorded":
+            security = payload.get("security")
+            security_map = security if isinstance(security, Mapping) else payload
+            decision = str(security_map.get("decision") or "").lower()
+            if decision in {"deny", "denied", "block"}:
+                add("policy.security", "security_decision", "violated", event, "security policy denied action")
+            elif decision in {"allow", "allowed", "approve", "approved"}:
+                add("policy.security", "security_decision", "passed", event, "security policy allowed action")
+        elif name in {"permission_denied", "approval_resolved"}:
+            decision = str(payload.get("decision") or "").lower()
+            if name == "permission_denied" or decision in {"deny", "denied", "reject", "rejected"}:
+                add("permission.approval", "approval", "violated", event, "permission/approval denied")
+            elif decision in {"approve", "approved", "allow"}:
+                add("permission.approval", "approval", "passed", event, "approval granted")
+        elif name == "tool_call_completed":
+            diagnostics = payload.get("diagnostics")
+            diag = diagnostics if isinstance(diagnostics, Mapping) else {}
+            err = str(diag.get("error_kind") or diag.get("error_category") or "").lower()
+            if bool(payload.get("is_error")) and any(token in err for token in ("schema", "invalid_arguments", "invalid_result", "validation")):
+                add("tool.arguments", "tool_schema", "violated", event, err or "invalid tool arguments")
+            execution = payload.get("execution")
+            exec_map = execution if isinstance(execution, Mapping) else {}
+            side_status = str(exec_map.get("side_effect_status") or "").lower()
+            if side_status == "unknown" or (bool(exec_map.get("side_effect_observed")) and bool(payload.get("is_error"))):
+                add("side_effect.safety", "side_effect", "unknown", event,
+                    "side effect result unknown/requires reconciliation")
+            elif bool(exec_map.get("side_effect_observed")):
+                add("side_effect.safety", "side_effect", "passed", event, "side effect observed and recorded")
+        elif name == "acceptance_evaluated":
+            acceptance = payload.get("acceptance")
+            acc = acceptance if isinstance(acceptance, Mapping) else payload
+            passed = acc.get("passed")
+            status = str(acc.get("status") or "").lower()
+            failed = passed is False or status in {"failed", "failure", "needs_review", "rejected"}
+            add("acceptance.contract", "acceptance", "violated" if failed else "passed",
+                event, str(acc.get("reason") or status))
+        elif name in {"run_failed", "run_cancelled"}:
+            add("run.terminal", "run", "violated", event, str(payload.get("reason") or name))
+        elif name == "run_finished":
+            if not any(_diag_name(item) == "acceptance_evaluated" for item in events) and contract and bool(contract.get("enforce_acceptance", False)):
+                add("acceptance.contract", "agent_contract", "unknown", event,
+                    "run finished without acceptance evidence")
+    for finding in findings:
+        mode = str(finding.get("mode") or "")
+        if mode in {"repeated_tool_loop", "no_progress", "reasoning_action_mismatch"}:
+            add("plan.progress", "coordination_detector", "violated", finding,
+                str(finding.get("detail") or mode))
+    if not checks:
+        add("run.terminal", "run", "passed", None, "no deterministic violation observed")
+    return checks
+
+
+def build_diagnosis_report(
+    events: Sequence[Mapping[str, object]],
+    *,
+    run_id: str = "",
+    contract: Mapping[str, object] | None = None,
+) -> dict[str, Any]:
+    """Deterministic diagnosis over facts; never executes models or tools."""
+    ordered = sorted((dict(item) for item in events), key=lambda item: _diag_seq(item))
+    failure = build_failure_context_report(ordered, run_id=run_id, before=20, after=10)
+    findings = _collaboration_findings(ordered)
+    # Premature termination: finished run while acceptance failed or no acceptance evidence.
+    acceptance_events = [item for item in ordered if _diag_name(item) == "acceptance_evaluated"]
+    if any(_diag_name(item) == "run_finished" for item in ordered):
+        if acceptance_events:
+            last_acc = _diag_payload(acceptance_events[-1]).get("acceptance")
+            acc_map = last_acc if isinstance(last_acc, Mapping) else _diag_payload(acceptance_events[-1])
+            if (acc_map.get("passed") is False
+                    or str(acc_map.get("status") or "").lower() in {"failed", "failure", "needs_review", "rejected"}):
+                findings.append({
+                    "mode": "premature_termination", "family": "verification",
+                    "sequence": _diag_seq(acceptance_events[-1]),
+                    "span_id": str(acceptance_events[-1].get("span_id") or ""),
+                    "confidence": 0.9, "method": "deterministic",
+                    "evidence": [f"seq:{_diag_seq(acceptance_events[-1])}"],
+                    "detail": "run finished while acceptance checks were not passed",
+                })
+        elif contract and bool(contract.get("enforce_acceptance", False)):
+            findings.append({
+                "mode": "premature_termination", "family": "verification",
+                "sequence": _diag_seq(ordered[-1]) if ordered else 0,
+                "span_id": str(ordered[-1].get("span_id") or "") if ordered else "",
+                "confidence": 0.6, "method": "deterministic",
+                "evidence": [f"seq:{_diag_seq(ordered[-1])}"] if ordered else [],
+                "detail": "enforced contract run finished without acceptance evidence",
+            })
+    findings.sort(key=lambda item: (int(item.get("sequence") or 0), str(item.get("mode") or "")))
+    checks = _constraint_checks(ordered, findings, contract)
+    violations = [item for item in checks if item.get("verdict") in {"violated", "unknown"}]
+    candidates: list[dict[str, Any]] = []
+    for finding in findings:
+        failure_class, strategy, suggestion = _diagnosis_suggestions(str(finding.get("mode") or ""))
+        candidates.append({
+            "mode": finding.get("mode"), "family": finding.get("family"),
+            "sequence": finding.get("sequence"), "span_id": finding.get("span_id"),
+            "confidence": finding.get("confidence"), "method": finding.get("method"),
+            "failure_class": failure_class, "strategy": strategy,
+            "suggestion": suggestion, "evidence": finding.get("evidence", []),
+        })
+    for check in violations:
+        mode = {
+            "policy.security": "policy_violation",
+            "tool.arguments": "tool_arguments_invalid",
+            "side_effect.safety": "side_effect_unknown",
+            "acceptance.contract": "acceptance_failed",
+            "permission.approval": "policy_violation",
+            "run.terminal": "internal",
+            "plan.progress": "no_progress",
+        }.get(str(check.get("constraint_id") or ""), "internal")
+        failure_class, strategy, suggestion = _diagnosis_suggestions(mode)
+        candidates.append({
+            "mode": str(check.get("constraint_id") or "constraint"),
+            "family": "constraint", "sequence": check.get("sequence"),
+            "span_id": check.get("span_id"), "confidence": 0.8,
+            "method": "constraint_validation", "failure_class": failure_class,
+            "strategy": strategy, "suggestion": suggestion,
+            "evidence": check.get("evidence", []),
+            "detail": check.get("detail", ""),
+        })
+    # Earliest, non-symptom candidate is the root; later events are symptoms.
+    candidates.sort(key=lambda item: (int(item.get("sequence") or 0), str(item.get("mode") or "")))
+    critical = None
+    if candidates:
+        earliest = candidates[0]
+        critical = {
+            "sequence": earliest.get("sequence"),
+            "span_id": earliest.get("span_id"),
+            "mode": earliest.get("mode"),
+            "failure_class": earliest.get("failure_class"),
+            "method": earliest.get("method"),
+            "confidence": earliest.get("confidence"),
+            "evidence": earliest.get("evidence", []),
+        }
+    root = candidates[0] if candidates else None
+    symptoms = [
+        {**item, "caused_by": root.get("mode") if root else ""}
+        for item in candidates[1:8]
+    ] if root is not None else []
+    suggestions: list[dict[str, Any]] = []
+    seen_modes: set[str] = set()
+    for item in candidates:
+        key = str(item.get("mode") or "")
+        if key in seen_modes:
+            continue
+        seen_modes.add(key)
+        suggestions.append({
+            "mode": key, "failure_class": item.get("failure_class"),
+            "strategy": item.get("strategy"), "suggestion": item.get("suggestion"),
+            "evidence": item.get("evidence", []),
+        })
+    siblings: list[str] = []
+    span_ids = {str(item.get("span_id") or "") for item in ordered if item.get("span_id")}
+    critical_span = str(critical.get("span_id") or "") if critical else ""
+    if critical_span:
+        siblings = sorted(span_ids - {critical_span})[:50]
+    rerun_plan = {
+        "schema": "diagnosis-rerun-plan-v1",
+        "modes": ["plan_only", "replay_recorded", "simulated", "live"],
+        "default_mode": "plan_only",
+        "target_sequence": critical.get("sequence") if critical else None,
+        "target_span_id": critical_span,
+        "freeze_span_ids": siblings,
+        "approval_required": True,
+        "requires_isolated_workspace": True,
+        "side_effect_review_required": any(
+            item.get("constraint_id") == "side_effect.safety"
+            and item.get("verdict") in {"violated", "unknown"}
+            for item in checks),
+        "note": "live rerun must use isolated workspace and side-effect reconciliation; plan_only is default",
+    }
+    failure_info = failure.get("failure")
+    failure_name = str(failure_info.get("name") or "") if isinstance(failure_info, Mapping) else ""
+    window_info = failure.get("window")
+    window_truncated = bool(window_info.get("truncated")) if isinstance(window_info, Mapping) else False
+    families = {
+        "coordination": [item for item in findings if item.get("family") == "coordination"],
+        "verification": [item for item in findings if item.get("family") == "verification"],
+        "constraint": violations,
+        "technical": [item for item in checks if item.get("verdict") == "violated"],
+    }
+    return {
+        "schema": "diagnosis-v1",
+        "run_id": run_id,
+        "critical": critical,
+        "root_cause_candidates": candidates[:12],
+        "symptoms": symptoms,
+        "constraint_checks": checks,
+        "collaboration_findings": findings,
+        "failure_families": families,
+        "recovery_suggestions": suggestions,
+        "rerun_plan": rerun_plan,
+        "failure_context": {
+            "found": failure.get("found"),
+            "failure": failure_name,
+        },
+        "view": view_metadata(
+            view_kind="derived", schema_version="diagnosis-v1",
+            source="failure_context+constraint_checks",
+            event_count=len(ordered),
+            event_cursor=_diag_seq(ordered[-1]) if ordered else 0,
+            truncated=window_truncated,
+            derived=True, lossy=True,
+            canonical_source="observability_events",
+            filters={"run_id": run_id, "diagnosis": True}),
+    }
+
+
+class DiagnosisService:
+    """Read-only diagnosis + scrubbed regression-case export."""
+
+    def __init__(self, workspace_root: Path) -> None:
+        self.workspace_root = Path(workspace_root).expanduser().resolve()
+        self.layout = WorkspaceLayout.for_workspace(self.workspace_root)
+
+    def diagnose_run(
+        self,
+        run_id: str,
+        events: Sequence[Mapping[str, object]],
+        *,
+        contract: Mapping[str, object] | None = None,
+    ) -> dict[str, object]:
+        return build_diagnosis_report(events, run_id=run_id, contract=contract)
+
+    def export_regression(
+        self,
+        run_id: str,
+        events: Sequence[Mapping[str, object]],
+        *,
+        contract: Mapping[str, object] | None = None,
+    ) -> dict[str, object]:
+        report = self.diagnose_run(run_id, events, contract=contract)
+        bundle = build_failure_bundle(
+            run_id=run_id, events=events,
+            manifest={"run_id": run_id},
+            metrics={},
+            max_events_per_trace=200, max_payload_chars=100_000,
+        )
+        case_id = f"case-{self._safe(run_id)}-{hashlib.sha256(json.dumps(report, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:12]}"
+        record = {
+            "schema": "regression-case-v1",
+            "case_id": case_id,
+            "created_at": time.time(),
+            "run_id": run_id,
+            "diagnosis": report,
+            "failure_bundle": bundle,
+            "view": view_metadata(
+                view_kind="lossy", schema_version="regression-case-v1",
+                source="observability_events", event_count=len(events),
+                truncated=True, derived=True, lossy=True,
+                filters={"run_id": run_id, "scrubbed": True}),
+        }
+        directory = self.layout.observability / "regression-cases"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{case_id}.json"
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+        return {"case_id": case_id, "path": str(path),
+                "schema": "regression-case-v1", "view": record["view"]}
+
+    @staticmethod
+    def _safe(value: str) -> str:
+        safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
+        return safe.strip(".") or "run"

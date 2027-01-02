@@ -22,6 +22,7 @@ from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.redact import SecretRedactor
 from krelcode.observability.metrics import SLOThresholds, thresholds_from_mapping
 from krelcode.observability.settings import SLOConfig, TokenBudgetConfig
+from . import DiagnosisService
 from .event_filters import view_metadata
 from .failure_bundle import (
     build_decision_chain_report,
@@ -131,6 +132,7 @@ class _ServerKwargs(TypedDict, total=False):
     live_status: object
     failure_bundle_keys: tuple[str, ...]
     summary_service: object
+    diagnosis_service: object
 
 
 class SummaryError(RuntimeError):
@@ -425,6 +427,7 @@ class WebUIService:
         )
         self.tool_control = tool_control
         self.live_status = live_status
+        self.diagnosis_service = DiagnosisService(self.workspace_root)
         self.summary_service = (
             DerivedSummaryService(
                 self.workspace_root,
@@ -464,6 +467,7 @@ class WebUIService:
             kwargs["failure_bundle_keys"] = self.options.failure_bundle_keys
         if self.summary_service is not None:
             kwargs["summary_service"] = self.summary_service
+        kwargs["diagnosis_service"] = self.diagnosis_service
         last_error = ""
         for port in ports:
             try:

@@ -517,3 +517,108 @@ def test_derived_summary_service_cache_budget_and_http(tmp_path: Path) -> None:
     finally:
         no_summary.shutdown()
         thread.join(timeout=5)
+
+
+def test_diagnosis_report_constraints_collaboration_and_regression(tmp_path: Path) -> None:
+    from krelcode.interfaces.webui import DiagnosisService, build_diagnosis_report
+
+    events: list[dict[str, object]] = []
+    seq = 1
+    for index in range(3):
+        events.append(_ev(seq, "tool_call_started", "tool", span_id="tool-loop",
+                          payload={"tool_call": {
+                              "id": f"call-{index}", "name": "read_file",
+                              "arguments": {"path": "same.py"}}}))
+        events.append(_ev(seq + 1, "tool_call_completed", "tool", span_id="tool-loop",
+                          payload={
+                              "tool_call": {"id": f"call-{index}", "name": "read_file"},
+                              "is_error": False, "content_chars": 10,
+                              "execution": {"status": "success",
+                                            "side_effect_observed": False}}))
+        seq += 2
+    events.append(_ev(seq, "tool_call_completed", "tool", span_id="tool-risk",
+                      payload={
+                          "tool_call": {"id": "call-risk", "name": "write_file"},
+                          "is_error": True, "content_chars": 10,
+                          "execution": {"status": "failed",
+                                        "side_effect_observed": True,
+                                        "side_effect_status": "unknown"},
+                          "diagnostics": {"error_kind": "runtime_exception"}}))
+    seq += 1
+    events.append(_ev(seq, "subagent_spawned", "subagent", span_id="sub",
+                      payload={"required_facts": ["budget", "risk"],
+                               "facts": ["budget"]}))
+    seq += 1
+    events.append(_ev(seq, "acceptance_evaluated", "run", span_id="verify",
+                      payload={"acceptance": {"passed": False, "status": "failed",
+                                              "reason": "tests failed"}}))
+    seq += 1
+    events.append(_ev(seq, "run_finished", "run", span_id="run"))
+    report = build_diagnosis_report(
+        events, run_id="run-views",
+        contract={"enforce_acceptance": True})
+    assert report["schema"] == "diagnosis-v1"
+    assert report["view"]["view_kind"] == "derived"
+    assert report["view"]["authoritative"] is False
+    modes = {item["mode"] for item in report["collaboration_findings"]}
+    assert "repeated_tool_loop" in modes
+    assert "handoff_information_loss" in modes
+    assert "premature_termination" in modes
+    constraint_ids = {item["constraint_id"]: item["verdict"]
+                      for item in report["constraint_checks"]}
+    assert constraint_ids["side_effect.safety"] == "unknown"
+    assert constraint_ids["acceptance.contract"] == "violated"
+    assert constraint_ids["plan.progress"] == "violated"
+    critical = report["critical"]
+    assert critical is not None
+    assert critical["sequence"] == 2
+    assert critical["method"] in {"deterministic", "constraint_validation"}
+    suggestions = {item["failure_class"] for item in report["recovery_suggestions"]}
+    assert "repeated_exploration" in suggestions
+    assert "side_effect_unknown" in suggestions
+    rerun = report["rerun_plan"]
+    assert rerun["default_mode"] == "plan_only"
+    assert rerun["approval_required"] is True
+    assert rerun["requires_isolated_workspace"] is True
+    assert rerun["side_effect_review_required"] is True
+
+    service = DiagnosisService(tmp_path)
+    exported = service.export_regression(
+        "run-views", events, contract={"enforce_acceptance": True})
+    path = Path(exported["path"])
+    assert path.is_file()
+    assert path.parent == tmp_path / ".krelcode" / "observability" / "regression-cases"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["schema"] == "regression-case-v1"
+    assert record["diagnosis"]["critical"]["sequence"] == 2
+    assert record["view"]["lossy"] is True
+
+
+def test_failure_diagnosis_http_get_and_regression_export(tmp_path: Path) -> None:
+    _write_run(tmp_path, _events())
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        with urllib.request.urlopen(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            timeout=5,
+        ) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert body["schema"] == "diagnosis-v1"
+        assert body["critical"] is not None
+        assert body["constraint_checks"]
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            data=b"{}", headers={"Content-Type": "application/json"},
+            method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            exported = json.loads(response.read().decode("utf-8"))
+        assert exported["schema"] == "regression-case-v1"
+        assert Path(exported["path"]).is_file()
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)

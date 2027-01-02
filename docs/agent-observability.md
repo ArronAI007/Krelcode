@@ -420,6 +420,28 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   Failure Context 页签提供“生成摘要”按钮并展示 provider/缓存/预算/非权威标记。
   未启用时端点返回 403 `summary_disabled`，不静默生成。
 
+### 证据化诊断层（MAST / AgentRx / AgentDebug 借鉴）
+
+`interfaces/webui/__init__.py` 提供只读派生诊断投影：
+- **约束检查日志**（AgentRx 思路）：从安全决策、审批、工具 Schema/执行、副作用状态、
+  Acceptance、Run 终态等确定性事实生成 `constraint_checks`，每条带
+  `constraint_id/source/verdict/method/sequence/span_id/evidence/detail`；
+- **协作失败 detector**（MAST 思路）：检测重复同参同结果工具循环、handoff 缺少
+  required facts、reasoning-action mismatch 启发式、过早终止/验收失败；
+- **诊断报告** `build_diagnosis_report()`：输出 `critical` 关键步骤、
+  `root_cause_candidates`（按最早非症状排序）、`symptoms`（带 `caused_by`）、
+  `failure_families`（technical/coordination/verification/constraint）、
+  `recovery_suggestions`、`rerun_plan`（默认 `plan_only`，要求隔离工作区和审批，
+  side-effect 风险显式标记）；全部带 derived/lossy/non-authoritative `view`；
+- **Rerun 安全边界**：`rerun_plan.modes = [plan_only, replay_recorded, simulated, live]`，
+  默认 `plan_only`；live 必须使用隔离工作区并经过副作用对账，不自动执行；
+- **Error Hub 回归包**（AgentDebugX 思路）：`DiagnosisService.export_regression()`
+  写出脱敏 `regression-case-v1` 到 `.krelcode/observability/regression-cases/`（含
+  diagnosis + 白名单 failure bundle，0600）；
+- API：`GET /api/v1/runs/{id}/failure-diagnosis`（诊断报告）、
+  `POST /api/v1/runs/{id}/failure-diagnosis`（导出回归包）；Web UI Failure Context
+  页签新增 Diagnosis 区块、约束/根因候选/rerun plan 展示与“导出回归包”按钮。
+
 ### 显式 DecisionRecorded 事件
 
 `core/context_events.py::DecisionRecorded` 是显式、内容无关的决策事实事件
