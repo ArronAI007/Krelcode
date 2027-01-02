@@ -586,6 +586,10 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   `scheduling/runtime/environment/workspace.py::ContainerSnapshotManager` 提供
   container commit 与 workspace export/restore 事件；container capabilities 声明
   agent-in-sandbox、filesystem snapshot、isolated workspace、image digest 与 artifact transfer。
+- 容器沙箱 P2：`scheduling/runtime/environment/workspace.py::ContainerImageCacheManager`
+  提供 image inspect/pull/digest 校验、模板注册/查询、缓存元数据、`prune` GC 与
+  image cache 事件；与既有 templates/shared_cache/pool/microvm adapter 共同构成
+  镜像预热与多后端环境能力链。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

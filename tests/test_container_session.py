@@ -701,3 +701,64 @@ def test_container_snapshot_manager_commit_export_restore(tmp_path) -> None:
         "container.workspace_exported",
         "container.workspace_restored",
     ]
+
+
+def test_container_image_cache_templates_prewarm_and_prune(monkeypatch, tmp_path) -> None:
+    from krelcode.execution.safety.sandbox_runtime import ContainerRunResult
+    from krelcode.scheduling.runtime.environment.workspace import ContainerImageCacheManager
+
+    monkeypatch.setattr(
+        "krelcode.scheduling.runtime.environment.workspace.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    digest = "sha256:" + "c" * 64
+    state = {"pulled": False}
+    calls: list[list[str]] = []
+    events: list[dict[str, object]] = []
+
+    def fake_runner(argv, timeout):
+        calls.append(list(argv))
+        if argv[1:3] == ["image", "inspect"]:
+            if not state["pulled"]:
+                return ContainerRunResult(1, stderr="No such image")
+            return ContainerRunResult(0, stdout=f"sha256:img {digest}\n")
+        if argv[1:2] == ["pull"]:
+            state["pulled"] = True
+            return ContainerRunResult(0, stdout="pulled\n")
+        if argv[1:3] == ["image", "rm"]:
+            return ContainerRunResult(0)
+        return ContainerRunResult(0)
+
+    cache = ContainerImageCacheManager(
+        tmp_path / "image-cache", runner=fake_runner, event_sink=events.append)
+    first = cache.ensure_image(
+        "python:3.12-slim", digest=digest, template="code")
+    assert first["state"] == "ready"
+    assert first["template"] == "code"
+    assert first["digest"] == digest
+    assert any(call[1:2] == ["pull"] for call in calls)
+    pull_count = sum(1 for call in calls if call[1:2] == ["pull"])
+    second = cache.ensure_image("python:3.12-slim", digest=digest)
+    assert second["state"] == "ready"
+    assert sum(1 for call in calls if call[1:2] == ["pull"]) == pull_count
+    assert any(item["event_type"] == "container.image_cache_hit" for item in events)
+    template = cache.register_template(
+        "repo-python", "python:3.12-slim", digest=digest,
+        metadata={"dependencies": ["pytest"]})
+    assert template["template"] == "repo-python"
+    templates = cache.list_templates()
+    assert templates["repo-python"]["digest"] == digest
+    assert cache.stats()["count"] >= 1
+    dry = cache.prune(dry_run=True, keep=["python:3.12-slim@" + digest])
+    assert dry["removed"] == []
+    pruned = cache.prune(remove_from_engine=True)
+    assert len(pruned["removed"]) >= 1
+    assert any(call[1:3] == ["image", "rm"] for call in calls)
+
+    missing = ContainerImageCacheManager(
+        tmp_path / "image-cache-2", runner=fake_runner)
+    state["pulled"] = False
+    with pytest.raises(Exception, match="禁止拉取"):
+        missing.ensure_image("new:latest", allow_pull=False)
+    with pytest.raises(ValueError, match="sha256"):
+        missing.ensure_image("new:latest", digest="bad")

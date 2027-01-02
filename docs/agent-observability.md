@@ -438,6 +438,23 @@ Memory Ops、Failure Bundle、Time Travel/Fork/Workspace Restore 和新投影。
   `supports_image_digest=True`、`supports_artifact_transfer=True`，并列出
   `persistent_exec/file_api/artifact_export/egress_proxy/agent_in_sandbox` 能力。
 
+### 容器沙箱 P2：镜像模板/预构建缓存与 GC
+
+- 新增 `scheduling/runtime/environment/workspace.py::ContainerImageCacheManager`：
+  - `ensure_image(image_reference, digest="", allow_pull=True, template="")`：
+    先用 `image inspect` 验证本地镜像与 digest；缺失时按策略 `pull`，pull 后重新 inspect
+    校验 digest；缓存元数据到 `<cache_dir>/<image>.json`（0600），命中缓存不重复 pull；
+  - `register_template()` / `list_templates()`：把 project/repo 模板名绑定到已验证
+    image reference + digest + metadata（dependency/pytest 等）；
+  - `prune(keep=..., max_age_seconds=..., remove_from_engine=..., dry_run=...)`：
+    按 keep/年龄清理缓存条目，可选执行 `image rm`，失败显式记录；
+  - `stats()` 汇总缓存条目与模板数量；`event_sink` 发出
+    `container.image_cache_hit / image_pulled / image_pruned`；
+- 与既有环境模板（local/shell/code/aio）、`LocalWorkspaceSharedCache`、Environment Pool/
+  remote MicroVM adapter 组合，形成模板→镜像预热→容器会话→artifact/快照→GC 的链；
+- 多后端能力仍由 Environment RuntimePort / Isolation Backend Manifest 声明，容器后端
+  可作为本地执行/修复验证后端，远程 MicroVM 保留远程隔离扩展端口。
+
 ### 可选派生摘要（Derived Summary）
 
 `interfaces/webui/service.py::DerivedSummaryService` 提供 opt-in 的非权威摘要派生视图：

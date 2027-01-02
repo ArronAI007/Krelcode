@@ -6,9 +6,11 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -424,6 +426,227 @@ def _run_snapshot_cli(argv: list[str], timeout: float) -> ContainerRunResult:
         stdout=str(completed.stdout or ""), stderr=str(completed.stderr or ""))
 
 
+class ContainerImageCacheManager:
+    """Image template/prebuild cache with inspect verification and prune GC."""
+
+    def __init__(
+        self,
+        cache_dir: Path,
+        *,
+        runner: Callable[[list[str], float], ContainerRunResult] | None = None,
+        timeout: float = 120.0,
+        event_sink: Callable[[Mapping[str, object]], None] | None = None,
+    ) -> None:
+        self.cache_dir = Path(cache_dir).expanduser().resolve()
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._runner = runner or _run_snapshot_cli
+        self.timeout = max(1.0, float(timeout))
+        self.event_sink = event_sink
+        self.last_event_error = ""
+
+    @staticmethod
+    def _executable() -> str:
+        executable = shutil.which("docker") or shutil.which("podman") or shutil.which("nerdctl")
+        if not executable:
+            raise ContainerSessionError("container image cache 需要 docker、podman 或 nerdctl")
+        return executable
+
+    @staticmethod
+    def _key(image_reference: str) -> str:
+        safe = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(image_reference or "").strip())
+        return safe[:160] or "image"
+
+    def _entry_path(self, key: str) -> Path:
+        return self.cache_dir / f"{key}.json"
+
+    def _read_entry(self, key: str) -> dict[str, object] | None:
+        path = self._entry_path(key)
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        return dict(raw) if isinstance(raw, Mapping) else None
+
+    def _write_entry(self, key: str, entry: Mapping[str, object]) -> None:
+        path = self._entry_path(key)
+        tmp = path.with_name(path.name + f".tmp-{uuid.uuid4().hex[:6]}")
+        tmp.write_text(json.dumps(entry, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+
+    def _emit(self, event_type: str, **fields: object) -> None:
+        if self.event_sink is None:
+            return
+        try:
+            self.event_sink({"event_type": event_type, "timestamp": time.time(), **fields})
+            self.last_event_error = ""
+        except Exception as exc:
+            self.last_event_error = f"{type(exc).__name__}: {exc}"
+
+    def _inspect(self, spec: str, timeout: float) -> tuple[bool, str]:
+        argv = [self._executable(), "image", "inspect", "--format",
+                "{{.Id}} {{json .RepoDigests}}", spec]
+        result = self._runner(argv, timeout)
+        if result.exit_code != 0:
+            return False, result.stderr.strip()[:300]
+        return True, result.stdout.strip()
+
+    def ensure_image(
+        self,
+        image_reference: str,
+        *,
+        digest: str = "",
+        allow_pull: bool = True,
+        template: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, object]:
+        image = str(image_reference or "").strip()
+        if not image:
+            raise ValueError("image_reference 不能为空")
+        expected = str(digest or "").strip().lower()
+        if expected and not re.match(r"^sha256:[0-9a-f]{64}$", expected):
+            raise ValueError("image digest 必须是 sha256:<64 hex>")
+        spec = image.split("@", 1)[0] + (f"@{expected}" if expected else "")
+        key = self._key(spec)
+        entry = self._read_entry(key)
+        now = time.time()
+        effective_timeout = self.timeout if timeout is None else max(1.0, float(timeout))
+        present, inspected = self._inspect(spec, effective_timeout)
+        if present and (not expected or expected in inspected.lower()):
+            record = {
+                **(entry or {}), "schema": "container-image-cache-v1",
+                "image_reference": image, "image_spec": spec,
+                "digest": expected or inspected.lower()[:71],
+                "template": template or str((entry or {}).get("template") or ""),
+                "pulled_at": float(str((entry or {}).get("pulled_at") or now)),
+                "last_used_at": now, "state": "ready", "inspect": inspected[:500],
+            }
+            self._write_entry(key, record)
+            self._emit("container.image_cache_hit", image_reference=image,
+                       digest=record["digest"], template=record["template"])
+            return record
+        if present and expected and expected not in inspected.lower():
+            raise ContainerSessionError(
+                f"image digest 不匹配: 期望 {expected}, inspect={inspected[:200]}")
+        if not allow_pull:
+            raise ContainerSessionError(f"image 不存在且禁止拉取: {spec}")
+        pull = self._runner([self._executable(), "pull", spec], effective_timeout)
+        if pull.exit_code != 0:
+            raise ContainerSessionError(f"image pull 失败: {pull.stderr.strip()[:300]}")
+        present, inspected = self._inspect(spec, effective_timeout)
+        if not present:
+            raise ContainerSessionError(f"image pull 后仍无法 inspect: {spec}")
+        if expected and expected not in inspected.lower():
+            raise ContainerSessionError(
+                f"image digest 校验失败: 期望 {expected}, inspect={inspected[:200]}")
+        record = {
+            "schema": "container-image-cache-v1", "image_reference": image,
+            "image_spec": spec, "digest": expected or inspected.lower()[:71],
+            "template": str(template or ""), "pulled_at": now,
+            "last_used_at": now, "state": "ready", "inspect": inspected[:500],
+        }
+        self._write_entry(key, record)
+        self._emit("container.image_pulled", image_reference=image,
+                   digest=record["digest"], template=record["template"])
+        return record
+
+    def register_template(self, template: str, image_reference: str,
+                          *, digest: str = "", metadata: Mapping[str, object] | None = None) -> dict[str, object]:
+        name = str(template or "").strip()
+        if not name:
+            raise ValueError("template 名称不能为空")
+        record = self.ensure_image(image_reference, digest=digest, template=name)
+        record["template_metadata"] = dict(metadata or {})
+        self._write_entry(self._key(str(record["image_spec"])), record)
+        template_index = self.cache_dir / "_templates.json"
+        try:
+            raw = json.loads(template_index.read_text(encoding="utf-8")) if template_index.is_file() else {}
+        except (OSError, json.JSONDecodeError):
+            raw = {}
+        templates = dict(raw) if isinstance(raw, Mapping) else {}
+        templates[name] = {
+            "image_reference": image_reference, "digest": digest,
+            "image_spec": record["image_spec"], "metadata": dict(metadata or {}),
+            "updated_at": time.time(),
+        }
+        tmp = template_index.with_name(template_index.name + f".tmp-{uuid.uuid4().hex[:6]}")
+        tmp.write_text(json.dumps(templates, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(template_index)
+        return {"template": name, "image_reference": image_reference,
+                "digest": record["digest"], "image_spec": record["image_spec"]}
+
+    def list_templates(self) -> dict[str, object]:
+        path = self.cache_dir / "_templates.json"
+        if not path.is_file():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
+    def stats(self) -> dict[str, object]:
+        entries: list[dict[str, object]] = []
+        for path in sorted(self.cache_dir.glob("*.json")):
+            if path.name == "_templates.json":
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(raw, Mapping):
+                entries.append(dict(raw))
+        return {"count": len(entries), "templates": len(self.list_templates()),
+                "entries": entries}
+
+    def prune(
+        self,
+        *,
+        keep: Sequence[str] = (),
+        max_age_seconds: float = 0,
+        remove_from_engine: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, object]:
+        keep_specs = {str(item) for item in keep}
+        now = time.time()
+        removed: list[str] = []
+        failed: list[str] = []
+        for path in sorted(self.cache_dir.glob("*.json")):
+            if path.name == "_templates.json":
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(raw, Mapping):
+                continue
+            spec = str(raw.get("image_spec") or raw.get("image_reference") or "")
+            last_used = float(str(raw.get("last_used_at") or raw.get("pulled_at") or 0.0))
+            stale = (
+                spec not in keep_specs and str(raw.get("image_reference") or "") not in keep_specs
+                and (max_age_seconds <= 0 or now - last_used >= max_age_seconds))
+            if not stale:
+                continue
+            if dry_run:
+                removed.append(spec); continue
+            if remove_from_engine and spec:
+                try:
+                    result = self._runner([self._executable(), "image", "rm", spec], self.timeout)
+                    if result.exit_code != 0:
+                        failed.append(f"{spec}: {result.stderr.strip()[:120]}")
+                except Exception as exc:
+                    failed.append(f"{spec}: {type(exc).__name__}")
+            path.unlink(missing_ok=True)
+            removed.append(spec)
+            self._emit("container.image_pruned", image_spec=spec)
+        return {"removed": removed, "failed": failed, "dry_run": bool(dry_run)}
+
+
 class ContainerRepairExecutor:
     """Run one repair-rerun command inside an isolated container workspace.
 
@@ -547,6 +770,7 @@ class ContainerRepairExecutor:
 
 
 __all__ = [
+    "ContainerImageCacheManager",
     "ContainerRepairExecutor",
     "ContainerSnapshotManager",
     "TaskWorkspaceVerification",
