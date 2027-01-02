@@ -8,8 +8,8 @@ Krelcode 的置信度门控把“低置信度语义步骤”转换为**确定性
 
 ```toml
 [confidence_gate]
-enabled = false                    # 默认关闭；显式 opt-in
-require_calibrated = true          # 未校准置信度按保守路径处理
+enabled = true                     # 默认启用
+require_calibrated = false         # true 时未校准置信度按保守路径处理
 fail_closed_unknown = true         # 缺失/未知 score 默认阻断
 max_fallbacks = 1                  # 单 turn 有界回退次数（0..5）
 
@@ -86,7 +86,7 @@ assessment（`calibrated=false`，high=0.90/medium=0.65/low=0.30）。
 ## 设计边界
 
 - 置信度不是安全权威：控制节点没有阈值，也不会被置信度门控放行；
-- 未校准模型自报置信度不等于校准概率；默认 `require_calibrated=true`；
+- 未校准模型自报置信度不等于校准概率；严格场景建议设 `require_calibrated=true`，默认允许启发式 score 参与阈值比较；
 - 低置信度门控不自动重试已产生副作用的操作；`committed/unknown` 只走人工对账；
 - 回退必须有界（`max_fallbacks` + turn max steps/budget）；
 - 门控事件/observation 进入现有事件与观测投影，便于 Trace、Failure Context 和回放

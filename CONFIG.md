@@ -803,9 +803,9 @@ max_calls_per_run = 5                # 单 run 预算；硬上限 100（超限�
 cache_ttl_seconds = 3600
 timeout_seconds = 5.0                # 并行多 Judge 超时降级预算
 
-[confidence_gate]                    # 语义步骤低置信度门控（默认关闭；不作用于安全控制节点）
-enabled = false
-require_calibrated = true            # 未校准置信度按保守路径处理
+[confidence_gate]                    # 语义步骤低置信度门控（默认启用；不作用于安全控制节点）
+enabled = true
+require_calibrated = false           # true 时未校准置信度按保守路径处理
 fail_closed_unknown = true           # 缺失/未知 score 默认阻断
 max_fallbacks = 1                    # 单 turn 有界回退次数（0..5）
 

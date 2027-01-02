@@ -651,8 +651,8 @@ class JudgeSettings:
 
 @dataclass(frozen=True)
 class ConfidenceGateSettings:
-    enabled: bool = False
-    require_calibrated: bool = True
+    enabled: bool = True
+    require_calibrated: bool = False
     fail_closed_unknown: bool = True
     max_fallbacks: int = 1
     thresholds: Mapping[str, float] = field(default_factory=lambda: dict(DEFAULT_CONFIDENCE_THRESHOLDS))
@@ -672,7 +672,7 @@ class ConfidenceGateSettings:
             if not 0.0 <= numeric <= 1.0:
                 issues.append(SettingsIssue("confidence_gate", f"thresholds.{node}", "0..1 float", str(raw_value))); continue
             thresholds[node] = round(numeric, 4)
-        return cls(enabled=r.flag("enabled", False), require_calibrated=r.flag("require_calibrated", True),
+        return cls(enabled=r.flag("enabled", True), require_calibrated=r.flag("require_calibrated", False),
                    fail_closed_unknown=r.flag("fail_closed_unknown", True),
                    max_fallbacks=max(0, min(r.number("max_fallbacks", 1), 5)), thresholds=thresholds)
 

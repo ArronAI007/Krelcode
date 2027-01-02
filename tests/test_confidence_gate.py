@@ -92,8 +92,8 @@ def test_confidence_assessment_and_gate_policy_are_pure_and_fail_closed() -> Non
 
 def test_confidence_gate_settings_defaults_and_validation() -> None:
     default = Settings.from_config({})
-    assert default.confidence_gate.enabled is False
-    assert default.confidence_gate.require_calibrated is True
+    assert default.confidence_gate.enabled is True
+    assert default.confidence_gate.require_calibrated is False
     assert default.confidence_gate.fail_closed_unknown is True
     assert default.confidence_gate.max_fallbacks == 1
     assert dict(default.confidence_gate.thresholds) == dict(DEFAULT_CONFIDENCE_THRESHOLDS)
