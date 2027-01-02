@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from enum import Enum
+import re
 import time
 from typing import Mapping, Optional, Protocol, Sequence
 
@@ -164,6 +166,8 @@ class ProgressMonitor:
         no_fact_threshold: int = 4,
         stagnant_plan_threshold: int = 4,
         max_replans: int = 1,
+        output_similarity_threshold: float = 0.86,
+        repeated_output_threshold: int = 2,
     ) -> None:
         self.window = max(2, int(window))
         self.repeated_error_threshold = max(
@@ -177,6 +181,12 @@ class ProgressMonitor:
         self._empty_fact_steps = 0
         self._plan_signature: tuple[object, ...] = ()
         self._plan_unchanged_steps = 0
+        self.output_similarity_threshold = max(
+            0.5, min(1.0, float(output_similarity_threshold)))
+        self.repeated_output_threshold = max(
+            2, int(repeated_output_threshold))
+        self._last_output_signature = ""
+        self._similar_output_streak = 0
 
     def inspect(
         self,
@@ -258,9 +268,62 @@ class ProgressMonitor:
             },
         )
 
+    def observe_assistant_output(
+        self,
+        *,
+        step: int,
+        text: str,
+    ) -> Optional[RecoveryDecision]:
+        """Detect consecutive semantically similar assistant outputs."""
+        normalized = _normalize_output_text(text)
+        if len(normalized) < 24:
+            return None
+        previous = self._last_output_signature
+        similarity = (
+            _output_similarity(previous, normalized) if previous else 0.0)
+        if previous and similarity >= self.output_similarity_threshold:
+            self._similar_output_streak += 1
+        else:
+            self._similar_output_streak = 1
+        self._last_output_signature = normalized
+        if self._similar_output_streak < self.repeated_output_threshold:
+            return None
+        self._replans += 1
+        allowed = self._replans <= self.max_replans
+        return RecoveryDecision(
+            failure_class=FailureClass.REPEATED_EXPLORATION,
+            strategy=(
+                RecoveryStrategy.REPLAN
+                if allowed else RecoveryStrategy.ESCALATE
+            ),
+            repairability=(
+                Repairability.REPLAN
+                if allowed else Repairability.USER_ACTION
+            ),
+            reason=(
+                "consecutive assistant outputs are "
+                f"{similarity:.2f} similar "
+                f"({self._similar_output_streak} steps)"
+            ),
+            retryable=allowed,
+            requires_replan=allowed,
+            requires_user=not allowed,
+            attempt=self._replans,
+            evidence={
+                "step": max(0, int(step)),
+                "output_similarity": round(similarity, 4),
+                "similar_output_streak": self._similar_output_streak,
+                "output_similarity_threshold": self.output_similarity_threshold,
+                "repeated_output_threshold": self.repeated_output_threshold,
+                "output_chars": len(normalized),
+            },
+        )
+
     def reset_after_replan(self) -> None:
         self._empty_fact_steps = 0
         self._plan_unchanged_steps = 0
+        self._last_output_signature = ""
+        self._similar_output_streak = 0
 
 
 async def record_recovery_decision(
@@ -293,6 +356,26 @@ async def record_recovery_decision(
     ))
     return observation
 
+
+
+def _normalize_output_text(text: object) -> str:
+    value = re.sub(r"\s+", " ", str(text or "").casefold()).strip()
+    return value
+
+
+def _output_similarity(left: str, right: str) -> float:
+    if not left or not right:
+        return 0.0
+    if left == right:
+        return 1.0
+    sequence = SequenceMatcher(
+        None, left[:4_000], right[:4_000], autojunk=False).ratio()
+    token_re = re.compile(r"[a-z0-9_]+|[\u4e00-\u9fff]")
+    left_tokens = set(token_re.findall(left[:4_000]))
+    right_tokens = set(token_re.findall(right[:4_000]))
+    union = left_tokens | right_tokens
+    jaccard = len(left_tokens & right_tokens) / len(union) if union else 0.0
+    return max(sequence, jaccard)
 
 def _new_fact_digests(
     observations: Sequence[Observation],
@@ -404,12 +487,24 @@ def progress_monitor_from_config(
         _int("progress_max_replans", max_replans_fallback)
         if max_replans_raw is not None else max_replans_fallback
     )
+    def _float(key: str, default: float) -> float:
+        raw = values.get(key)
+        if isinstance(raw, bool) or raw is None:
+            return default
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return default
+
     return ProgressMonitor(
         window=_int("progress_window", 8),
         repeated_error_threshold=_int("progress_repeated_error_threshold", 3),
         no_fact_threshold=_int("progress_no_fact_threshold", 4),
         stagnant_plan_threshold=_int("progress_stagnant_plan_threshold", 4),
         max_replans=max_replans,
+        output_similarity_threshold=_float(
+            "progress_output_similarity_threshold", 0.86),
+        repeated_output_threshold=_int("progress_repeated_output_threshold", 2),
     )
 
 

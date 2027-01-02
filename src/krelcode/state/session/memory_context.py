@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -601,3 +602,92 @@ def record_memory_failure(
             **dict(metadata or {}),
         },
     ))
+
+def _health_record(value: object) -> dict[str, object]:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    getter = getattr(value, "to_dict", None)
+    if not callable(getter):
+        return {}
+    try:
+        raw = getter()
+    except Exception:
+        return {}
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): item for key, item in raw.items()}
+
+
+def persist_memory_health_state(
+    store: object,
+    report: object,
+    *,
+    integrity: object | None = None,
+) -> dict[str, object]:
+    """Persist the latest content-light memory health audit snapshot (0600)."""
+    workspace_root = getattr(store, "workspace_root", None)
+    if workspace_root is None:
+        return {}
+    payload = _health_record(report)
+    if integrity is not None:
+        payload = {**payload, "integrity": _health_record(integrity)}
+    payload["persisted_at"] = time.time()
+    path = WorkspaceLayout.for_workspace(
+        Path(workspace_root)).memory_health_state
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f".{path.name}.tmp-{uuid.uuid4().hex[:8]}")
+        try:
+            temp.write_text(
+                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                encoding="utf-8",
+            )
+            temp.replace(path)
+            try:
+                path.chmod(0o600)
+            except OSError:
+                pass
+        finally:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+    except OSError:
+        return payload
+    return payload
+
+
+def run_memory_health_audit(
+    store: object,
+    *,
+    now: float | None = None,
+) -> tuple[object | None, object | None]:
+    """Full freshness/retrieval/consistency audit plus integrity repair."""
+    report_getter = getattr(store, "memory_health_report", None)
+    report = (
+        report_getter(now=now) if callable(report_getter) else None)
+    integrity_getter = getattr(store, "scan_integrity", None)
+    integrity = (
+        integrity_getter() if callable(integrity_getter) else None)
+    if integrity is not None and not bool(
+        getattr(integrity, "ok", True)
+    ):
+        quarantine = getattr(store, "quarantine_corrupt_files", None)
+        if callable(quarantine):
+            integrity = quarantine()
+    persist_memory_health_state(store, report, integrity=integrity)
+    return report, integrity
+
+def memory_health_audit_reason(report: object) -> str:
+    fresh = getattr(report, "freshness", None)
+    quality = getattr(report, "retrieval_quality", None)
+    consistency = getattr(report, "consistency", None)
+    return (
+        "expired="
+        f"{int(getattr(fresh, 'expired_count', 0) or 0)} "
+        "retrieval_samples="
+        f"{int(getattr(quality, 'sample_count', 0) or 0)} "
+        "conflicts="
+        f"{int(getattr(consistency, 'conflict_pair_count', 0) or 0)}"
+    )
+

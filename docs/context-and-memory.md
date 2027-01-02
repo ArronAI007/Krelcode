@@ -772,6 +772,13 @@ prompt、权限、Sandbox 或工具规则。写入、候选接受和召回前复
 查询意图的语义相关性代理指标）、consistency（活跃记忆间矛盾）以及 integrity 指标，
 均只输出内容无关元数据。
 
+`[memory].health_audit_enabled`（默认 true）与 `health_audit_interval_seconds`
+（默认 60）控制后台持续审计：启动、空闲和定时触发全量 freshness/retrieval_quality/
+consistency 计算与 integrity 扫描（发现损坏行时保留 0600 quarantine 副本并修复重写），
+最新快照原子写入 `.krelcode/memory/health-state.json`（0600），并导出
+`krelcode.memory.health.freshness_age / retrieval_relevance / consistency_conflicts /
+audit_snapshots` 指标与 `health_audit` 治理事件。
+
 ## 10. Stream JSON 事件协议
 
 新事件同时保留旧式 `type/subtype`，并增加稳定的 `event` 名称，便于 SDK 消费者精确路由：

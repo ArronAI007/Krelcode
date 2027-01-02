@@ -113,6 +113,9 @@ class AgentHandle:
     retry_count: int = 0
     budget_usage: Mapping[str, float] = field(default_factory=dict)
     reported_budget_usage: Mapping[str, float] = field(default_factory=dict)
+    last_input_message_id: str = ""
+    last_input_status: str = ""
+    last_input_ack_at: float = 0.0
 
     def preview(self) -> str:
         text = self.result or self.error or ""

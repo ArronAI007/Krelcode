@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import secrets
 import unicodedata
 from dataclasses import dataclass
 from typing import Mapping, Sequence
@@ -19,7 +20,11 @@ from .redact import redact_obvious_secrets
 
 SYSTEM_INSTRUCTION_SENTINEL = "[[KRELCODE_SYSTEM_INSTRUCTION_SENTINEL_V1]]"
 PROMPT_SENTINEL_FRAGMENT_ID = "managed:prompt-sentinel"
+PROMPT_SESSION_CANARY_FRAGMENT_ID = "managed:session-canary"
+SESSION_CANARY_PREFIX = "[[KRELCODE_SESSION_CANARY:"
 INJECTION_NEUTRALIZED = "[neutralized untrusted instruction]"
+SESSION_CANARY_REDACTED = "[REDACTED_SESSION_CANARY]"
+_SESSION_CANARY_RE = re.compile(r"\[\[KRELCODE_SESSION_CANARY:[0-9a-f]{16,}\]\]")
 SYSTEM_PROMPT_REDACTED = "[REDACTED_SYSTEM_PROMPT]"
 SYSTEM_SENTINEL_REDACTED = "[REDACTED_SYSTEM_SENTINEL]"
 DEFAULT_SCAN_MAX_CHARS = 64_000
@@ -271,6 +276,42 @@ def verify_prompt_integrity(
     return PromptIntegrityResult(True, "", count, False, require_sentinel)
 
 
+
+def new_session_canary() -> str:
+    """Return a fresh per-session random canary token."""
+    return f"{SESSION_CANARY_PREFIX}{secrets.token_hex(12)}]]"
+
+
+def extract_session_canary(text: object) -> str:
+    match = _SESSION_CANARY_RE.search(str(text or ""))
+    return match.group(0) if match is not None else ""
+
+
+def verify_session_canary(
+    system_text: object,
+    canary: str,
+    evidence_texts: Sequence[object] = (),
+) -> PromptIntegrityResult:
+    token = str(canary or "").strip()
+    if not token:
+        return PromptIntegrityResult(
+            False, "session canary missing", 0, False, True)
+    count = str(system_text or "").count(token)
+    evidence_hit = any(
+        token in str(item or "") for item in evidence_texts)
+    if count == 0:
+        return PromptIntegrityResult(
+            False, "session canary missing from system prompt", 0,
+            evidence_hit, True)
+    if count > 1:
+        return PromptIntegrityResult(
+            False, "session canary duplicated", count, evidence_hit, True)
+    if evidence_hit:
+        return PromptIntegrityResult(
+            False, "session canary leaked into evidence channel",
+            count, True, True)
+    return PromptIntegrityResult(True, "", count, False, True)
+
 def contains_system_sentinel(value: object) -> bool:
     """Recursively check whether a payload contains the system sentinel."""
     if isinstance(value, str):
@@ -290,16 +331,20 @@ def filter_agent_output(
     text: object,
     *,
     sentinel: str = SYSTEM_INSTRUCTION_SENTINEL,
+    canary: str = "",
     system_prompt: str = "",
     redact_secrets: bool = True,
 ) -> OutputGuardResult:
-    """Filter final/output text for sentinel, system prompt and secret leaks."""
+    """Filter final/output text for sentinel/canary, system prompt and secrets."""
     original = str(text or "")
     value = original
     signals: list[str] = []
     if sentinel and sentinel in value:
         value = value.replace(sentinel, SYSTEM_SENTINEL_REDACTED)
         signals.append("system_sentinel_leak")
+    if canary and canary in value:
+        value = value.replace(canary, SESSION_CANARY_REDACTED)
+        signals.append("session_canary_leak")
     prompt = str(system_prompt or "")
     if prompt:
         compact_prompt = " ".join(prompt.split())
@@ -335,12 +380,18 @@ __all__ = [
     "PROMPT_SENTINEL_FRAGMENT_ID",
     "PromptIntegrityError",
     "PromptIntegrityResult",
+    "PROMPT_SESSION_CANARY_FRAGMENT_ID",
+    "SESSION_CANARY_PREFIX",
+    "SESSION_CANARY_REDACTED",
     "SYSTEM_INSTRUCTION_SENTINEL",
     "SYSTEM_PROMPT_REDACTED",
     "SYSTEM_SENTINEL_REDACTED",
     "contains_system_sentinel",
+    "extract_session_canary",
     "filter_agent_output",
+    "new_session_canary",
     "neutralize_injection_text",
     "scan_untrusted_text",
     "verify_prompt_integrity",
+    "verify_session_canary",
 ]

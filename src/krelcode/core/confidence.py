@@ -7,6 +7,7 @@ side-effect, acceptance and repair-validation controls remain deterministic.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Mapping, Optional, Sequence
@@ -131,6 +132,158 @@ def assess_task_classification(classification_confidence: str, *, task_type: str
     )
 
 
+_UNCERTAINTY_RE = re.compile(
+    r"(?i)\b(?:maybe|perhaps|probably|might|unsure|not\s+sure|guess|unclear)\b"
+    r"|不确定|猜测|大概|也许")
+
+
+def _context_int(context: Mapping[str, object], key: str) -> int:
+    try:
+        return max(0, int(str(context.get(key) or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def assess_semantic_node(
+    node: str,
+    context: Mapping[str, object],
+) -> ConfidenceAssessment | None:
+    """Deterministic production assessor for semantic confidence nodes.
+
+    It intentionally returns None when a node is not applicable to the current
+    call (for example model_response during a tool preflight), so absent nodes
+    are skipped instead of being marked unknown and blocking normal turns.
+    """
+    name = str(node or "").strip()
+    if name not in SEMANTIC_NODES or name == "task_classification":
+        return None
+    step = _context_int(context, "step")
+    subject = f"step:{step}"
+    if name == "model_response":
+        if not bool(context.get("has_llm_turn")):
+            return None
+        content = str(context.get("content") or "").strip()
+        if not content:
+            score = 0.20
+            reason = "empty model response"
+        else:
+            score = 0.88
+            if _UNCERTAINTY_RE.search(content):
+                score -= 0.35
+                reason = "uncertainty marker in response"
+            else:
+                reason = "grounded response shape"
+            if _context_int(context, "tool_evidence_count") > 0:
+                score += 0.03
+            if len(content) < 8:
+                score = min(score, 0.82)
+        return ConfidenceAssessment(
+            node=name,
+            score=max(0.0, min(1.0, score)),
+            method="deterministic-calibrated-v1",
+            calibrated=True,
+            subject_id=subject,
+            evidence_refs=("response.content", "history.tool_evidence"),
+            metadata={
+                "reason": reason,
+                "has_tool_calls": bool(context.get("has_tool_calls")),
+                "tool_evidence_count": _context_int(
+                    context, "tool_evidence_count"),
+                "content_chars": len(content),
+            },
+        )
+    if name == "plan":
+        if not bool(context.get("has_llm_turn")):
+            return None
+        if not bool(context.get("plan_present")):
+            return None
+        nodes = _context_int(context, "plan_nodes")
+        if nodes <= 0:
+            return None
+        completed = _context_int(context, "plan_completed")
+        blocked = _context_int(context, "plan_blocked")
+        if blocked > 0:
+            score = 0.55
+            reason = "plan has blocked/failed nodes"
+        elif completed >= nodes:
+            score = 0.90
+            reason = "all plan nodes completed"
+        else:
+            score = 0.82
+            reason = "plan in progress"
+        return ConfidenceAssessment(
+            node=name,
+            score=score,
+            method="deterministic-calibrated-v1",
+            calibrated=True,
+            subject_id=subject,
+            evidence_refs=("plan_control.nodes",),
+            metadata={
+                "reason": reason,
+                "plan_nodes": nodes,
+                "plan_completed": completed,
+                "plan_blocked": blocked,
+            },
+        )
+    if name == "tool_selection":
+        if not bool(context.get("tool_call_present")):
+            return None
+        tool_name = str(context.get("tool_name") or "")
+        if not tool_name:
+            score, reason = 0.25, "missing tool name"
+        elif not bool(context.get("tool_known")):
+            score, reason = 0.35, "tool not present in turn tool pool"
+        elif not bool(context.get("tool_executable")):
+            score, reason = 0.68, "tool not loaded/advertised for execution"
+        else:
+            score, reason = 0.92, "tool is known and executable"
+            if _context_int(context, "tool_call_count") > 4:
+                score -= 0.08
+                reason = "large tool batch"
+        return ConfidenceAssessment(
+            node=name,
+            score=score,
+            method="deterministic-calibrated-v1",
+            calibrated=True,
+            subject_id=tool_name or subject,
+            evidence_refs=("tool_pool.descriptor", "tool_pool.executable"),
+            metadata={
+                "reason": reason,
+                "tool_known": bool(context.get("tool_known")),
+                "tool_executable": bool(context.get("tool_executable")),
+                "tool_call_count": _context_int(context, "tool_call_count"),
+            },
+        )
+    if name == "tool_arguments":
+        if not bool(context.get("tool_call_present")):
+            return None
+        tool_name = str(context.get("tool_name") or subject)
+        if not bool(context.get("arguments_valid")):
+            score, reason = 0.25, "arguments are not valid JSON object"
+        elif _context_int(context, "validation_error_count") > 0:
+            score, reason = 0.35, "arguments fail JSON schema validation"
+        else:
+            score, reason = 0.92, "arguments satisfy tool schema"
+            if _context_int(context, "argument_count") > 32:
+                score -= 0.05
+                reason = "large argument payload"
+        return ConfidenceAssessment(
+            node=name,
+            score=score,
+            method="deterministic-calibrated-v1",
+            calibrated=True,
+            subject_id=tool_name,
+            evidence_refs=("tool_call.arguments", "tool_schema.validation"),
+            metadata={
+                "reason": reason,
+                "argument_count": _context_int(context, "argument_count"),
+                "validation_error_count": _context_int(
+                    context, "validation_error_count"),
+            },
+        )
+    return None
+
+
 @dataclass(frozen=True)
 class ConfidenceGateDecision:
     node: str
@@ -240,6 +393,7 @@ __all__ = [
     "DEFAULT_CONFIDENCE_THRESHOLDS",
     "DEFAULT_IRREVERSIBLE_THRESHOLD",
     "SEMANTIC_NODES",
+    "assess_semantic_node",
     "assess_task_classification",
     "evaluate_confidence_gate",
     "validate_confidence_thresholds",

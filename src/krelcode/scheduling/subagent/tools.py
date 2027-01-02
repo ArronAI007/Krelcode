@@ -409,16 +409,25 @@ queued unless changed evidence requires it.
                 content=(f"子代理 {handle.id} 正在运行，消息已排队"
                          f"（当前队列 {len(handle.queue)} 条），完成后自动处理。"
                          f"用 wait_agent 等待。"),
-                data={"agent_id": handle.id, "action": action},
+                data={"agent_id": handle.id, "action": action,
+                      "message_id": handle.last_input_message_id,
+                      "delivery_status": handle.last_input_status,
+                      "ack_at": handle.last_input_ack_at},
             )
         if action == "interrupted":
             return ToolResult(
                 content=f"已打断子代理 {handle.id}，新消息立即处理。用 wait_agent 等待。",
-                data={"agent_id": handle.id, "action": action},
+                data={"agent_id": handle.id, "action": action,
+                      "message_id": handle.last_input_message_id,
+                      "delivery_status": handle.last_input_status,
+                      "ack_at": handle.last_input_ack_at},
             )
         return ToolResult(
             content=f"已向子代理 {handle.id} 追加任务（后台运行），用 wait_agent 等待。",
-            data={"agent_id": handle.id, "action": action},
+            data={"agent_id": handle.id, "action": action,
+                  "message_id": handle.last_input_message_id,
+                  "delivery_status": handle.last_input_status,
+                  "ack_at": handle.last_input_ack_at},
         )
 
 

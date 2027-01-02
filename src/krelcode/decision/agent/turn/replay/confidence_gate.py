@@ -24,6 +24,7 @@ from krelcode.core.confidence import (
     evaluate_confidence_gate,
 )
 from krelcode.core.messages import Message
+from krelcode.core.tool_schema import validate_tool_arguments
 
 _APPROVE = {"approve_once", "approve", "approved", "yes", "y", "批准", "通过"}
 _FALLBACK = {"fallback", "clarify", "replan", "retry", "澄清", "回退", "重新规划"}
@@ -36,7 +37,7 @@ def _config_enabled(config: object | None) -> bool:
 
 
 def _resolve_sequence(value: object) -> list[object]:
-    if isinstance(value, Mapping):
+    if isinstance(value, (Mapping, ConfidenceAssessment)):
         return [value]
     if isinstance(value, (list, tuple)):
         return list(value)
@@ -102,15 +103,85 @@ async def _assess_node(
         for call in list(getattr(message, "tool_calls", None) or []):
             tool_calls.append({"name": str(getattr(call, "name", "") or ""),
                                "arguments": dict(getattr(call, "arguments", {}) or {})})
+        content = str(getattr(message, "content", "") or "")
+        history = getattr(host, "history", ()) or ()
+        tool_evidence_count = sum(
+            1 for item in history
+            if str(getattr(item, "role", "")) == "tool")
+        plan_control = getattr(
+            getattr(host, "_turn_tool_context", None),
+            "plan_control", None)
+        plan_nodes = tuple(getattr(plan_control, "nodes", ()) or ())
+        plan_blocked = sum(
+            1 for item in plan_nodes
+            if str(getattr(getattr(item, "status", ""), "value", getattr(item, "status", "")))
+            in {"blocked", "failed", "cancelled"})
+        plan_completed = sum(
+            1 for item in plan_nodes
+            if str(getattr(getattr(item, "status", ""), "value", getattr(item, "status", "")))
+            == "completed")
+        selected_call = tool_call
+        if selected_call is None and len(tool_calls) == 1 and message is not None:
+            selected_call = message.tool_calls[0]
+        tool_name = str(getattr(selected_call, "name", "") or "")
+        arguments: dict[str, object] = {}
+        arguments_valid = True
+        if selected_call is not None:
+            if bool(getattr(selected_call, "has_invalid_arguments", False)):
+                arguments_valid = False
+            else:
+                try:
+                    raw_args = getattr(selected_call, "arguments", {})
+                    arguments = dict(raw_args) if isinstance(raw_args, Mapping) else {}
+                except Exception:
+                    arguments_valid = False
+        pool = None
+        getter = getattr(host, "_current_tool_pool", None)
+        if callable(getter):
+            try:
+                pool = getter()
+            except Exception:
+                pool = None
+        entry = pool.entry(tool_name) if pool is not None and tool_name else None
+        known = entry is not None or (
+            pool is not None and tool_name and pool.descriptor(tool_name) is not None)
+        executable = bool(
+            pool is not None and tool_name
+            and callable(getattr(pool, "is_executable", None))
+            and pool.is_executable(tool_name))
+        validation_errors: list[object] = []
+        if entry is not None and arguments_valid and selected_call is not None:
+            try:
+                validation_errors = list(validate_tool_arguments(
+                    getattr(entry.tool, "parameters", {}), arguments))
+            except Exception:
+                validation_errors = []
         context = {
             "turn_id": str(getattr(runner, "turn_id", "") or ""),
             "step": step, "node": node, "tool_calls": tool_calls,
             "has_tool_calls": bool(tool_calls),
+            "has_llm_turn": llm_turn is not None,
+            "content": content,
+            "finish_reason": str(getattr(llm_turn, "finish_reason", "") or "")
+            if llm_turn is not None else "",
+            "tool_evidence_count": tool_evidence_count,
+            "plan_present": plan_control is not None and bool(plan_nodes),
+            "plan_nodes": len(plan_nodes),
+            "plan_completed": plan_completed,
+            "plan_blocked": plan_blocked,
+            "tool_call_present": selected_call is not None,
+            "tool_call_count": len(tool_calls),
+            "tool_name": tool_name,
+            "tool_known": known,
+            "tool_executable": executable,
+            "arguments_valid": arguments_valid,
+            "argument_count": len(arguments),
+            "validation_error_count": len(validation_errors),
         }
-        if tool_call is not None:
+        if selected_call is not None:
             context["tool_call"] = {
-                "name": str(getattr(tool_call, "name", "") or ""),
-                "arguments": dict(getattr(tool_call, "arguments", {}) or {}),
+                "name": tool_name,
+                "arguments": arguments,
             }
         try:
             raw = assessor(node, context)
@@ -131,16 +202,19 @@ async def _assess_node(
     assessments: list[ConfidenceAssessment] = []
     derived_reversibility = _tool_reversibility(host, tool_call)
     for item in _resolve_sequence(raw):
-        if not isinstance(item, Mapping):
+        if isinstance(item, ConfidenceAssessment):
+            assessment = item
+        elif isinstance(item, Mapping):
+            payload = dict(item)
+            payload.setdefault("node", node)
+            try:
+                assessment = ConfidenceAssessment.from_mapping(payload)
+            except Exception as exc:
+                assessment = ConfidenceAssessment(
+                    node=node, score=None, method="invalid_assessment", calibrated=False,
+                    metadata={"error": f"{type(exc).__name__}: {exc}"})
+        else:
             continue
-        payload = dict(item)
-        payload.setdefault("node", node)
-        try:
-            assessment = ConfidenceAssessment.from_mapping(payload)
-        except Exception as exc:
-            assessment = ConfidenceAssessment(
-                node=node, score=None, method="invalid_assessment", calibrated=False,
-                metadata={"error": f"{type(exc).__name__}: {exc}"})
         if derived_reversibility:
             merged = _stricter_reversibility(assessment.reversibility, derived_reversibility)
             if merged != assessment.reversibility:

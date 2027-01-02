@@ -167,6 +167,10 @@ class WorkspaceLayout:
         return self.memory / "lifecycle-state.json"
 
     @property
+    def memory_health_state(self) -> Path:
+        return self.memory / "health-state.json"
+
+    @property
     def context_checkpoints(self) -> Path:
         return self.root / "context-checkpoints"
 

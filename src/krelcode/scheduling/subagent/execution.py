@@ -51,6 +51,9 @@ async def run_handle(
         handle.result = None
         handle.error = None
         handle.delegation_result = None
+        if handle.last_input_status in {"started", "interrupted", "queued", "accepted"}:
+            handle.last_input_status = "delivered"
+            handle.last_input_ack_at = time.time()
         await manager._set_state(handle, STATUS_RUNNING, "执行任务")
         try:
             result = await handle.loop.run(
@@ -135,6 +138,8 @@ async def run_handle(
             if handle.sidechain is not None:
                 handle.sidechain.append_message(
                     "user", message, source="queue")
+            handle.last_input_status = "accepted"
+            handle.last_input_ack_at = time.time()
             continue
         if handle.worktree is not None:
             await manager._finalize_worktree(handle)

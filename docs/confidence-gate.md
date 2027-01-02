@@ -42,6 +42,12 @@ memory_candidate = 0.70
 `assess_task_classification()` 将现有 workflow 的 high/medium/low 映射为启发式
 assessment（`calibrated=false`，high=0.90/medium=0.65/low=0.30）。
 
+生产组合根还会注入 `core/confidence.py::assess_semantic_node`：覆盖 `model_response`
+（空响应/不确定措辞降分）、`plan`（blocked 节点降分，不存在计划时返回 None 跳过）、
+`tool_selection`（未知/未加载工具降分）与 `tool_arguments`（JSON/Schema 校验错误降分），
+输出 `method=deterministic-calibrated-v1`、`calibrated=true`；不适用的节点返回 None，
+避免正常 turn 被误判为 unknown。
+
 ## 确定性 gate 判定
 
 `core/confidence.py::evaluate_confidence_gate` 是纯函数：

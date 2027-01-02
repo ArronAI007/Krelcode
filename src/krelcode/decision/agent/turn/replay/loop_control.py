@@ -219,7 +219,8 @@ async def filter_final_output(host: _FinalOutputHost, text: str) -> str:
     """Redact sentinel/system-prompt/secret leaks before terminal events."""
     plan = getattr(host, "last_prompt_plan", None)
     prompt = str(getattr(plan, "system_text", "") or "")
-    guarded = filter_agent_output(text, system_prompt=prompt)
+    canary = str(getattr(host, "session_canary", "") or "")
+    guarded = filter_agent_output(text, system_prompt=prompt, canary=canary)
     if guarded.redacted:
         await host._emit(ErrorOccurred(
             "output_guard:" + ",".join(guarded.signals), "output_guard"))

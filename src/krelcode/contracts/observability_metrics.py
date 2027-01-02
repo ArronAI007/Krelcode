@@ -442,6 +442,30 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         unit="1",
         allowed_labels=("outcome",),
     ),
+    "krelcode.memory.health.freshness_age": MetricDefinition(
+        "krelcode.memory.health.freshness_age",
+        MetricKind.HISTOGRAM,
+        unit="s",
+        allowed_labels=("scope", "status"),
+    ),
+    "krelcode.memory.health.retrieval_relevance": MetricDefinition(
+        "krelcode.memory.health.retrieval_relevance",
+        MetricKind.HISTOGRAM,
+        unit="1",
+        allowed_labels=("outcome",),
+    ),
+    "krelcode.memory.health.consistency_conflicts": MetricDefinition(
+        "krelcode.memory.health.consistency_conflicts",
+        MetricKind.HISTOGRAM,
+        unit="1",
+        allowed_labels=("scope",),
+    ),
+    "krelcode.memory.health.audit_snapshots": MetricDefinition(
+        "krelcode.memory.health.audit_snapshots",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=("outcome",),
+    ),
     "krelcode.observability.events_dropped": MetricDefinition(
         "krelcode.observability.events_dropped",
         MetricKind.COUNTER,

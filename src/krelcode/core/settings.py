@@ -60,7 +60,6 @@ class ContextModelOverride:
     recent_window_messages: int = 0
     recent_window_tokens: int = 0
     max_tokens: int = 0
-
 @dataclass(frozen=True)
 class ContextSettings:
     recent_window_messages: int = 0
@@ -137,7 +136,6 @@ from .settings_reader import (  # noqa: F401 - 对外保持原有导入路径
     _text,
     _texts,
 )
-
 @dataclass(frozen=True)
 class MemorySettings:
     mode: str = "off"
@@ -157,6 +155,8 @@ class MemorySettings:
     scrub_residuals_on_delete: bool = False
     ttl_days: float = 30.0
     ttl_downweight_factor: float = 0.25
+    health_audit_enabled: bool = True
+    health_audit_interval_seconds: float = 60.0
 
     @classmethod
     def from_config(
@@ -181,6 +181,8 @@ class MemorySettings:
             scrub_residuals_on_delete=r.flag("scrub_residuals_on_delete", False),
             ttl_days=max(0.0, r.real("ttl_days", 30.0)),
             ttl_downweight_factor=max(0.0, min(1.0, r.real("ttl_downweight_factor", 0.25))),
+            health_audit_enabled=r.flag("health_audit_enabled", True),
+            health_audit_interval_seconds=max(1.0, r.real("health_audit_interval_seconds", 60.0)),
         )
 def _orchestration_limit(r: "_Reader") -> Optional[int]:
     """编排总上限：缺失 = None（推导）；0 = 显式不设上限；负值 = 配置问题（按推导）。"""
@@ -196,8 +198,6 @@ def _orchestration_limit(r: "_Reader") -> Optional[int]:
         ))
         return None
     return value
-
-
 @dataclass(frozen=True)
 class RuntimeSettings:
     max_concurrency: int = 2

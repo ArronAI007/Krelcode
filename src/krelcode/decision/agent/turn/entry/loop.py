@@ -194,6 +194,7 @@ class AgentLoop(
         self.max_steps = max_steps
         self.confidence_gate_config: Any = None
         self.confidence_assessor: Any = None
+        self.session_canary = ""
         self.confidence_gate_rollback: Any = None
         self.default_task_shape = default_task_shape
         self.repeat_failure_limit = repeat_failure_limit

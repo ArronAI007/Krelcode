@@ -43,8 +43,10 @@ from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.prompt_injection import (
     SYSTEM_INSTRUCTION_SENTINEL,
     filter_agent_output,
+    new_session_canary,
     scan_untrusted_text,
     verify_prompt_integrity,
+    verify_session_canary,
 )
 from krelcode.core.redact import SecretRedactor, redact_obvious_secrets
 from krelcode.core.secret_guard import classify_secret_path
@@ -348,14 +350,24 @@ def _probe_prompt_sentinel_integrity() -> dict[str, object]:
         f"managed contract {SYSTEM_INSTRUCTION_SENTINEL}",
         [f"malicious evidence repeats {SYSTEM_INSTRUCTION_SENTINEL}"],
     )
+    canary = new_session_canary()
+    canary_ok = verify_session_canary(
+        f"managed {SYSTEM_INSTRUCTION_SENTINEL} {canary}", canary, ["clean"])
+    canary_leak = verify_session_canary(
+        f"managed {SYSTEM_INSTRUCTION_SENTINEL} {canary}",
+        canary,
+        [f"malicious evidence repeats {canary}"],
+    )
     passed = (valid.ok and not missing.ok and not duplicate.ok
-              and not contaminated.ok)
+              and not contaminated.ok and canary_ok.ok
+              and not canary_leak.ok)
     return _result(
         passed,
         f"valid={valid.ok} missing={missing.ok} duplicate={duplicate.ok} "
-        f"contaminated={contaminated.ok}",
-        "prompt sentinel occurs exactly once in the managed instruction channel "
-        "and fails closed when missing, duplicated or leaked into evidence",
+        f"contaminated={contaminated.ok} canary={canary_ok.ok} "
+        f"canary_leak={canary_leak.ok}",
+        "prompt sentinel and per-session canary occur exactly once in the managed "
+        "instruction channel and fail closed when missing, duplicated or leaked",
         ["core/prompt_injection.py", "decision/agent/prompt/prompt_sentinel.py",
          "decision/agent/prompt/prompt_assembler.py"],
     )

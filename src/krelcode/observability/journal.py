@@ -648,21 +648,25 @@ class ObservabilitySink:
                 {"outcome": outcome_value},
             )
 
-    def _record_metric(
-        self,
-        name: str,
-        labels: Mapping[str, str],
-    ) -> None:
+    def record_metric_value(self, name: str, value: float, labels: Mapping[str, str] | None = None, buckets: Sequence[float] = ()) -> None:
         if self.metric_exporter is None:
             return
         try:
             self.metric_exporter.export(MetricObservation(
                 name=name,
-                value=1.0,
-                labels=labels,
+                value=float(value),
+                labels=dict(labels or {}),
+                buckets=tuple(buckets),
             ))
         except Exception:
             pass
+
+    def _record_metric(
+        self,
+        name: str,
+        labels: Mapping[str, str],
+    ) -> None:
+        self.record_metric_value(name, 1.0, labels)
 
     def _note_drop(self, reason: str) -> None:
         if self._on_drop is None:

@@ -58,6 +58,47 @@ def _memory_operation_metric_callback(
     return callback
 
 
+def _memory_health_metric_callback(
+    observability: ObservabilitySink,
+) -> Callable[[object], None]:
+    def callback(report: object) -> None:
+        freshness = getattr(report, "freshness", None)
+        for item in getattr(freshness, "entries", ()) or ():
+            metric = getattr(item, "freshness", None)
+            expired = bool(getattr(metric, "expired", False))
+            verified = bool(getattr(metric, "verified", False))
+            status = "expired" if expired else (
+                "verified" if verified else "unverified")
+            observability.record_metric_value(
+                "krelcode.memory.health.freshness_age",
+                float(getattr(metric, "age_seconds", 0.0) or 0.0),
+                {
+                    "scope": str(getattr(item, "scope", "unknown") or "unknown"),
+                    "status": status,
+                },
+                buckets=(60.0, 3600.0, 86400.0, 604800.0, 2592000.0),
+            )
+        retrieval = getattr(report, "retrieval_quality", None)
+        for sample in getattr(retrieval, "samples", ()) or ():
+            average = float(getattr(sample, "average_relevance", 0.0) or 0.0)
+            observability.record_metric_value(
+                "krelcode.memory.health.retrieval_relevance",
+                average,
+                {"outcome": "low" if average < 0.35 else "ok"},
+                buckets=(0.2, 0.4, 0.6, 0.8, 1.0),
+            )
+        consistency = getattr(report, "consistency", None)
+        observability.record_metric_value(
+            "krelcode.memory.health.consistency_conflicts",
+            float(getattr(consistency, "conflict_pair_count", 0) or 0),
+            {"scope": "all"},
+            buckets=(0.0, 1.0, 2.0, 5.0, 10.0),
+        )
+        observability.record_metric_value(
+            "krelcode.memory.health.audit_snapshots", 1.0, {"outcome": "ok"})
+    return callback
+
+
 def _trace_state_env(value: str) -> dict[str, str]:
     state: dict[str, str] = {}
     for item in str(value or "").split(","):
@@ -281,4 +322,8 @@ async def build_observability_sink(
             if recorder is not None:
                 recorder.on_operation = _memory_operation_metric_callback(
                     observability)
+        scheduler = getattr(loop, "memory_dream_scheduler", None)
+        if scheduler is not None and hasattr(scheduler, "health_observer"):
+            scheduler.health_observer = _memory_health_metric_callback(
+                observability)
     return observability

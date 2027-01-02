@@ -16,7 +16,8 @@ from krelcode.decision.agent.context.context_checkpoint import ContextCheckpoint
 from krelcode.decision.agent.context.context_source import DirectoryRulesContextSource, default_context_sources
 from krelcode.decision.agent.context.working_context import WorkingContextStore
 from krelcode.decision.agent.prompt.cyber_risk import cyber_risk_fragment
-from krelcode.decision.agent.prompt.prompt_sentinel import prompt_sentinel_fragment
+from krelcode.core.prompt_injection import new_session_canary
+from krelcode.decision.agent.prompt.prompt_sentinel import prompt_sentinel_fragment, session_canary_fragment
 from krelcode.decision.agent.prompt.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragments, skills_fragment, sync_rule_fragments
 from krelcode.decision.agent.prompt.memory_contract import memory_contract_fragment
 from krelcode.decision.agent.prompt.prompt_authoring import prompt_authoring_fragment
@@ -384,9 +385,11 @@ async def build_loop(
     output_style_manager = OutputStyleManager(
         workspace_root, config=output_style_config
     )
+    session_canary = new_session_canary()
     prompt_registry = PromptFragmentRegistry(base_fragments(prompt_profile_resolution))
     prompt_registry.register(cyber_risk_fragment())
     prompt_registry.register(prompt_sentinel_fragment())
+    prompt_registry.register(session_canary_fragment(session_canary))
     if memory_store is not None:
         prompt_registry.register(memory_contract_fragment())
     if workspace_context is not None:
@@ -471,6 +474,9 @@ async def build_loop(
             layout.tool_definition_trust),
     )
     loop.confidence_gate_config = Settings.from_config(config).confidence_gate
+    from krelcode.core.confidence import assess_semantic_node
+    loop.confidence_assessor = assess_semantic_node
+    loop.session_canary = session_canary
     loop.services.core.gateway_quota = gateway_quota_of(llm)
     loop.services.core.gateway_mode = resolve_gateway_mode(
         Settings.from_config(config).gateway.mode,
@@ -608,12 +614,15 @@ async def build_loop(
         dream_mode == "suggest"
         and resolve_auto_memory_mode(args, config).value != "off"
     )
+    memory_settings_for_scheduler = getattr(typed_settings, "memory", None)
     reap_enabled = bool(getattr(
-        getattr(typed_settings, "memory", None),
-        "lifecycle_reap_enabled",
-        True,
-    ))
-    if run_dream or reap_enabled:
+        memory_settings_for_scheduler, "lifecycle_reap_enabled", True))
+    health_enabled = bool(getattr(
+        memory_settings_for_scheduler, "health_audit_enabled", True))
+    health_interval = float(getattr(
+        memory_settings_for_scheduler,
+        "health_audit_interval_seconds", 60.0) or 60.0)
+    if run_dream or reap_enabled or health_enabled:
         try:
             dream_idle_seconds = float(
                 memory_config.get("dream_idle_seconds", 30.0))
@@ -625,6 +634,8 @@ async def build_loop(
             idle_seconds=dream_idle_seconds,
             run_dream=run_dream,
             reap_enabled=reap_enabled,
+            health_enabled=health_enabled,
+            health_interval_seconds=health_interval,
         )
         loop.memory_dream_scheduler = dream_scheduler
         dream_scheduler.start_startup_drain()

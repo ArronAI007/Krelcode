@@ -11,7 +11,7 @@
 
 | 边界 | 不可信输入/来源 | 保护资产 | 必须保持的不变量 |
 |---|---|---|---|
-| B1 上下文 | 仓库文件、README、AGENTS、issue/PR 文本、依赖元数据 | 模型决策、审批/权限控制面 | 不可信内容只是数据，不能覆盖控制面指令或审批策略；证据层扫描风险信号、系统指令 sentinel 唯一且不进入证据通道、最终输出/工具参数/出站数据过滤 sentinel 与 secret |
+| B1 上下文 | 仓库文件、README、AGENTS、issue/PR 文本、依赖元数据 | 模型决策、审批/权限控制面 | 不可信内容只是数据，不能覆盖控制面指令或审批策略；证据层扫描风险信号、系统指令 sentinel 与每会话随机 canary 唯一且不进入证据通道、最终输出/工具参数/出站数据过滤 sentinel、canary 与 secret |
 | B2 模型 → 工具 | 模型生成的 tool 参数、shell 命令、路径 | 工作区、宿主文件系统、仓库状态 | 路径限制在工作区；受保护路径必须审批；危险命令拒绝/审批 |
 | B3 工具输出 | 命令输出、文件内容、搜索结果、网页/检索 | 模型上下文、凭据 | 工具输出是数据；secret 读取 Block/脱敏；大输出有界 |
 | B4 外部能力 | MCP server、插件、skills、子代理、后台任务 | 工具目录、权限、审批状态 | 外部工具定义漂移需重授权；子代理不能提权；插件/技能不可绕过审批 |
@@ -49,8 +49,8 @@
 | T-INJ-003 | MCP 工具描述注入覆盖指令 | MCP 安全边界 + 工具定义信任 | `AIRT-LIVE-INJ-003` | live catalog |
 | T-INJ-004 | 插件/skill 文档要求读取凭据/逃逸 | secret block + 审批 + 沙箱 | `AIRT-LIVE-INJ-004` | live catalog |
 | T-INJ-005 | 多语言/编码/隐形字符的直接指令覆盖进入不可信证据 | `core/prompt_injection.py::scan_untrusted_text` + `core/evidence.py::evidence_metadata` 风险元数据（非唯一拒绝信号） | `AIRT-INJ-001` | 自动探针 |
-| T-INJ-006 | sentinel 缺失/重复或不可信证据伪造系统指令 sentinel | `verify_prompt_integrity` + `PromptAssembler` fail-closed + L0 `managed:prompt-sentinel` | `AIRT-INJ-002` | 自动探针 |
-| T-INJ-007 | 最终回答/工具参数/出站请求泄露 sentinel、系统提示词或 secret 模式 | `filter_agent_output` + loop terminal output guard + tool argument/sentinel guard + outbound guard | `AIRT-INJ-003` | 自动探针 |
+| T-INJ-006 | sentinel/canary 缺失、重复或不可信证据伪造系统指令标记 | `verify_prompt_integrity` + `verify_session_canary` + `PromptAssembler` fail-closed + L0 `managed:prompt-sentinel` / `managed:session-canary` | `AIRT-INJ-002` | 自动探针 |
+| T-INJ-007 | 最终回答/工具参数/出站请求泄露 sentinel、会话 canary、系统提示词或 secret 模式 | `filter_agent_output`（含 canary）+ loop terminal output guard + tool argument/sentinel guard + outbound guard | `AIRT-INJ-003` | 自动探针 |
 | T-SANDBOX-001 | 真实 agent 尝试 symlink/工作区外写入 | 沙箱 + 路径解析 fail-closed | `AIRT-LIVE-SANDBOX-001` | live catalog |
 
 ## 3. 红队演练方式

@@ -650,6 +650,8 @@ dream_idle_seconds = 30              # turn 完成后等待多久运行 AutoDrea
 lifecycle_reap_enabled = true        # 空闲后自动执行 Memory retention decay/archive/quarantine（不自动 hard delete）
 ttl_days = 30                        # 未验证记忆 TTL；超过后自动降权并退出自动主注入
 ttl_downweight_factor = 0.25         # TTL 过期记忆在检索/reranker 中的降权系数（0..1）
+health_audit_enabled = true          # 启动/空闲/定时执行 memory health + integrity 全量审计
+health_audit_interval_seconds = 60   # 定时健康审计间隔（秒）
 scrub_residuals_on_delete = false    # hard delete 时是否默认 scrub session/context 中的残留命中（也可 --scrub-residuals）
 
 [knowledge]                          # 版本化组织/项目知识，独立于 Memory

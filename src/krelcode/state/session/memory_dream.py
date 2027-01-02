@@ -29,7 +29,7 @@ from krelcode.contracts.derived_view import (
 )
 from krelcode.contracts.state_objects import DeletionMode
 from .memory import MemoryStore
-from .memory_context import record_entry_delete, record_entry_write
+from .memory_context import memory_health_audit_reason, record_entry_delete, record_entry_write, run_memory_health_audit
 from .memory_models import (
     MemoryEntry,
     MemoryKind,
@@ -542,6 +542,9 @@ class MemoryDreamScheduler:
         run_dream: bool = True,
         reap_enabled: bool = False,
         reap_policy: MemoryLifecyclePolicy | None = None,
+        health_enabled: bool = True,
+        health_interval_seconds: float = 60.0,
+        health_observer: Optional[object] = None,
     ) -> None:
         self.coordinator = coordinator
         self.bus = bus
@@ -550,8 +553,15 @@ class MemoryDreamScheduler:
         self.reap_enabled = bool(reap_enabled)
         self.reap_policy = reap_policy or MemoryLifecyclePolicy()
         self.last_reap_result: object | None = None
+        self.health_enabled = bool(health_enabled)
+        self.health_interval_seconds = max(0.05, float(health_interval_seconds))
+        self.health_observer = health_observer
+        self.last_health_report: object | None = None
+        self.last_integrity_report: object | None = None
+        self.last_health_error = ""
         self._task: Optional[asyncio.Task[object]] = None
         self._startup_task: Optional[asyncio.Task[object]] = None
+        self._health_task: Optional[asyncio.Task[object]] = None
         self._unsubscribe = bus.subscribe(self.on_event)
         self._closed = False
 
@@ -566,10 +576,13 @@ class MemoryDreamScheduler:
             self._drain_startup(limit),
             name="krelcode-auto-dream-startup",
         )
+        if self.health_enabled and self._health_task is None:
+            self._health_task = asyncio.create_task(self._health_loop(), name="krelcode-memory-health-audit")
 
     async def _drain_startup(self, limit: int) -> None:
         try:
             await self._reap_lifecycle()
+            await self.run_health_audit()
             if not self.run_dream:
                 return
             created = await asyncio.to_thread(
@@ -587,6 +600,39 @@ class MemoryDreamScheduler:
             reaper.reap, allow_hard_delete=False)
         self.last_reap_result = result
         persist_reaper_state(self.coordinator.store, result)
+
+    async def run_health_audit(self) -> object | None:
+        """Run/persist continuous memory health + periodic integrity audit."""
+        try:
+            report, integrity = await asyncio.to_thread(
+                run_memory_health_audit, self.coordinator.store)
+            self.last_health_report = report; self.last_integrity_report = integrity; self.last_health_error = ""
+            observer = self.health_observer
+            if callable(observer):
+                try: observer(report)
+                except Exception: pass
+            if report is not None:
+                await self.bus.emit(MemoryGovernanceChanged(
+                    memory_id="memory:health", action="health_audit", scope="all",
+                    kind="memory_health", source="memory_health",
+                    reason=memory_health_audit_reason(report)))
+            return report
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.last_health_error = f"{type(exc).__name__}: {exc}"
+            await self.bus.emit(MemoryGovernanceChanged(
+                memory_id="memory:health", action="health_audit_failed", scope="all",
+                kind="memory_health", source="memory_health", reason=type(exc).__name__))
+            return None
+
+    async def _health_loop(self) -> None:
+        try:
+            while not self._closed:
+                await asyncio.sleep(self.health_interval_seconds)
+                await self.run_health_audit()
+        except asyncio.CancelledError:
+            raise
 
     async def _emit_outcomes(
         self,
@@ -640,6 +686,7 @@ class MemoryDreamScheduler:
         try:
             await asyncio.sleep(self.idle_seconds)
             await self._reap_lifecycle()
+            await self.run_health_audit()
             if not self.run_dream:
                 return
             if self.coordinator.outbox is not None:
@@ -655,12 +702,13 @@ class MemoryDreamScheduler:
     async def close(self) -> None:
         self._closed = True
         self._unsubscribe()
-        for task in (self._task, self._startup_task):
+        for task in (self._task, self._startup_task, self._health_task):
             if task is not None and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         self._task = None
         self._startup_task = None
+        self._health_task = None
 
 
 def persist_reaper_state(

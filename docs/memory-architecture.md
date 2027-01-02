@@ -580,6 +580,7 @@ Krelcode 的本地 Memory 规模有意受限（每作用域 200 条），因此�
 - `revalidate_on_search` 开启时，会在检索前对可验证条目做工作区事实核对，避免陈旧路径持续污染结果；
 - **TTL 降权**：`memory_freshness()` 以 `last_verified_at`（缺失时回退到 `updated_at/created_at`）计算距最后验证/更新的时间；超过 `[memory].ttl_days`（默认 30 天）的条目标记 `ttl_expired`，在 `score_memory_entry` 与 reranker 中乘以 `ttl_downweight_factor`（默认 0.25），并且不参与常驻索引/自动上下文主注入；显式搜索仍可返回（带 `ttl-expired` reason），成功 `record_use` 或 revalidation FRESH 会刷新 `last_verified_at`；
 - **持续健康指标**：`MemoryStore.memory_health_report()` 输出三类诊断：freshness（每条记忆距最后验证的年龄、verified/never_verified/expired 计数与 P50/P95）、retrieval_quality（每次非空搜索的 query-memory 语义相关性代理分数 `semantic_relevance_score`，汇总均值/P50/P95/低相关率）、consistency（活跃条目两两用 `memory_texts_conflict` 检测矛盾，输出冲突对/冲突条目/冲突率）；`/memory health` 与 `/memory metrics` 展示，全部内容无关；
+- **后台持续审计**：`MemoryDreamScheduler` 在启动、空闲与 `health_audit_interval_seconds`（默认 60s）周期执行全量 health + integrity 审计；发现损坏行自动返回 quarantine 修复并持久化 `.krelcode/memory/health-state.json`（0600）；导出 `krelcode.memory.health.freshness_age / retrieval_relevance / consistency_conflicts / audit_snapshots` 指标；`health_audit_enabled=false` 可关闭；
 - 对大规模数据，接口层（`MemoryBm25Port`/向量端口）已经抽象，可在不改变调用方的前提下降级或接入外部索引。
 
 ### 7.4 `memory_search` 工具
@@ -724,6 +725,7 @@ memory_loaded  / memory/written? → memory_written / memory/candidate / compact
   `~/.krelcode/memory/lineage.jsonl`（bootstrap 将 `user_path` 注入 recorder；项目
   ledger 仍保留当前 workshop 审计视图），`/memory trace` 会合并 project + user
   ledger 并按时间去重；
+- 最近一次健康审计快照持久化到 `.krelcode/memory/health-state.json`（原子写，0600，包含 freshness/retrieval_quality/consistency/integrity）；
 - 最近一次 Reaper 结果持久化到 `.krelcode/memory/lifecycle-state.json`（原子写，
   0600），记录 processed/decayed/archived/quarantined/deleted/errors/counts
   与 completed_at；scheduler 与 `/memory reap` 都会刷新，`/api/v1/memory-operations`
@@ -881,6 +883,8 @@ relation_enabled = false
 revalidate_on_search = true
 ttl_days = 30
 ttl_downweight_factor = 0.25
+health_audit_enabled = true
+health_audit_interval_seconds = 60
 ```
 
 模式解析顺序：显式 CLI 参数（如 `--memory-mode`）> `[memory].mode` > 保守默认 `suggest`。

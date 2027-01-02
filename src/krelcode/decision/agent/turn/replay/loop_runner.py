@@ -199,16 +199,14 @@ class TurnLoopRunner:
                 include_workspace=False)
         return await self._exhausted(budget_host)
 
-    async def _step(
-        self,
-        step: int,
-        budget_host: BudgetControlHost,
-    ) -> str | None:
-        """One loop iteration; ``None`` means "run another step"."""
+    async def _step(self, step: int, budget_host: BudgetControlHost) -> str | None:
         await self._step_prepare(step, budget_host)
         if not await enforce_confidence_gates(self, ("task_classification",), step=step): return None
         llm_turn = await self._step_model(step, budget_host)
         assistant = llm_turn.message
+        output_recovery = (self.progress.observe_assistant_output(step=step, text=assistant.content or "")
+                           if assistant.content else None)
+        if output_recovery is not None: await self._handle_recovery(output_recovery)
         if not assistant.tool_calls:
             if not await enforce_confidence_gates(self, ("model_response", "plan"), step=step, llm_turn=llm_turn): return None
             return await self._verify(assistant.content or "")

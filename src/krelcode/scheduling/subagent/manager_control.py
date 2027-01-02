@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
+import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from krelcode.contracts.application import ApplicationRequest
@@ -226,6 +228,9 @@ class SubagentControlMixin:
         application_request: Optional[ApplicationRequest] = None,
     ) -> Tuple[AgentHandle, str]:
         handle = self._require_handle(agent_id)
+        message_id = f"msg-{uuid.uuid4().hex[:12]}"
+        handle.last_input_message_id = message_id
+        handle.last_input_ack_at = time.time()
         if handle.status == STATUS_KILLED:
             raise RuntimeError(f"子代理 {agent_id} 已被终止，不能追加任务")
         if not self.is_running(handle):
@@ -239,6 +244,7 @@ class SubagentControlMixin:
             handle.finished_at = 0.0
             if handle.sidechain is not None:
                 handle.sidechain.append_message("user", message, source="input")
+            handle.last_input_status = "started"
             handle.task_obj = asyncio.create_task(self._run(handle, message))
             return handle, "started"
         if not interrupt:
@@ -246,6 +252,7 @@ class SubagentControlMixin:
             handle.queued_application_requests.append(application_request)
             if handle.sidechain is not None:
                 handle.sidechain.append_message("user", message, source="queued")
+            handle.last_input_status = "queued"
             return handle, "queued"
         if handle.control.paused:
             handle.control.resume()
@@ -271,6 +278,7 @@ class SubagentControlMixin:
         handle.finished_at = 0.0
         if handle.sidechain is not None:
             handle.sidechain.append_message("user", message, source="interrupt")
+        handle.last_input_status = "interrupted"
         handle.task_obj = asyncio.create_task(self._run(handle, first))
         return handle, "interrupted"
 
