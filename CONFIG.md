@@ -808,6 +808,7 @@ enabled = true
 require_calibrated = false           # true 时未校准置信度按保守路径处理
 fail_closed_unknown = true           # 缺失/未知 score 默认阻断
 max_fallbacks = 1                    # 单 turn 有界回退次数（0..5）
+irreversible_threshold = 0.95        # 不可逆操作（PROCESS/EXTERNAL_STATE/NETWORK、无补偿）阈值覆盖
 
 # 只允许语义节点；控制节点（approval/sandbox/egress/side_effect/acceptance 等）配置会被拒绝
 [confidence_gate.thresholds]

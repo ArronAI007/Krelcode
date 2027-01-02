@@ -8,6 +8,7 @@ authoritative and are never replaced by probabilistic confidence.
 from __future__ import annotations
 
 import inspect
+from dataclasses import replace
 from typing import Any, Mapping, Sequence
 
 from krelcode.contracts.loop import (
@@ -40,6 +41,48 @@ def _resolve_sequence(value: object) -> list[object]:
     if isinstance(value, (list, tuple)):
         return list(value)
     return []
+
+
+_REVERSIBILITY_RANK = {"": 0, "reversible": 0, "compensable": 1, "irreversible": 2}
+
+
+def _stricter_reversibility(left: str, right: str) -> str:
+    return left if _REVERSIBILITY_RANK.get(left, 0) >= _REVERSIBILITY_RANK.get(right, 0) else right
+
+
+def _tool_reversibility(host: Any, tool_call: object | None) -> str:
+    if tool_call is None:
+        return ""
+    name = str(getattr(tool_call, "name", "") or "")
+    getter = getattr(host, "_current_tool_pool", None) or getattr(host, "current_tool_pool", None)
+    if not callable(getter):
+        return ""
+    try:
+        pool = getter()
+        descriptor = pool.descriptor(name) if hasattr(pool, "descriptor") else None
+    except Exception:
+        return "irreversible"
+    if descriptor is None:
+        return ""
+    contract = getattr(descriptor, "side_effect", None)
+    if contract is None:
+        return "reversible" if bool(getattr(descriptor, "read_only", False)) else "irreversible"
+    metadata = getattr(contract, "metadata", None)
+    meta = metadata if isinstance(metadata, Mapping) else {}
+    declared = str(meta.get("reversibility") or "").strip().lower()
+    if declared in {"reversible", "compensable", "irreversible"}:
+        return declared
+    if meta.get("irreversible") is True:
+        return "irreversible"
+    kind_raw = getattr(contract, "kind", "none")
+    kind = str(getattr(kind_raw, "value", kind_raw)).strip().lower()
+    if kind == "none":
+        return "reversible"
+    if bool(getattr(contract, "replay_safe", False)) and bool(getattr(contract, "idempotent", False)):
+        return "reversible"
+    if kind == "file_mutation" and str(getattr(contract, "compensation", "") or "").strip():
+        return "compensable"
+    return "irreversible"
 
 
 async def _assess_node(
@@ -86,17 +129,23 @@ async def _assess_node(
     if raw is None:
         return []
     assessments: list[ConfidenceAssessment] = []
+    derived_reversibility = _tool_reversibility(host, tool_call)
     for item in _resolve_sequence(raw):
         if not isinstance(item, Mapping):
             continue
         payload = dict(item)
         payload.setdefault("node", node)
         try:
-            assessments.append(ConfidenceAssessment.from_mapping(payload))
+            assessment = ConfidenceAssessment.from_mapping(payload)
         except Exception as exc:
-            assessments.append(ConfidenceAssessment(
+            assessment = ConfidenceAssessment(
                 node=node, score=None, method="invalid_assessment", calibrated=False,
-                metadata={"error": f"{type(exc).__name__}: {exc}"}))
+                metadata={"error": f"{type(exc).__name__}: {exc}"})
+        if derived_reversibility:
+            merged = _stricter_reversibility(assessment.reversibility, derived_reversibility)
+            if merged != assessment.reversibility:
+                assessment = replace(assessment, reversibility=merged)
+        assessments.append(assessment)
     return assessments
 
 
@@ -287,7 +336,8 @@ async def enforce_confidence_gates(
                 assessment.node, assessment, thresholds=thresholds,
                 require_calibrated=require_calibrated,
                 fail_closed_unknown=fail_closed_unknown,
-                fallback_allowed=fallback_allowed)
+                fallback_allowed=fallback_allowed,
+                irreversible_threshold=float(str(getattr(config, "irreversible_threshold", 0.95))))
             if not decision.blocked:
                 continue
             return await _handle_blocked(runner, host, decision, step=step)

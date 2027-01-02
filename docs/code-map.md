@@ -635,7 +635,7 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES 中的层依赖。
   准备、模型回答验收前和工具流式调度前（`StreamingToolExecutor` async preflight）执行
   低置信度阻断，`Observation(kind="confidence.gate")` + `WaitCondition(review)` 可见；
   支持 `approve_once` 单次审批、有界 `fallback`、`confidence_gate_rollback` 钩子回退与
-  `abort` fail-closed；`[confidence_gate]` 默认启用（`require_calibrated=false`）；文档见 `docs/confidence-gate.md`。
+  `abort` fail-closed；`[confidence_gate]` 默认启用（`require_calibrated=false`，不可逆操作阈值 `irreversible_threshold=0.95`）；文档见 `docs/confidence-gate.md`。
 ### Workspace inventory and rendering notes
 
 - `execution/tools/builtin/glob.py::WorkspaceStatsTool` (`workspace_stats`, read-only CORE)

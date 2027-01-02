@@ -10,7 +10,7 @@ from typing import Optional
 import pytest
 
 from krelcode.contracts.loop import LoopTerminationReason
-from krelcode.contracts.tool import RuntimeSnapshot, ToolResult
+from krelcode.contracts.tool import RuntimeSnapshot, SideEffectKind, ToolResult, ToolSideEffectContract
 from krelcode.core.confidence import (
     ConfidenceAssessment,
     DEFAULT_CONFIDENCE_THRESHOLDS,
@@ -84,6 +84,38 @@ def test_confidence_assessment_and_gate_policy_are_pure_and_fail_closed() -> Non
     control = evaluate_confidence_gate("approval", high, thresholds=thresholds)
     assert control.blocked is False and "deterministic" in control.reason
 
+    irreversible = ConfidenceAssessment.from_mapping({
+        "node": "tool_arguments", "score": 0.94, "method": "calibrated",
+        "calibrated": True, "reversibility": "irreversible",
+    })
+    irreversible_low = evaluate_confidence_gate(
+        "tool_arguments", irreversible, thresholds={"tool_arguments": 0.85},
+        irreversible_threshold=0.95)
+    assert irreversible_low.blocked is True
+    assert irreversible_low.threshold == 0.95
+    assert "irreversible" in irreversible_low.reason
+    irreversible_high = ConfidenceAssessment(
+        node="tool_arguments", score=0.96, method="calibrated",
+        calibrated=True, reversibility="irreversible")
+    assert evaluate_confidence_gate(
+        "tool_arguments", irreversible_high, thresholds={"tool_arguments": 0.85},
+        irreversible_threshold=0.95).blocked is False
+    assert evaluate_confidence_gate(
+        "tool_arguments", ConfidenceAssessment(
+            node="tool_arguments", score=0.94, method="calibrated",
+            calibrated=True, reversibility="irreversible"),
+        thresholds={"tool_arguments": 0.85}, irreversible_threshold=0.98).blocked is True
+    compensable = ConfidenceAssessment.from_mapping({
+        "node": "tool_arguments", "score": 0.86, "calibrated": True,
+        "reversibility": "compensable",
+    })
+    assert evaluate_confidence_gate(
+        "tool_arguments", compensable, thresholds={"tool_arguments": 0.85},
+        irreversible_threshold=0.95).blocked is False
+    assert ConfidenceAssessment.from_mapping({
+        "node": "tool_selection", "score": 0.5, "irreversible": True,
+    }).reversibility == "irreversible"
+
     heuristic = assess_task_classification("medium", task_type="bug_fix")
     assert heuristic.node == "task_classification"
     assert heuristic.score == 0.65 and heuristic.calibrated is False
@@ -96,12 +128,14 @@ def test_confidence_gate_settings_defaults_and_validation() -> None:
     assert default.confidence_gate.require_calibrated is False
     assert default.confidence_gate.fail_closed_unknown is True
     assert default.confidence_gate.max_fallbacks == 1
+    assert default.confidence_gate.irreversible_threshold == 0.95
     assert dict(default.confidence_gate.thresholds) == dict(DEFAULT_CONFIDENCE_THRESHOLDS)
 
     configured = Settings.from_config({
         "confidence_gate": {
             "enabled": True, "require_calibrated": False,
             "fail_closed_unknown": False, "max_fallbacks": 9,
+            "irreversible_threshold": 0.98,
             "thresholds": {
                 "task_classification": 0.85,
                 "tool_selection": "not-a-number",
@@ -113,6 +147,7 @@ def test_confidence_gate_settings_defaults_and_validation() -> None:
     gate = configured.confidence_gate
     assert gate.enabled is True and gate.require_calibrated is False
     assert gate.fail_closed_unknown is False and gate.max_fallbacks == 5
+    assert gate.irreversible_threshold == 0.98
     assert gate.thresholds["task_classification"] == 0.85
     assert gate.thresholds["tool_selection"] == DEFAULT_CONFIDENCE_THRESHOLDS["tool_selection"]
     assert "approval" not in gate.thresholds and "unknown_node" not in gate.thresholds
@@ -360,3 +395,58 @@ def test_tool_preflight_approve_and_fallback_control_execution(tmp_path: Path) -
                for msg in fallback_loop.history)
     assert any(obs.kind == "confidence.gate" and obs.data.get("resolution") == "fallback"
                for obs in fallback_loop.observations)
+
+
+class _ProcessTool:
+    name = "run_effect"
+    description = "process side effect"
+    parameters = {"type": "object", "properties": {}}
+    read_only = False
+    side_effect_contract = ToolSideEffectContract(
+        kind=SideEffectKind.PROCESS, replay_safe=False, idempotent=False,
+        compensation="stop process if possible",
+        compensation_tool="request_human_compensation",
+        compensation_idempotent=True)
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def execute(self, args, ctx) -> ToolResult:
+        self.calls += 1
+        return ToolResult(content="effected")
+
+
+def test_irreversible_tool_operation_uses_095_threshold(tmp_path: Path) -> None:
+    tool = _ProcessTool()
+    provider = MockProvider(scripted=[
+        Message.assistant(tool_calls=[ToolCall("c-ir", "run_effect", {})]),
+        "done",
+    ])
+    loop = AgentLoop(
+        llm=provider,
+        registry=ToolRegistry([tool]),
+        tool_context=ToolContext(workspace_root=tmp_path, sandbox_enabled=False,
+                                 runtime=RuntimeSnapshot()),
+        policy=AllowAllPolicy(), system_prompt="SYS")
+    loop.confidence_gate_config = ConfidenceGateSettings(
+        enabled=True, require_calibrated=False, fail_closed_unknown=True,
+        max_fallbacks=0, irreversible_threshold=0.95,
+        thresholds={"tool_selection": 0.80, "tool_arguments": 0.85})
+
+    def assessor(node: str, context: dict[str, object]) -> Optional[dict[str, object]]:
+        if node != "tool_arguments":
+            return None
+        assert context["tool_call"]["name"] == "run_effect"
+        return {"node": node, "score": 0.94, "method": "calibrated", "calibrated": True}
+
+    loop.confidence_assessor = assessor
+    with pytest.raises(AgentLoopTerminated) as caught:
+        asyncio.run(loop.run("run irreversible effect"))
+    assert caught.value.termination.reason is LoopTerminationReason.REVIEW_REQUIRED
+    assert tool.calls == 0
+    gate_obs = [obs for obs in loop.observations if obs.kind == "confidence.gate"]
+    assert gate_obs
+    assert gate_obs[0].data["node"] == "tool_arguments"
+    assert gate_obs[0].data["threshold"] == 0.95
+    assert gate_obs[0].data["assessment"]["reversibility"] == "irreversible"
+    assert "irreversible" in gate_obs[0].data["reason"]

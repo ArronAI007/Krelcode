@@ -12,6 +12,7 @@ enabled = true                     # 默认启用
 require_calibrated = false         # true 时未校准置信度按保守路径处理
 fail_closed_unknown = true         # 缺失/未知 score 默认阻断
 max_fallbacks = 1                  # 单 turn 有界回退次数（0..5）
+irreversible_threshold = 0.95      # 不可逆操作阈值覆盖（取 max(节点阈值, 0.95)）
 
 [confidence_gate.thresholds]
 task_classification = 0.70         # 只允许语义节点；控制节点配置会被拒绝
@@ -51,7 +52,16 @@ assessment（`calibrated=false`，high=0.90/medium=0.65/low=0.30）。
 - `require_calibrated=true` 且未校准 → `wait_human`；
 - `score < threshold` → `wait_human`；score 等于阈值通过；
 - `side_effect_state` 为 `committed/unknown` → `action=reconcile`、禁止 fallback，
-  必须人工对账/审批/中止。
+  必须人工对账/审批/中止；
+- **不可逆操作**（`reversibility=irreversible`）使用
+  `max(node_threshold, irreversible_threshold)`；默认
+  `irreversible_threshold=0.95`。工具执行前根据 `ToolSideEffectContract` 推导：
+  - `NONE` 或 `replay_safe && idempotent`（如 `write_file`）→ reversible；
+  - `FILE_MUTATION` 且有补偿（如 `edit_file`）→ compensable；
+  - `PROCESS/EXTERNAL_STATE/NETWORK`（如 `run_command` / `job_kill`）或显式
+    `metadata.irreversible=true` / 无补偿的变更 → irreversible（阈值 0.95）。
+  `ConfidenceAssessment` 也可显式携带 `reversibility`/`irreversible`；评估器不能把
+  描述符判定为不可逆的操作降级为可逆。
 
 ## Turn 管道接入
 

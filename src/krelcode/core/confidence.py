@@ -32,6 +32,7 @@ DEFAULT_CONFIDENCE_THRESHOLDS: Mapping[str, float] = MappingProxyType({
     "tool_arguments": 0.85,
     "memory_candidate": 0.70,
 })
+DEFAULT_IRREVERSIBLE_THRESHOLD = 0.95
 _CLASSIFICATION_SCORES = {"high": 0.90, "medium": 0.65, "low": 0.30}
 
 
@@ -44,6 +45,7 @@ class ConfidenceAssessment:
     subject_id: str = ""
     evidence_refs: tuple[str, ...] = ()
     side_effect_state: str = ""
+    reversibility: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -71,6 +73,10 @@ class ConfidenceAssessment:
         if effect not in {"", "none", "pending", "committed", "unknown"}:
             raise ValueError(f"未知 side_effect_state: {self.side_effect_state}")
         object.__setattr__(self, "side_effect_state", effect)
+        reversal = str(self.reversibility or "").strip().lower()
+        if reversal not in {"", "reversible", "compensable", "irreversible"}:
+            raise ValueError(f"未知 reversibility: {self.reversibility}")
+        object.__setattr__(self, "reversibility", reversal)
         object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
 
     def level(self, threshold: float) -> str:
@@ -87,6 +93,7 @@ class ConfidenceAssessment:
             "method": self.method, "calibrated": self.calibrated,
             "evidence_refs": list(self.evidence_refs),
             "side_effect_state": self.side_effect_state,
+            "reversibility": self.reversibility,
             "metadata": dict(self.metadata),
             "provenance": {"authoritative": False, "derived": True, "lossy": True},
         }
@@ -97,6 +104,9 @@ class ConfidenceAssessment:
         meta = raw.get("metadata")
         score_raw = raw.get("score")
         score = float(str(score_raw)) if score_raw is not None else None
+        reversal = str(raw.get("reversibility") or "").strip().lower()
+        if not reversal and raw.get("irreversible") is True:
+            reversal = "irreversible"
         return cls(
             node=str(raw.get("node") or ""), score=score,
             method=str(raw.get("method") or "unknown"),
@@ -104,6 +114,7 @@ class ConfidenceAssessment:
             subject_id=str(raw.get("subject_id") or ""),
             evidence_refs=tuple(str(item) for item in refs) if isinstance(refs, (list, tuple)) else (),
             side_effect_state=str(raw.get("side_effect_state") or ""),
+            reversibility=reversal,
             metadata=dict(meta) if isinstance(meta, Mapping) else {},
         )
 
@@ -167,6 +178,7 @@ def evaluate_confidence_gate(
     fail_closed_unknown: bool = True,
     fallback_allowed: bool = True,
     threshold_override: Optional[float] = None,
+    irreversible_threshold: float = DEFAULT_IRREVERSIBLE_THRESHOLD,
 ) -> ConfidenceGateDecision:
     """Evaluate one semantic node; returns continue or deterministic block."""
     target = str(node or "").strip()
@@ -179,6 +191,8 @@ def evaluate_confidence_gate(
     if threshold is None:
         return ConfidenceGateDecision(target, "continue", False, "node not gated",
                                       fallback_allowed=False)
+    if assessment is not None and assessment.reversibility == "irreversible":
+        threshold = max(threshold, float(irreversible_threshold))
     if assessment is None or assessment.score is None:
         if fail_closed_unknown:
             return _wait(target, assessment, None, threshold,
@@ -195,8 +209,9 @@ def evaluate_confidence_gate(
         return _wait(target, assessment, threshold, threshold,
                      "confidence is uncalibrated", fallback_allowed)
     if assessment.score < threshold:
+        suffix = " (irreversible)" if assessment.reversibility == "irreversible" else ""
         return _wait(target, assessment, threshold, threshold,
-                     f"confidence {assessment.score:.3f} < threshold {threshold:.3f}",
+                     f"confidence {assessment.score:.3f} < threshold {threshold:.3f}{suffix}",
                      fallback_allowed)
     return ConfidenceGateDecision(target, "continue", False, "confidence above threshold",
                                   score=assessment.score, threshold=threshold,
@@ -223,6 +238,7 @@ __all__ = [
     "ConfidenceAssessment",
     "ConfidenceGateDecision",
     "DEFAULT_CONFIDENCE_THRESHOLDS",
+    "DEFAULT_IRREVERSIBLE_THRESHOLD",
     "SEMANTIC_NODES",
     "assess_task_classification",
     "evaluate_confidence_gate",

@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Sequence, Tuple
 
-from .confidence import ALLOWED_CONFIDENCE_NODES, DEFAULT_CONFIDENCE_THRESHOLDS
+from .confidence import ALLOWED_CONFIDENCE_NODES, DEFAULT_CONFIDENCE_THRESHOLDS, DEFAULT_IRREVERSIBLE_THRESHOLD
 
 __all__ = [
     "CommandsSettings",
@@ -655,12 +655,12 @@ class ConfidenceGateSettings:
     require_calibrated: bool = False
     fail_closed_unknown: bool = True
     max_fallbacks: int = 1
+    irreversible_threshold: float = DEFAULT_IRREVERSIBLE_THRESHOLD
     thresholds: Mapping[str, float] = field(default_factory=lambda: dict(DEFAULT_CONFIDENCE_THRESHOLDS))
 
     @classmethod
     def from_config(cls, data: object, issues: list[SettingsIssue]) -> "ConfidenceGateSettings":
-        r = _Reader("confidence_gate", data, issues)
-        thresholds = dict(DEFAULT_CONFIDENCE_THRESHOLDS)
+        r = _Reader("confidence_gate", data, issues); thresholds = dict(DEFAULT_CONFIDENCE_THRESHOLDS)
         for raw_key, raw_value in _mapping(r.raw("thresholds")).items():
             node = str(raw_key or "").strip()
             if node not in ALLOWED_CONFIDENCE_NODES:
@@ -672,9 +672,10 @@ class ConfidenceGateSettings:
             if not 0.0 <= numeric <= 1.0:
                 issues.append(SettingsIssue("confidence_gate", f"thresholds.{node}", "0..1 float", str(raw_value))); continue
             thresholds[node] = round(numeric, 4)
-        return cls(enabled=r.flag("enabled", True), require_calibrated=r.flag("require_calibrated", False),
-                   fail_closed_unknown=r.flag("fail_closed_unknown", True),
-                   max_fallbacks=max(0, min(r.number("max_fallbacks", 1), 5)), thresholds=thresholds)
+        return cls(enabled=r.flag("enabled", True), require_calibrated=r.flag("require_calibrated", False), fail_closed_unknown=r.flag("fail_closed_unknown", True),
+                   max_fallbacks=max(0, min(r.number("max_fallbacks", 1), 5)),
+                   irreversible_threshold=max(0.0, min(r.real("irreversible_threshold", DEFAULT_IRREVERSIBLE_THRESHOLD), 1.0)),
+                   thresholds=thresholds)
 
 
 @dataclass(frozen=True)
