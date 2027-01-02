@@ -19,6 +19,7 @@ from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, TypedDi
 
 from .server import DashboardHTTPServer
 from .store import DashboardStore
+from krelcode.core.fsutils import DerivedResultStore, run_providers_parallel
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.redact import SecretRedactor
 from krelcode.observability.experiments import (
@@ -29,6 +30,7 @@ from krelcode.observability.experiments import (
 )
 from krelcode.observability.metrics import SLOThresholds, thresholds_from_mapping
 from krelcode.observability.settings import SLOConfig, TokenBudgetConfig
+from krelcode.state.session.controller import DiagnosisJudgeService, StrictRubricJudgeProvider, run_parallel_judges, RubricJudgeProvider
 from . import DiagnosisService
 from .event_filters import view_metadata
 from .failure_bundle import (
@@ -218,15 +220,10 @@ class DerivedSummaryService:
         self.redactor = redactor or SecretRedactor()
         self.cache_root = self.layout.observability / "summaries"
         self.budget_root = self.cache_root / "budget"
-
-    def _safe_key(self, value: str) -> str:
-        safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
-        return safe.strip(".") or "run"
-
-    def _digest(self, value: object) -> str:
-        payload = json.dumps(value, ensure_ascii=False, sort_keys=True,
-                             separators=(",", ":"), default=str)
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        self.result_store = DerivedResultStore(
+            self.cache_root, budget_root=self.budget_root,
+            max_calls_per_run=self.max_calls_per_run,
+            cache_ttl_seconds=self.cache_ttl_seconds)
 
     def _build_context(
         self, run_id: str, events: Sequence[Mapping[str, object]],
@@ -274,34 +271,6 @@ class DerivedSummaryService:
             "narrative": narrative_rows,
         }
 
-    def _cache_path(self, run_key: str, digest: str) -> Path:
-        return self.cache_root / run_key / f"{digest}.json"
-
-    def _budget_path(self, run_key: str) -> Path:
-        return self.budget_root / f"{run_key}.json"
-
-    def _read_budget(self, run_key: str) -> list[float]:
-        path = self._budget_path(run_key)
-        if not path.is_file():
-            return []
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return []
-        calls = raw.get("calls") if isinstance(raw, Mapping) else None
-        return [float(item) for item in calls if isinstance(item, (int, float))] if isinstance(calls, list) else []
-
-    def _write_budget(self, run_key: str, calls: list[float]) -> None:
-        self.budget_root.mkdir(parents=True, exist_ok=True)
-        path = self._budget_path(run_key)
-        tmp = path.with_name(path.name + f".tmp-{uuid.uuid4().hex[:6]}")
-        tmp.write_text(json.dumps({"calls": calls[-100:]}, ensure_ascii=False), encoding="utf-8")
-        try:
-            tmp.chmod(0o600)
-        except OSError:
-            pass
-        tmp.replace(path)
-
     def summarize_run(
         self,
         run_id: str,
@@ -312,43 +281,30 @@ class DerivedSummaryService:
         if not self.enabled:
             raise SummaryError("summary 未启用（[webui].summary.enabled=false）",
                                code="summary_disabled")
-        run_key = self._safe_key(run_id)
         context = self._build_context(run_id, events)
-        context_digest = self._digest(context)
-        cache_key = self._digest({
+        context_digest = self.result_store.digest(context)
+        cache_key = self.result_store.digest({
             "context": context_digest, "provider": self.provider.name,
             "prompt": self.PROMPT_VERSION, "max_chars": self.max_chars,
         })
-        cache_path = self._cache_path(run_key, cache_key)
         now = time.time()
-        if not force and cache_path.is_file():
-            try:
-                raw = json.loads(cache_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                raw = None
-            if isinstance(raw, Mapping):
-                generated_at = float(str(raw.get("generated_at") or 0.0))
-                fresh = (
-                    self.cache_ttl_seconds <= 0
-                    or not generated_at
-                    or now - generated_at <= self.cache_ttl_seconds)
-                if fresh and str(raw.get("summary") or "").strip():
-                    cached_payload = dict(raw)
-                    cached_payload["cached"] = True
-                    cached_payload["view"] = view_metadata(
-                        view_kind="derived", schema_version="derived-summary-v1",
-                        source="derived_summary_cache",
-                        event_count=len(events), truncated=True, derived=True,
-                        lossy=True, canonical_source="observability_events",
-                        filters={"run_id": run_id, "force": False})
-                    return cached_payload
-        calls = self._read_budget(run_key)
-        if len(calls) >= self.max_calls_per_run:
+        if not force:
+            raw = self.result_store.get_cached(run_id, cache_key, now=now)
+            if isinstance(raw, Mapping) and str(raw.get("summary") or "").strip():
+                cached_payload = dict(raw)
+                cached_payload["cached"] = True
+                cached_payload["view"] = view_metadata(
+                    view_kind="derived", schema_version="derived-summary-v1",
+                    source="derived_summary_cache",
+                    event_count=len(events), truncated=True, derived=True,
+                    lossy=True, canonical_source="observability_events",
+                    filters={"run_id": run_id, "force": False})
+                return cached_payload
+        budget = self.result_store.reserve_budget(run_id, now=now)
+        if not budget.get("allowed"):
             raise SummaryError(
-                f"summary 预算耗尽: {len(calls)}/{self.max_calls_per_run}",
+                f"summary 预算耗尽: {budget.get('used')}/{self.max_calls_per_run}",
                 code="summary_budget_exhausted")
-        calls.append(now)
-        self._write_budget(run_key, calls)
         try:
             summary = str(self.provider.summarize(context) or "").strip()
         except Exception as exc:
@@ -376,8 +332,9 @@ class DerivedSummaryService:
                 "source_digest": context_digest,
             },
             "budget": {
-                "used": len(calls), "max": self.max_calls_per_run,
-                "remaining": max(0, self.max_calls_per_run - len(calls)),
+                "used": int(str(budget.get("used") or 0)),
+                "max": self.max_calls_per_run,
+                "remaining": int(str(budget.get("remaining") or 0)),
             },
             "input_chars": len(json.dumps(context, ensure_ascii=False, default=str)),
             "truncated": len(summary) >= self.max_chars,
@@ -388,15 +345,7 @@ class DerivedSummaryService:
             truncated=bool(summary_payload["truncated"]), derived=True, lossy=True,
             canonical_source="observability_events",
             filters={"run_id": run_id, "force": bool(force)})
-        self.cache_root.mkdir(parents=True, exist_ok=True)
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cache_path.with_name(cache_path.name + f".tmp-{uuid.uuid4().hex[:6]}")
-        tmp.write_text(json.dumps(summary_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        try:
-            tmp.chmod(0o600)
-        except OSError:
-            pass
-        tmp.replace(cache_path)
+        self.result_store.put_cached(run_id, cache_key, summary_payload)
         return summary_payload
 
 

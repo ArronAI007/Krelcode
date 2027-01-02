@@ -12,9 +12,11 @@ import json
 import os
 import stat
 import threading
+import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence
 
 from .errors import KrelcodeError
 
@@ -322,3 +324,173 @@ __all__ = [name for name in globals() if not name.startswith("_") and name
            not in {"errno", "hashlib", "json", "os", "stat", "threading",
                    "dataclass", "Path", "Callable", "Iterable", "List",
                    "Mapping", "Optional", "Sequence"}]
+
+
+class DerivedResultStore:
+    """Shared cache/budget store for derived summary, judge and similar views."""
+
+    def __init__(
+        self,
+        cache_root: Path,
+        *,
+        budget_root: Optional[Path] = None,
+        max_calls_per_run: int = 5,
+        cache_ttl_seconds: int = 3600,
+    ) -> None:
+        self.cache_root = Path(cache_root)
+        self.budget_root = Path(budget_root) if budget_root is not None else self.cache_root / "budget"
+        self.max_calls_per_run = max(1, min(int(max_calls_per_run), 100))
+        self.cache_ttl_seconds = max(0, int(cache_ttl_seconds))
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def safe_key(value: str) -> str:
+        safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
+        return safe.strip(".") or "run"
+
+    @staticmethod
+    def digest(value: object) -> str:
+        payload = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), default=str)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def cache_path(self, run_id: str, cache_key: str) -> Path:
+        return self.cache_root / self.safe_key(run_id) / f"{cache_key}.json"
+
+    def budget_path(self, run_id: str) -> Path:
+        return self.budget_root / f"{self.safe_key(run_id)}.json"
+
+    def get_cached(self, run_id: str, cache_key: str, *, now: Optional[float] = None) -> Optional[dict[str, object]]:
+        path = self.cache_path(run_id, cache_key)
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(raw, Mapping):
+            return None
+        timestamp = float(str(raw.get("generated_at") or 0.0))
+        current = time.time() if now is None else float(now)
+        if self.cache_ttl_seconds > 0 and timestamp and current - timestamp > self.cache_ttl_seconds:
+            return None
+        return dict(raw)
+
+    def put_cached(self, run_id: str, cache_key: str, payload: Mapping[str, object]) -> Path:
+        path = self.cache_path(run_id, cache_key)
+        with self._lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + f".tmp-{uuid.uuid4().hex[:6]}")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+            try:
+                tmp.chmod(0o600)
+            except OSError:
+                pass
+            tmp.replace(path)
+        return path
+
+    def _read_calls(self, run_id: str) -> list[float]:
+        path = self.budget_path(run_id)
+        if not path.is_file():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        calls = raw.get("calls") if isinstance(raw, Mapping) else None
+        return [float(item) for item in calls if isinstance(item, (int, float))] if isinstance(calls, list) else []
+
+    def budget_status(self, run_id: str) -> dict[str, object]:
+        calls = self._read_calls(run_id)
+        return {"used": len(calls), "max": self.max_calls_per_run,
+                "remaining": max(0, self.max_calls_per_run - len(calls)),
+                "allowed": len(calls) < self.max_calls_per_run}
+
+    def reserve_budget(self, run_id: str, *, now: Optional[float] = None) -> dict[str, object]:
+        current = time.time() if now is None else float(now)
+        with self._lock:
+            calls = self._read_calls(run_id)
+            if len(calls) >= self.max_calls_per_run:
+                return {"used": len(calls), "max": self.max_calls_per_run,
+                        "remaining": 0, "allowed": False}
+            calls.append(current)
+            path = self.budget_path(run_id)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + f".tmp-{uuid.uuid4().hex[:6]}")
+            tmp.write_text(json.dumps({"calls": calls[-100:]}, ensure_ascii=False), encoding="utf-8")
+            try:
+                tmp.chmod(0o600)
+            except OSError:
+                pass
+            tmp.replace(path)
+            return {"used": len(calls), "max": self.max_calls_per_run,
+                    "remaining": max(0, self.max_calls_per_run - len(calls)),
+                    "allowed": True}
+
+
+def run_providers_parallel(
+    providers: Sequence[object],
+    payload: Mapping[str, object],
+    *,
+    timeout_seconds: float = 5.0,
+    method: str = "judge",
+) -> dict[str, object]:
+    """Run providers concurrently with a bounded timeout and visible degradation."""
+    deadline = time.monotonic() + max(0.05, float(timeout_seconds))
+    results: list[Optional[dict[str, object]]] = [None] * len(providers)
+    threads: list[threading.Thread] = []
+
+    def worker(index: int, provider: object) -> None:
+        started = time.monotonic()
+        name = str(getattr(provider, "name", "") or type(provider).__name__)
+        try:
+            fn = getattr(provider, method, None)
+            if not callable(fn):
+                if method == "judge" and callable(provider):
+                    fn = provider
+                else:
+                    raise TypeError(f"provider 缺少方法 {method}")
+            result = fn(payload)
+            results[index] = {
+                "provider": name, "succeeded": True, "result": result,
+                "timed_out": False, "error": "",
+                "elapsed_ms": round((time.monotonic() - started) * 1000.0, 3),
+            }
+        except Exception as exc:
+            results[index] = {
+                "provider": name, "succeeded": False, "result": None,
+                "timed_out": False, "error": f"{type(exc).__name__}: {exc}",
+                "elapsed_ms": round((time.monotonic() - started) * 1000.0, 3),
+            }
+
+    for index, provider in enumerate(providers):
+        thread = threading.Thread(target=worker, args=(index, provider), daemon=True)
+        thread.start()
+        threads.append(thread)
+    for thread in threads:
+        remaining = max(0.0, deadline - time.monotonic())
+        thread.join(remaining)
+    normalized: list[dict[str, object]] = []
+    for index, provider in enumerate(providers):
+        current = results[index]
+        if current is not None:
+            normalized.append(current)
+            continue
+        name = str(getattr(provider, "name", "") or type(provider).__name__)
+        normalized.append({
+            "provider": name, "succeeded": False, "result": None,
+            "timed_out": True, "error": "timeout",
+            "elapsed_ms": round(max(0.0, float(timeout_seconds)) * 1000.0, 3),
+        })
+    succeeded = sum(1 for item in normalized if item.get("succeeded"))
+    failed = len(normalized) - succeeded
+    timed_out = sum(1 for item in normalized if item.get("timed_out"))
+    return {
+        "schema": "parallel-provider-results-v1",
+        "results": normalized,
+        "provider_count": len(providers),
+        "succeeded": succeeded,
+        "failed": failed,
+        "timed_out": timed_out,
+        "degraded": bool(failed or timed_out),
+    }

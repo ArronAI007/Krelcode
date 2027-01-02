@@ -2670,6 +2670,7 @@ function bindUI() {
   $("fc-plan-repair")?.addEventListener("click", planRepair);
   $("fc-validate-repair")?.addEventListener("click", validateRepair);
   $("fc-run-judge")?.addEventListener("click", runJudge);
+  $("fc-run-parallel-judge")?.addEventListener("click", runParallelJudge);
   $("tt-ws-preview")?.addEventListener("click", previewWorkspaceRestore);
   $("tt-ws-restore")?.addEventListener("click", restoreWorkspaceSnapshot);
   $("tt-slider")?.addEventListener("input", (event) => {
@@ -3139,6 +3140,53 @@ async function runJudge() {
       root.className = "mini-events";
       root.textContent = `Judge 不可用：${error.message}`;
     }
+  }
+}
+
+async function runParallelJudge() {
+  if (!state.currentRunId) return;
+  const root = $("fc-judge-consensus");
+  if (root) {
+    root.className = "mini-events";
+    root.textContent = "并行多 Judge 聚合中…";
+  }
+  try {
+    const result = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/failure-diagnosis`,
+      { method: "POST", body: JSON.stringify({ action: "parallel_judge", timeout_seconds: 5 }) },
+    );
+    renderJudgeConsensus(result);
+  } catch (error) {
+    if (root) {
+      root.className = "mini-events";
+      root.textContent = `多 Judge 聚合不可用：${error.message}`;
+    }
+  }
+}
+
+function renderJudgeConsensus(report) {
+  const root = $("fc-judge-consensus");
+  if (!root || !report) return;
+  root.className = "mini-events";
+  root.replaceChildren();
+  const parallel = report.parallel || {};
+  root.append(make("div", "mini-event",
+    `Multi-Judge ${report.schema || ""} · providers ${parallel.provider_count ?? report.provider_count ?? 0} · succeeded ${parallel.succeeded ?? 0} · failed ${parallel.failed ?? 0} · timed_out ${parallel.timed_out ?? 0} · degraded=${report.degraded ? "yes" : "no"} · unanimous=${report.unanimous ? "yes" : "no"} · authoritative=false`));
+  for (const row of parallel.results || []) {
+    root.append(make("div", row.succeeded ? "mini-event" : "mini-event fc-failure",
+      `provider ${row.provider} · ok=${row.succeeded} · timed_out=${row.timed_out} · ${row.elapsed_ms ?? 0}ms${row.error ? ` · ${row.error}` : ""}`));
+  }
+  for (const item of report.consensus_findings || []) {
+    root.append(make("div", "mini-event",
+      `consensus seq ${item.sequence} · ${item.mode} · agreement ${item.agreement} · avg conf ${item.avg_confidence} · ${(item.providers || []).join(", ")}`));
+  }
+  for (const item of report.disputed_findings || []) {
+    root.append(make("div", "mini-event",
+      `disputed seq ${item.sequence} · ${item.mode} · agreement ${item.agreement} · ${(item.providers || []).join(", ")}`));
+  }
+  for (const item of report.ranked_root_causes || []) {
+    root.append(make("div", "mini-event",
+      `ranked seq ${item.sequence} · ${item.mode} · agreement ${item.agreement ?? 0} · ${item.reason || ""}`));
   }
 }
 

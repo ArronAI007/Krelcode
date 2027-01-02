@@ -26,6 +26,7 @@ from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.execution.safety.runtime import PlanApprovalCoordinator, RuntimePermissionManager
 from krelcode.contracts.tool import CommandDescriptor, ToolResult, ToolServices
 from krelcode.core.events import AgentEvent, EventBus, RunCancelled, RunFailed, RunFinished, RunStarted, StepStarted, ToolCallCompleted, ToolCallStarted
+from krelcode.core.fsutils import DerivedResultStore, run_providers_parallel
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.core.messages import ImageRef, SteeringInput
 from .continuation import SessionContinuationAdapter
@@ -618,15 +619,10 @@ class DiagnosisJudgeService:
         self.redactor = redactor
         self.cache_root = self.layout.observability / "judgements"
         self.budget_root = self.cache_root / "budget"
-    @staticmethod
-    def _safe(value: str) -> str:
-        safe = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "-_.")
-        return safe.strip(".") or "run"
-    @staticmethod
-    def _digest(value: object) -> str:
-        return hashlib.sha256(json.dumps(
-            value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-            default=str).encode("utf-8")).hexdigest()
+        self.result_store = DerivedResultStore(
+            self.cache_root, budget_root=self.budget_root,
+            max_calls_per_run=self.max_calls_per_run,
+            cache_ttl_seconds=self.cache_ttl_seconds)
     def _evidence(self, run_id: str, events: Sequence[Mapping[str, object]],
                   diagnosis: Mapping[str, object]) -> tuple[dict[str, object], set[str], dict[int, str]]:
         ordered = sorted((dict(e) for e in events if isinstance(e, Mapping)),
@@ -733,32 +729,17 @@ class DiagnosisJudgeService:
         if not self.enabled:
             raise JudgeError("judge 未启用", code="judge_disabled")
         packet, valid_refs, seq_to_span = self._evidence(run_id, events, diagnosis or {})
-        source_digest = self._digest(packet)
-        cache_key = self._digest({"source": source_digest, "provider": self.provider_name,
-                                  "prompt": self.PROMPT_VERSION})
-        run_key = self._safe(run_id)
-        cache_path = self.cache_root / run_key / f"{cache_key}.json"
+        source_digest = self.result_store.digest(packet)
+        cache_key = self.result_store.digest({"source": source_digest, "provider": self.provider_name,
+                                              "prompt": self.PROMPT_VERSION})
         now = time.time()
-        if not force and cache_path.is_file():
-            try:
-                cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                cached = None
-            if isinstance(cached, Mapping) and (self.cache_ttl_seconds <= 0 or now - float(str(cached.get("generated_at") or 0)) <= self.cache_ttl_seconds):
+        if not force:
+            cached = self.result_store.get_cached(run_id, cache_key, now=now)
+            if cached is not None:
                 result = dict(cached); result["cached"] = True; return result
-        budget_path = self.budget_root / f"{run_key}.json"
-        calls: list[float] = []
-        if budget_path.is_file():
-            try:
-                raw_budget = json.loads(budget_path.read_text(encoding="utf-8"))
-                calls = [float(x) for x in raw_budget.get("calls", []) if isinstance(x, (int, float))] if isinstance(raw_budget, Mapping) and isinstance(raw_budget.get("calls"), list) else []
-            except (OSError, json.JSONDecodeError):
-                calls = []
-        if len(calls) >= self.max_calls_per_run:
-            raise JudgeError(f"judge 预算耗尽: {len(calls)}/{self.max_calls_per_run}", code="judge_budget_exhausted")
-        calls.append(now)
-        self.budget_root.mkdir(parents=True, exist_ok=True)
-        budget_path.write_text(json.dumps({"calls": calls[-100:]}, ensure_ascii=False), encoding="utf-8")
+        budget = self.result_store.reserve_budget(run_id, now=now)
+        if not budget.get("allowed"):
+            raise JudgeError(f"judge 预算耗尽: {budget.get('used')}/{self.max_calls_per_run}", code="judge_budget_exhausted")
         try:
             raw = self.provider.judge(packet)  # type: ignore[attr-defined]
         except Exception as exc:
@@ -779,19 +760,41 @@ class DiagnosisJudgeService:
             "provenance": {"authoritative": False, "derived": True, "lossy": True,
                            "synthesized": True, "provider": self.provider_name,
                            "prompt_version": self.PROMPT_VERSION, "source_digest": source_digest},
-            "budget": {"used": len(calls), "max": self.max_calls_per_run,
-                       "remaining": max(0, self.max_calls_per_run - len(calls))},
+            "budget": {"used": int(str(budget.get("used") or 0)), "max": self.max_calls_per_run,
+                       "remaining": int(str(budget.get("remaining") or 0))},
             "view": {"view_kind": "derived", "schema_version": "diagnosis-judge-v1",
                      "source": "diagnosis_judge", "canonical_source": "observability_events",
                      "derived": True, "lossy": True, "authoritative": False,
                      "truncated": False, "event_cursor": max(seq_to_span, default=0),
                      "event_count": len(events), "filters": {"run_id": run_id}},
         }
-        self.cache_root.mkdir(parents=True, exist_ok=True)
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cache_path.with_name(cache_path.name + f".tmp-{int(time.time_ns())}")
-        tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        try: tmp.chmod(0o600)
-        except OSError: pass
-        tmp.replace(cache_path)
+        self.result_store.put_cached(run_id, cache_key, result)
         return result
+
+
+class StrictRubricJudgeProvider(RubricJudgeProvider):
+    name = "rubric-strict-v1"
+    def judge(self, packet: Mapping[str, object]) -> Mapping[str, object]:
+        raw = super().judge(packet); result = dict(raw)
+        raw_findings = raw.get("findings"); source = raw_findings if isinstance(raw_findings, list) else []
+        result["findings"] = [item for item in source if isinstance(item, Mapping) and float(str(item.get("confidence", 0.5))) >= 0.75]
+        return result
+def run_parallel_judges(workspace_root: Path, providers: Sequence[object], run_id: str, events: Sequence[Mapping[str, object]], *,
+                        diagnosis: Mapping[str, object] | None = None, timeout_seconds: float = 5.0, max_calls_per_run: int = 100) -> dict[str, object]:
+    """Run multiple Judge providers concurrently and aggregate consensus."""
+    from krelcode.state.session.checkpoint import aggregate_judge_reports
+    services = [DiagnosisJudgeService(workspace_root, provider=provider, max_calls_per_run=max_calls_per_run) for provider in providers]
+    class _Adapter:
+        def __init__(self, service: DiagnosisJudgeService) -> None:
+            self.service = service; self.name = service.provider_name
+        def judge(self, _payload: Mapping[str, object]) -> Mapping[str, object]:
+            return self.service.judge_run(run_id, events, diagnosis=diagnosis)
+    parallel: Mapping[str, object] = run_providers_parallel([_Adapter(service) for service in services], {}, timeout_seconds=timeout_seconds, method="judge")
+    raw_results = parallel.get("results")
+    result_rows = [item for item in raw_results if isinstance(item, Mapping)] if isinstance(raw_results, list) else []
+    reports = [dict(item["result"]) for item in result_rows if item.get("succeeded") and isinstance(item.get("result"), Mapping)]
+    consensus: dict[str, object] = dict(aggregate_judge_reports(run_id, reports))
+    consensus["parallel"] = {"provider_count": parallel.get("provider_count", 0), "succeeded": parallel.get("succeeded", 0),
+        "failed": parallel.get("failed", 0), "timed_out": parallel.get("timed_out", 0), "degraded": parallel.get("degraded", False),
+        "results": [{key: item.get(key) for key in ("provider", "succeeded", "timed_out", "error", "elapsed_ms")} for item in result_rows]}
+    consensus["degraded"] = bool(parallel.get("degraded") or not reports); return consensus

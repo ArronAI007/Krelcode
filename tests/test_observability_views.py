@@ -1476,3 +1476,78 @@ def test_judge_calibration_from_regression_cases_and_http_multi(tmp_path: Path) 
     finally:
         instance.shutdown()
         thread.join(timeout=5)
+
+
+def test_parallel_judges_timeout_degrade_and_http_ui(tmp_path: Path) -> None:
+    from krelcode.state.session.controller import (
+        RubricJudgeProvider,
+        StrictRubricJudgeProvider,
+        run_parallel_judges,
+    )
+
+    _write_run(tmp_path, _events())
+    fast = run_parallel_judges(
+        tmp_path, [RubricJudgeProvider(), StrictRubricJudgeProvider()],
+        "run-views", _events(), timeout_seconds=2.0)
+    assert fast["schema"] == "multi-judge-consensus-v1"
+    assert fast["provider_count"] == 2
+    assert fast["provenance"]["authoritative"] is False
+    assert fast["view"]["view_kind"] == "derived"
+    parallel = fast["parallel"]
+    assert parallel["succeeded"] == 2 and parallel["failed"] == 0
+    assert parallel["timed_out"] == 0 and fast["degraded"] is False
+
+    class Slow:
+        name = "slow-judge"
+        def judge(self, packet):
+            time.sleep(0.2)
+            return {"findings": [], "ranked_root_causes": []}
+
+    degraded = run_parallel_judges(
+        tmp_path, [RubricJudgeProvider(), Slow()],
+        "run-views", _events(), timeout_seconds=0.02)
+    assert degraded["degraded"] is True
+    assert degraded["parallel"]["succeeded"] == 1
+    assert degraded["parallel"]["timed_out"] == 1
+    assert any(row["timed_out"] for row in degraded["parallel"]["results"])
+
+    class Broken:
+        name = "broken-judge"
+        def judge(self, packet):
+            raise RuntimeError("judge down")
+
+    failed = run_parallel_judges(
+        tmp_path, [Broken()], "run-views", _events(), timeout_seconds=1.0)
+    assert failed["degraded"] is True
+    assert failed["parallel"]["failed"] == 1
+    assert failed["consensus_findings"] == []
+
+    store = DashboardStore(tmp_path)
+    instance = DashboardHTTPServer(("127.0.0.1", 0), store, TOKEN)
+    thread = threading.Thread(target=instance.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{instance.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            f"{base}/api/v1/runs/run-views/failure-diagnosis?token={TOKEN}",
+            data=json.dumps({"action": "parallel_judge", "timeout_seconds": 2}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result["schema"] == "multi-judge-consensus-v1"
+        assert result["parallel"]["provider_count"] == 2
+        assert result["parallel"]["succeeded"] == 2
+        assert result["degraded"] is False
+        assert result["provenance"]["authoritative"] is False
+        assert result["view"]["view_kind"] == "derived"
+    finally:
+        instance.shutdown()
+        thread.join(timeout=5)
+
+    html = (Path(__file__).resolve().parents[1]
+            / "src/krelcode/interfaces/webui/static/index.html").read_text(encoding="utf-8")
+    script = (Path(__file__).resolve().parents[1]
+              / "src/krelcode/interfaces/webui/static/app.js").read_text(encoding="utf-8")
+    assert 'id="fc-run-parallel-judge"' in html
+    assert 'id="fc-judge-consensus"' in html
+    assert "renderJudgeConsensus" in script and "parallel_judge" in script

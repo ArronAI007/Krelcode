@@ -496,23 +496,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     elif action == "judge":
                         from krelcode.state.session.controller import DiagnosisJudgeService
                         diagnosis = getattr(service, "diagnose_run")(parts[3], events, contract=contract_map)
-                        result = DiagnosisJudgeService(self.dashboard.store.workspace_root).judge_run(
-                            parts[3], events, diagnosis=diagnosis, force=bool(body.get("force")))
+                        result = DiagnosisJudgeService(self.dashboard.store.workspace_root).judge_run(parts[3], events, diagnosis=diagnosis, force=bool(body.get("force")))
                     elif action == "judge_calibration":
                         from krelcode.state.session.task_recovery import evaluate_judge_predictions, load_judge_calibration_from_regression_cases
-                        raw_preds = body.get("predictions")
-                        preds = [x for x in raw_preds if isinstance(x, Mapping)] if isinstance(raw_preds, list) else []
+                        raw_preds = body.get("predictions"); preds = [x for x in raw_preds if isinstance(x, Mapping)] if isinstance(raw_preds, list) else []
                         if str(body.get("source") or "") == "regression_cases":
                             result = load_judge_calibration_from_regression_cases(self.dashboard.store.workspace_root, preds)
                         else:
-                            raw_cases = body.get("cases")
-                            cases = [x for x in raw_cases if isinstance(x, Mapping)] if isinstance(raw_cases, list) else []
+                            raw_cases = body.get("cases"); cases = [x for x in raw_cases if isinstance(x, Mapping)] if isinstance(raw_cases, list) else []
                             result = evaluate_judge_predictions(cases, preds)
                     elif action == "multi_judge":
                         from krelcode.state.session.checkpoint import aggregate_judge_reports
-                        raw_reports = body.get("reports")
-                        reports = [x for x in raw_reports if isinstance(x, Mapping)] if isinstance(raw_reports, list) else []
+                        raw_reports = body.get("reports"); reports = [x for x in raw_reports if isinstance(x, Mapping)] if isinstance(raw_reports, list) else []
                         result = aggregate_judge_reports(parts[3], reports)
+                    elif action == "parallel_judge":
+                        from krelcode.state.session.controller import RubricJudgeProvider, StrictRubricJudgeProvider, run_parallel_judges
+                        diagnosis = getattr(service, "diagnose_run")(parts[3], events, contract=contract_map)
+                        result = run_parallel_judges(self.dashboard.store.workspace_root, [RubricJudgeProvider(), StrictRubricJudgeProvider()], parts[3], events, diagnosis=diagnosis, timeout_seconds=float(str(body.get("timeout_seconds") or 5.0)))
                     elif action == "validate_judge_constraints":
                         from krelcode.state.session.task_recovery import validate_judge_constraints
                         raw_proposals = body.get("proposals")
